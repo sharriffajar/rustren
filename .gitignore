@@ -19,3 +19,4 @@ frame_*.png
 .env.*
 .DS_Store
 Thumbs.db
+rustren-windows-x86_64.zip
