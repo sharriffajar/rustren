@@ -1,13 +1,25 @@
 [package]
 name = "rustren"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
-license = "Apache-2.0"
-description = "Browserless 2D Video Render Engine in Rust"
+license = "AGPL-3.0-only"
+description = "Browserless 2.5D Video Render Engine in Rust"
 repository = "https://github.com/sharriffajar/rustren"
 readme = "README.md"
 keywords = ["video", "render", "2d", "json", "ffmpeg"]
 categories = ["multimedia::video", "command-line-utilities"]
+exclude = [
+    "assets/showreel.mp4",
+    "assets/showreel_sheet.png",
+    "examples/",
+    "scripts/",
+    "sdk/",
+]
+
+[features]
+default = ["pro"]
+pro = ["dep:axum", "dep:subtle", "dep:tokio", "dep:uuid"]
+exp-3d = ["dep:glam", "dep:gltf"]
 
 [dependencies]
 anyhow = "1.0"
@@ -23,14 +35,24 @@ sha2 = "0.10"
 taffy = "0.7"
 tiny-skia = "0.11"
 ureq = "2.10"
-axum = { version = "0.7", features = ["ws"] }
-tokio = { version = "1", features = ["full"] }
-uuid = { version = "1", features = ["v4"] }
+axum = { version = "0.7", features = ["ws"], optional = true }
+subtle = { version = "2", optional = true }
+tokio = { version = "1", features = ["full"], optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }
 evalexpr = "13.1.0"
+fast_image_resize = "5"
 scraper = "0.20"
+glam = { version = "0.29", optional = true }
+gltf = { version = "1.4", optional = true, default-features = false, features = ["import", "utils"] }
+serde_path_to_error = "0.1.20"
 
 [profile.dev.package."*"]
 opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
 
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"

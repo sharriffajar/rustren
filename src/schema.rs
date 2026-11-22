@@ -108,6 +108,14 @@ pub struct Layer {
     #[serde(default)]
     pub margin: Option<f32>,
     #[serde(default)]
+    pub margin_top: Option<f32>,
+    #[serde(default)]
+    pub margin_right: Option<f32>,
+    #[serde(default)]
+    pub margin_bottom: Option<f32>,
+    #[serde(default)]
+    pub margin_left: Option<f32>,
+    #[serde(default)]
     pub blend_mode: BlendModeSpec,
     #[serde(default)]
     pub blur: f32,
@@ -120,13 +128,44 @@ pub struct Layer {
     #[serde(default)]
     pub skew_y: f32,
     #[serde(default)]
+    pub rotate_x: f32,
+    #[serde(default)]
+    pub rotate_y: f32,
+    #[serde(default)]
+    pub perspective: f32,
+    #[serde(default = "default_true")]
+    pub backface_visible: bool,
+    #[serde(default, alias = "z")]
+    pub z_index: f32,
+    #[serde(default)]
+    pub grain: f32,
+    #[serde(default)]
+    pub vignette: f32,
+    #[serde(default)]
+    pub halftone: f32,
+    #[serde(default)]
     pub track_matte: TrackMatteMode,
     #[serde(default)]
     pub matte_layer: Option<Box<Layer>>,
+    #[serde(default)]
+    pub echo: Option<EchoSpec>,
     #[serde(flatten)]
     pub kind: LayerKind,
     #[serde(default)]
     pub animations: Vec<Animation>,
+}
+
+impl Layer {
+    /// Return effective `(top, right, bottom, left)` margins with side overrides falling back to `margin`.
+    pub fn margin_trbl(&self) -> (f32, f32, f32, f32) {
+        let base = self.margin.unwrap_or(0.0);
+        (
+            self.margin_top.unwrap_or(base),
+            self.margin_right.unwrap_or(base),
+            self.margin_bottom.unwrap_or(base),
+            self.margin_left.unwrap_or(base),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
@@ -138,6 +177,26 @@ pub enum TrackMatteMode {
     AlphaInverted,
     Luma,
     LumaInverted,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct EchoSpec {
+    #[serde(default = "default_echo_count")]
+    pub count: u32,
+    #[serde(default = "default_echo_step")]
+    pub step_sec: f32,
+    #[serde(default = "default_echo_decay")]
+    pub decay: f32,
+}
+
+fn default_echo_count() -> u32 {
+    5
+}
+fn default_echo_step() -> f32 {
+    0.03
+}
+fn default_echo_decay() -> f32 {
+    0.65
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
@@ -523,6 +582,42 @@ pub enum LayerKind {
         #[serde(default = "default_scale")]
         scale: f32,
     },
+    Particles {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default = "default_particles_box")]
+        width: f32,
+        #[serde(default = "default_particles_box")]
+        height: f32,
+        #[serde(default = "default_particles_count")]
+        count: usize,
+        #[serde(default = "default_waveform_seed")]
+        seed: u64,
+        #[serde(default = "default_scale")]
+        speed: f32,
+        #[serde(default = "default_particles_gravity")]
+        gravity: f32,
+        #[serde(default = "default_particles_spread")]
+        spread: f32,
+        #[serde(default = "default_particles_angle")]
+        angle: f32,
+        #[serde(default = "default_particles_size")]
+        size: f32,
+        #[serde(default = "default_color_white")]
+        color: String,
+        #[serde(default)]
+        colors: Vec<String>,
+        #[serde(default)]
+        shape: ParticleShapeSpec,
+        #[serde(default = "default_opacity")]
+        opacity: f32,
+        #[serde(default)]
+        rotation: f32,
+        #[serde(default = "default_scale")]
+        scale: f32,
+    },
     Container {
         #[serde(default)]
         x: f32,
@@ -561,6 +656,39 @@ pub enum LayerKind {
         #[serde(default)]
         children: Vec<Layer>,
     },
+    #[cfg(feature = "exp-3d")]
+    Mesh3d {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        width: f32,
+        height: f32,
+        #[serde(default = "default_mesh3d_primitive")]
+        primitive: Mesh3dPrimitive,
+        #[serde(default)]
+        src: Option<String>,
+        #[serde(default)]
+        texture: Option<String>,
+        #[serde(default = "default_opacity")]
+        opacity: f32,
+        #[serde(default = "default_scale")]
+        scale: f32,
+        #[serde(default)]
+        rotate_x: f32,
+        #[serde(default)]
+        rotate_y: f32,
+        #[serde(default)]
+        rotate_z: f32,
+        #[serde(default = "default_mesh3d_fov")]
+        fov: f32,
+        #[serde(default = "default_mesh3d_color")]
+        color: String,
+        #[serde(default)]
+        light_dir: Option<[f32; 3]>,
+        #[serde(default)]
+        wireframe: bool,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -568,13 +696,48 @@ pub struct LayoutSpec {
     #[serde(default)]
     pub direction: FlexDirectionSpec,
     #[serde(default)]
+    pub flex_wrap: bool,
+    #[serde(default)]
     pub justify_content: Option<AlignSpec>,
     #[serde(default)]
     pub align_items: Option<AlignSpec>,
     #[serde(default)]
     pub gap: f32,
     #[serde(default)]
+    pub row_gap: Option<f32>,
+    #[serde(default)]
+    pub column_gap: Option<f32>,
+    #[serde(default)]
     pub padding: f32,
+    #[serde(default)]
+    pub padding_top: Option<f32>,
+    #[serde(default)]
+    pub padding_right: Option<f32>,
+    #[serde(default)]
+    pub padding_bottom: Option<f32>,
+    #[serde(default)]
+    pub padding_left: Option<f32>,
+}
+
+impl LayoutSpec {
+    /// Return effective `(top, right, bottom, left)` padding with side overrides falling back to `padding`.
+    pub fn padding_trbl(&self) -> (f32, f32, f32, f32) {
+        let base = self.padding;
+        (
+            self.padding_top.unwrap_or(base),
+            self.padding_right.unwrap_or(base),
+            self.padding_bottom.unwrap_or(base),
+            self.padding_left.unwrap_or(base),
+        )
+    }
+
+    /// Return effective `(column_gap, row_gap)` with axis overrides falling back to `gap`.
+    pub fn gaps(&self) -> (f32, f32) {
+        (
+            self.column_gap.unwrap_or(self.gap),
+            self.row_gap.unwrap_or(self.gap),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default)]
@@ -596,6 +759,69 @@ pub enum AlignSpec {
     SpaceBetween,
     SpaceAround,
     Stretch,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticleShapeSpec {
+    #[default]
+    Circle,
+    Rect,
+    Confetti,
+}
+
+#[cfg(feature = "exp-3d")]
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Mesh3dPrimitive {
+    #[default]
+    Cube,
+    Sphere,
+    Pyramid,
+    Torus,
+}
+
+#[cfg(feature = "exp-3d")]
+fn default_mesh3d_primitive() -> Mesh3dPrimitive {
+    Mesh3dPrimitive::Cube
+}
+
+#[cfg(feature = "exp-3d")]
+fn default_mesh3d_fov() -> f32 {
+    45.0
+}
+
+#[cfg(feature = "exp-3d")]
+fn default_mesh3d_color() -> String {
+    "#38BDF8".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_particles_box() -> f32 {
+    400.0
+}
+
+fn default_particles_count() -> usize {
+    40
+}
+
+fn default_particles_gravity() -> f32 {
+    120.0
+}
+
+fn default_particles_spread() -> f32 {
+    360.0
+}
+
+fn default_particles_angle() -> f32 {
+    -90.0
+}
+
+fn default_particles_size() -> f32 {
+    8.0
 }
 
 fn default_waveform_bars() -> usize {
@@ -719,6 +945,35 @@ pub struct Animation {
     pub yoyo: bool,
 }
 
+/// Canonical snake_case names for every [`AnimProperty`] variant, using the
+/// same spelling the serializer emits. Used to keep `schema.json` in sync.
+#[allow(dead_code)]
+pub const ANIM_PROPERTY_NAMES: &[&str] = &[
+    "volume",
+    "x",
+    "y",
+    "width",
+    "height",
+    "opacity",
+    "scale",
+    "rotation",
+    "skew_x",
+    "skew_y",
+    "rotate_x",
+    "rotate_y",
+    "rotate_z",
+    "perspective",
+    "z_index",
+    "cx",
+    "cy",
+    "r",
+    "radius",
+    "color",
+    "border_color",
+    "path_progress",
+    "stroke_dashoffset",
+];
+
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AnimProperty {
@@ -732,6 +987,12 @@ pub enum AnimProperty {
     Rotation,
     SkewX,
     SkewY,
+    RotateX,
+    RotateY,
+    RotateZ,
+    Perspective,
+    #[serde(alias = "z")]
+    ZIndex,
     Cx,
     Cy,
     R,
@@ -785,7 +1046,7 @@ pub enum TextAlignSpec {
     End,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FontWeightSpec {
     #[default]

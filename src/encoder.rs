@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -8,6 +8,73 @@ use crate::schema::AudioTrack;
 pub struct FfmpegPipe {
     child: Child,
     stdin: ChildStdin,
+}
+
+/// Probe whether an FFmpeg hardware video encoder actually works on this host
+/// by encoding a single tiny black frame to null.
+fn probe_hw_encoder(encoder: &str) -> bool {
+    Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:d=0.04",
+            "-frames:v",
+            "1",
+            "-c:v",
+            encoder,
+            "-f",
+            "null",
+            "-",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Detect a working H.264 hardware encoder by default (`auto`), falling back
+/// cleanly to `libx264` when no GPU encoder is usable.
+/// Set `RUSTREN_HW_ENCODER=off` (or `0`/`cpu`) to force `libx264`, or an explicit
+/// encoder name (`h264_nvenc`, `h264_videotoolbox`, `h264_qsv`).
+fn detect_video_encoder() -> &'static str {
+    static CACHED: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    CACHED.get_or_init(|| {
+        let mode = std::env::var("RUSTREN_HW_ENCODER").unwrap_or_default();
+        let mode_trim = mode.trim();
+        if mode_trim == "0"
+            || mode_trim.eq_ignore_ascii_case("off")
+            || mode_trim.eq_ignore_ascii_case("cpu")
+            || mode_trim.eq_ignore_ascii_case("libx264")
+        {
+            return "libx264";
+        }
+        if mode_trim.eq_ignore_ascii_case("h264_nvenc") {
+            return "h264_nvenc";
+        }
+        if mode_trim.eq_ignore_ascii_case("h264_videotoolbox") {
+            return "h264_videotoolbox";
+        }
+        if mode_trim.eq_ignore_ascii_case("h264_qsv") {
+            return "h264_qsv";
+        }
+        if let Ok(out) = Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for candidate in ["h264_nvenc", "h264_videotoolbox", "h264_qsv"] {
+                if text.contains(candidate) && probe_hw_encoder(candidate) {
+                    return candidate;
+                }
+            }
+        }
+        "libx264"
+    })
 }
 
 const VALID_X264_PRESETS: &[&str] = &[
@@ -45,6 +112,12 @@ impl FfmpegPipe {
         }
         let size_arg = format!("{}x{}", width, height);
         let fps_arg = fps.to_string();
+        let input_pix_fmt =
+            if cfg!(feature = "pro") && width.is_multiple_of(2) && height.is_multiple_of(2) {
+                "yuv420p"
+            } else {
+                "rgba"
+            };
 
         let mut cmd = Command::new("ffmpeg");
         cmd.args([
@@ -52,7 +125,7 @@ impl FfmpegPipe {
             "-f",
             "rawvideo",
             "-pix_fmt",
-            "rgba",
+            input_pix_fmt,
             "-s",
             &size_arg,
             "-r",
@@ -62,6 +135,16 @@ impl FfmpegPipe {
         ]);
 
         for (track, path) in audio_tracks {
+            // Fail before spawning ffmpeg: a missing audio file otherwise
+            // surfaces as a broken pipe several frames later, which points
+            // agents at the encoder instead of the asset.
+            if !path.exists() {
+                return Err(anyhow!(
+                    "audio file not found: {} (src: {:?}); create the file or fix audio[].src",
+                    path.display(),
+                    track.src
+                ));
+            }
             if let Some(ss) = track.trim_start_sec {
                 cmd.args(["-ss", &format!("{:.3}", ss)]);
             }
@@ -105,7 +188,9 @@ impl FfmpegPipe {
                     ));
                 }
                 if track.fade_out_secs > 0.0 {
-                    let end_t = track.trim_end_sec.unwrap_or(track.start_sec + track.fade_out_secs);
+                    let end_t = track
+                        .trim_end_sec
+                        .unwrap_or(track.start_sec + track.fade_out_secs);
                     let fade_start = (end_t - track.fade_out_secs).max(0.0);
                     extra_filters.push(format!(
                         "afade=t=out:st={:.3}:d={:.3}",
@@ -176,20 +261,33 @@ impl FfmpegPipe {
         }
 
         let crf_arg = crf.to_string();
+        let vcodec = detect_video_encoder();
         cmd.args([
+            "-sws_flags",
+            "fast_bilinear",
             "-c:v",
-            "libx264",
+            vcodec,
             "-pix_fmt",
             "yuv420p",
-            "-preset",
-            preset,
-            "-crf",
-            &crf_arg,
-        ])
-        .arg(output)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        ]);
+        match vcodec {
+            "h264_nvenc" => {
+                cmd.args(["-preset", "p4", "-cq", &crf_arg]);
+            }
+            "h264_qsv" => {
+                cmd.args(["-preset", "faster", "-global_quality", &crf_arg]);
+            }
+            "h264_videotoolbox" => {
+                cmd.args(["-q:v", "65"]);
+            }
+            _ => {
+                cmd.args(["-preset", preset, "-crf", &crf_arg]);
+            }
+        }
+        cmd.arg(output)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
 
         let mut child = cmd
             .spawn()
@@ -252,7 +350,7 @@ pub fn detect_audio_beats(audio_path: &Path, sensitivity: f32) -> Result<Vec<f32
     }
 
     let mut samples = Vec::with_capacity(output.stdout.len() / 4);
-    for chunk in output.stdout.chunks_exact(4) {
+    for chunk in output.stdout.as_chunks::<4>().0 {
         samples.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
     }
 

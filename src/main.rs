@@ -1,3 +1,4 @@
+#[cfg(any(feature = "pro", test))]
 mod actions;
 mod animation;
 mod assets;
@@ -6,13 +7,20 @@ mod compilers;
 #[cfg(test)]
 mod conformance_tests;
 mod encoder;
+mod examples_cmd;
+mod fix;
 mod ir;
 mod lint;
+#[cfg(feature = "pro")]
 mod mcp;
 mod renderer;
 mod schema;
 mod security;
+#[cfg(feature = "pro")]
 mod server;
+mod source_map;
+#[cfg(feature = "pro")]
+mod studio;
 
 pub use lint::collect_lint_warnings;
 
@@ -28,7 +36,11 @@ use encoder::FfmpegPipe;
 use schema::Scene;
 
 #[derive(Parser)]
-#[command(name = "rustren", version, about = "Browserless 2D Video Render Engine in Rust")]
+#[command(
+    name = "rustren",
+    version,
+    about = "Browserless 2D Video Render Engine in Rust"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -58,6 +70,9 @@ enum Commands {
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]
         composition: Option<String>,
+        /// Emit a machine-readable JSON summary (progress moves to stderr)
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
     },
     /// Validate and lint a scene JSON file without rendering
     Validate {
@@ -69,6 +84,21 @@ enum Commands {
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]
         composition: Option<String>,
+        /// Emit machine-readable JSON instead of plain text
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+        /// Do not fail on unknown fields/JSON-schema errors (warn only)
+        #[arg(long, default_value_t = false)]
+        ignore_unknown: bool,
+        /// Also verify that local asset paths referenced by the scene exist
+        #[arg(long, default_value_t = true)]
+        check_assets: bool,
+        /// Print a fixed version of the scene to stdout instead of validating it
+        #[arg(long, default_value_t = false)]
+        fix: bool,
+        /// With --fix, rewrite the input file in place instead of printing to stdout
+        #[arg(short = 'i', long, default_value_t = false)]
+        in_place: bool,
     },
     /// Render one or more timestamp frames to PNG (or a contact sheet)
     Snapshot {
@@ -92,6 +122,9 @@ enum Commands {
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]
         composition: Option<String>,
+        /// Emit a machine-readable JSON summary (progress moves to stderr)
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
     },
     /// Inspect computed bounding boxes and measured text sizes at a given timestamp
     Layout {
@@ -106,10 +139,28 @@ enum Commands {
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]
         composition: Option<String>,
+        /// Run automated layout troubleshooting diagnostics (overlaps, clipping, overflow)
+        #[arg(long, default_value_t = false)]
+        diagnose: bool,
+        /// Emit a machine-readable JSON error payload instead of plain text
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
     },
     /// Print supported renderer and schema capabilities as JSON
     Capabilities,
+    /// List built-in copy-ready scene examples, or print one to stdout
+    Examples {
+        /// Example name (omit to list every example)
+        name: Option<String>,
+        /// Only list examples carrying this tag
+        #[arg(long)]
+        tag: Option<String>,
+        /// Emit a machine-readable JSON listing instead of plain text
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+    },
     /// Start the HTTP render service and job queue (Phase 3 VPS API)
+    #[cfg(feature = "pro")]
     Serve {
         /// Bind address
         #[arg(long, default_value = "0.0.0.0")]
@@ -189,8 +240,12 @@ enum Commands {
         /// Directory for caching downloaded assets
         #[arg(long, default_value = ".rustren_cache")]
         cache_dir: PathBuf,
+        /// Emit a machine-readable JSON summary (progress moves to stderr)
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
     },
     /// Launch browser-based live studio UI with interactive timeline, scrubber and preview
+    #[cfg(feature = "pro")]
     Studio {
         /// Optional path to scene file (JSON or HTML) to open in studio
         input: Option<PathBuf>,
@@ -205,6 +260,7 @@ enum Commands {
         cache_dir: PathBuf,
     },
     /// Alias for Studio: preview a scene file in browser with live scrubber
+    #[cfg(feature = "pro")]
     Preview {
         /// Path to scene file (JSON or HTML) to preview
         input: PathBuf,
@@ -219,6 +275,7 @@ enum Commands {
         cache_dir: PathBuf,
     },
     /// Start MCP (Model Context Protocol) stdio JSON-RPC server for AI agents
+    #[cfg(feature = "pro")]
     Mcp {
         /// Path to the scene JSON file to inspect/edit
         input: PathBuf,
@@ -233,6 +290,110 @@ enum Commands {
     },
 }
 
+#[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ErrorFormat {
+    #[default]
+    Text,
+    Json,
+}
+
+fn emit_validate_error(format: &ErrorFormat, message: &str) -> Result<()> {
+    emit_error(format, "invalid_scene", message)
+}
+
+fn emit_error(format: &ErrorFormat, code: &str, message: &str) -> Result<()> {
+    match format {
+        ErrorFormat::Json => {
+            // Shared envelope for every command: `ok` for render/snapshot/diff
+            // style consumers, `valid` for the validate contract.
+            let payload = serde_json::json!({
+                "ok": false,
+                "valid": false,
+                "error": { "code": code, "message": message },
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+        }
+        ErrorFormat::Text => eprintln!("error: {message}"),
+    }
+    Ok(())
+}
+
+/// Report a command failure and terminate with the requested exit code.
+/// Errors that describe the scene use exit 2 (same as `validate`); I/O and
+/// render-runtime failures use exit 1 so agents can tell them apart.
+fn fail(error_format: &ErrorFormat, code: &str, message: &str, exit: i32) -> ! {
+    let _ = emit_error(error_format, code, message);
+    std::process::exit(exit);
+}
+
+fn is_json_input(input: &Path) -> bool {
+    input
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("json"))
+        .unwrap_or(false)
+}
+
+/// Fail early, in the requested format, when the input file does not exist.
+/// I/O problems are exit 1 (runtime failure), not exit 2 (invalid scene).
+fn require_input(input: &Path, error_format: &ErrorFormat) {
+    if !input.exists() {
+        fail(
+            error_format,
+            "input_error",
+            &format!("input file not found: {}", input.display()),
+            1,
+        );
+    }
+}
+
+/// JSON-only unknown-field gate, shared by `validate`, `render`, `snapshot`,
+/// `layout` and `diff`. Unknown fields are a hard error so a misspelled field
+/// cannot be silently ignored by a render that already passed compilation.
+fn check_json_unknown_fields(input: &Path, error_format: &ErrorFormat) {
+    if !is_json_input(input) {
+        return;
+    }
+    require_input(input, error_format);
+    let raw = match fs::read_to_string(input) {
+        Ok(raw) => raw,
+        Err(e) => fail(
+            error_format,
+            "input_error",
+            &format!("Failed to read input: {}: {}", input.display(), e),
+            1,
+        ),
+    };
+    if let Err(e) = lint::validate_no_unknown_fields(&raw) {
+        let message = gate_error_message(input, &e);
+        fail(error_format, "invalid_scene", &message, 2);
+    }
+}
+
+/// Turn a gate failure into a single-line message. JSON syntax errors get a
+/// usable line/column; serde reports column 0 at EOF, so clamp it to 1.
+fn gate_error_message(input: &Path, e: &anyhow::Error) -> String {
+    match e.downcast_ref::<serde_json::Error>() {
+        Some(syntax) => {
+            // serde's Display repeats the position; keep the message once.
+            let detail = syntax
+                .to_string()
+                .split(" at line ")
+                .next()
+                .unwrap_or("")
+                .to_string();
+            format!(
+                "JSON syntax error in {:?} (line {}, column {}): {}",
+                input,
+                syntax.line(),
+                syntax.column().max(1),
+                detail
+            )
+        }
+        None => e.to_string(),
+    }
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -241,36 +402,169 @@ fn main() -> Result<()> {
             let reg = capabilities::CapabilityRegistry::current();
             println!("{}", serde_json::to_string_pretty(&reg)?);
         }
+        Commands::Examples {
+            name,
+            tag,
+            error_format,
+        } => {
+            run_examples(name.as_deref(), tag.as_deref(), &error_format)?;
+        }
         Commands::Validate {
             input,
             strict_determinism,
             composition,
+            error_format,
+            ignore_unknown,
+            check_assets,
+            fix,
+            in_place,
         } => {
-            let compiler = compilers::detect(&input)?;
-            let mut compiled = compiler.compile(&input)?;
+            let base_dir = input.parent();
+            require_input(&input, &error_format);
+            let compiler = match compilers::detect(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "unsupported_format", &format!("{e:#}"), 2),
+            };
+
+            // --fix: rewrite (or print) safe corrections before validating the rest.
+            if fix {
+                let raw = fs::read_to_string(&input)
+                    .with_context(|| format!("Failed to read input: {}", input.display()))?;
+                let (fixed, applied) = if compiler.format_name() == "html" {
+                    fix::fix_html_str(&raw)
+                } else {
+                    let Some((fixed, applied)) = fix::fix_json_str(&raw) else {
+                        emit_validate_error(
+                            &error_format,
+                            "cannot --fix: input is not valid JSON",
+                        )?;
+                        std::process::exit(2);
+                    };
+                    (fixed, applied)
+                };
+                if in_place {
+                    fs::write(&input, &fixed).with_context(|| {
+                        format!("Failed to write fixed scene: {}", input.display())
+                    })?;
+                } else {
+                    // Files that were already clean are echoed byte-for-byte; only
+                    // add a trailing newline when the output has none (pretty JSON).
+                    print!("{fixed}");
+                    if !fixed.ends_with('\n') {
+                        println!();
+                    }
+                }
+                match error_format {
+                    ErrorFormat::Json => {
+                        let payload = serde_json::json!({
+                            "fixed": applied.len(),
+                            "fixes": applied.iter().map(|f| serde_json::json!({
+                                "path": f.path,
+                                "field": f.field,
+                                "before": f.before,
+                                "after": f.after,
+                            })).collect::<Vec<_>>(),
+                        });
+                        eprintln!("{}", serde_json::to_string_pretty(&payload)?);
+                    }
+                    ErrorFormat::Text => {
+                        for f in &applied {
+                            eprintln!("fix: {} {} {} -> {}", f.path, f.field, f.before, f.after);
+                        }
+                    }
+                }
+                if in_place {
+                    eprintln!(
+                        "rustren: rewrote {} ({} fix(es))",
+                        input.display(),
+                        applied.len()
+                    );
+                }
+                return Ok(());
+            }
+
+            // Unknown-field validation needs the raw source. HTML scenes are
+            // checked structurally by the compiler, so only JSON is pre-scanned.
+            if !ignore_unknown {
+                check_json_unknown_fields(&input, &error_format);
+            }
+
+            let mut compiled = match compiler.compile(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
+            };
             let scene = compiled.as_static_mut();
-            if let Some(comp_name) = composition {
-                scene.apply_profile(&comp_name)?;
+            if let Some(comp_name) = composition
+                && let Err(e) = scene.apply_profile(&comp_name)
+            {
+                fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
-            capabilities::validate_scene_capabilities(scene)?;
-            let mut warnings = collect_lint_warnings(scene);
+            if let Err(e) = capabilities::validate_scene_capabilities(scene) {
+                fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+            }
+
+            let mut structured = lint::collect_lint_warnings_structured(scene);
             if strict_determinism {
-                warnings.extend(lint::collect_determinism_warnings(scene));
+                structured.extend(lint::collect_determinism_warnings_structured(scene));
             }
-            for w in &warnings {
-                eprintln!("warning: {w}");
+            if check_assets {
+                structured.extend(lint::check_local_assets(scene, base_dir));
             }
-            println!(
-                "rustren: valid {} (schema v{}, {}x{} @ {}fps, {:.2}s, {} root layers, {} warning(s))",
-                compiler.format_name().to_uppercase(),
-                scene.schema_version,
-                scene.canvas.width,
-                scene.canvas.height,
-                scene.canvas.fps,
-                scene.canvas.duration_secs,
-                scene.layers.len(),
-                warnings.len()
-            );
+            if compiler.format_name() == "html" {
+                let raw = fs::read_to_string(&input)
+                    .with_context(|| format!("Failed to read input: {}", input.display()))?;
+                for issue in source_map::lint_html_source(&raw) {
+                    structured.push(lint::LintWarning {
+                        code: issue.code,
+                        path: issue.path,
+                        message: issue.message,
+                        fix: issue.fix,
+                        affected_paths: Vec::new(),
+                    });
+                }
+            }
+
+            match error_format {
+                ErrorFormat::Json => {
+                    let payload = serde_json::json!({
+                        "valid": true,
+                        "format": compiler.format_name(),
+                        "schema_version": scene.schema_version,
+                        "canvas": {
+                            "width": scene.canvas.width,
+                            "height": scene.canvas.height,
+                            "fps": scene.canvas.fps,
+                            "duration_secs": scene.canvas.duration_secs,
+                        },
+                        "root_layers": scene.layers.len(),
+                        "warning_count": structured.len(),
+                        "warnings": structured.iter().map(|w| serde_json::json!({
+                            "code": w.code,
+                            "path": w.path,
+                            "message": w.message,
+                            "fix": w.fix,
+                            "affected_paths": w.affected_paths,
+                        })).collect::<Vec<_>>(),
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload)?);
+                }
+                ErrorFormat::Text => {
+                    for w in &structured {
+                        eprintln!("warning: {}", w.to_text());
+                    }
+                    println!(
+                        "rustren: valid {} (schema v{}, {}x{} @ {}fps, {:.2}s, {} root layers, {} warning(s))",
+                        compiler.format_name().to_uppercase(),
+                        scene.schema_version,
+                        scene.canvas.width,
+                        scene.canvas.height,
+                        scene.canvas.fps,
+                        scene.canvas.duration_secs,
+                        scene.layers.len(),
+                        structured.len()
+                    );
+                }
+            }
         }
         Commands::Render {
             input,
@@ -280,41 +574,90 @@ fn main() -> Result<()> {
             preset,
             profile,
             composition,
+            error_format,
         } => {
+            require_input(&input, &error_format);
+            check_json_unknown_fields(&input, &error_format);
             let start_time = Instant::now();
-            let compiler = compilers::detect(&input)?;
-            let mut compiled = compiler.compile(&input)?;
+            let compiler = match compilers::detect(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "unsupported_format", &format!("{e:#}"), 2),
+            };
+            let mut compiled = match compiler.compile(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
+            };
             let scene = compiled.as_static_mut();
-            if let Some(comp_name) = composition {
-                scene.apply_profile(&comp_name)?;
+            if let Some(comp_name) = composition
+                && let Err(e) = scene.apply_profile(&comp_name)
+            {
+                fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
-            capabilities::validate_scene_capabilities(scene)?;
+            if let Err(e) = capabilities::validate_scene_capabilities(scene) {
+                fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+            }
+
+            // Catch missing local assets before the (expensive) render starts,
+            // instead of after ffmpeg has been spawned. Paths are resolved the
+            // same way the asset loader resolves them (relative to the cwd).
+            if let Some(warning) = lint::check_local_assets(scene, None).first() {
+                fail(&error_format, "missing_asset", &warning.message, 1);
+            }
 
             let total_frames = (scene.canvas.duration_secs * scene.canvas.fps as f32).ceil() as u32;
-            println!(
-                "rustren: rendering {}x{} @ {}fps ({} frames, crf={}, preset={}) -> {}",
-                scene.canvas.width,
-                scene.canvas.height,
-                scene.canvas.fps,
-                total_frames,
-                crf,
-                preset,
-                output.display()
-            );
+            match error_format {
+                ErrorFormat::Text => println!(
+                    "rustren: rendering {}x{} @ {}fps ({} frames, crf={}, preset={}) -> {}",
+                    scene.canvas.width,
+                    scene.canvas.height,
+                    scene.canvas.fps,
+                    total_frames,
+                    crf,
+                    preset,
+                    output.display()
+                ),
+                ErrorFormat::Json => eprintln!(
+                    "rustren: rendering {}x{} @ {}fps ({} frames) -> {}",
+                    scene.canvas.width,
+                    scene.canvas.height,
+                    scene.canvas.fps,
+                    total_frames,
+                    output.display()
+                ),
+            }
 
-            render_scene_to_file_with_profile(
+            if let Err(e) = render_scene_to_file_with_profile(
                 scene,
                 &output,
                 Path::new(&cache_dir),
                 crf,
                 &preset,
                 profile,
-            )?;
-            println!(
-                "rustren: done in {:.2}s -> {}",
-                start_time.elapsed().as_secs_f32(),
-                output.display()
-            );
+            ) {
+                fail(&error_format, "render_failed", &format!("{e:#}"), 1);
+            }
+
+            let elapsed = start_time.elapsed().as_secs_f32();
+            match error_format {
+                ErrorFormat::Text => {
+                    println!("rustren: done in {:.2}s -> {}", elapsed, output.display())
+                }
+                ErrorFormat::Json => {
+                    let payload = serde_json::json!({
+                        "ok": true,
+                        "output": output,
+                        "canvas": {
+                            "width": scene.canvas.width,
+                            "height": scene.canvas.height,
+                            "fps": scene.canvas.fps,
+                            "duration_secs": scene.canvas.duration_secs,
+                        },
+                        "frames": total_frames,
+                        "elapsed_secs": elapsed,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+                }
+            }
         }
         Commands::Snapshot {
             input,
@@ -324,40 +667,108 @@ fn main() -> Result<()> {
             cols,
             cache_dir,
             composition,
+            error_format,
         } => {
+            require_input(&input, &error_format);
+            check_json_unknown_fields(&input, &error_format);
             let start_time = Instant::now();
-            let compiler = compilers::detect(&input)?;
-            let mut compiled = compiler.compile(&input)?;
+            let compiler = match compilers::detect(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "unsupported_format", &format!("{e:#}"), 2),
+            };
+            let mut compiled = match compiler.compile(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
+            };
             let scene = compiled.as_static_mut();
-            if let Some(comp_name) = composition {
-                scene.apply_profile(&comp_name)?;
+            if let Some(comp_name) = composition
+                && let Err(e) = scene.apply_profile(&comp_name)
+            {
+                fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
-            capabilities::validate_scene_capabilities(scene)?;
-            let assets = AssetStore::load_for_scene(scene, Path::new(&cache_dir))?;
-            render_snapshots(scene, &assets, &t, &output, sheet, cols)?;
-            println!(
-                "rustren: snapshot(s) rendered in {:.2}s -> {}",
-                start_time.elapsed().as_secs_f32(),
-                output.display()
-            );
+            if let Err(e) = capabilities::validate_scene_capabilities(scene) {
+                fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+            }
+            let assets = match AssetStore::load_for_scene(scene, Path::new(&cache_dir)) {
+                Ok(a) => a,
+                Err(e) => fail(&error_format, "missing_asset", &format!("{e:#}"), 1),
+            };
+            if let Err(e) = render_snapshots(scene, &assets, &t, &output, sheet, cols) {
+                fail(&error_format, "snapshot_failed", &format!("{e:#}"), 1);
+            }
+            let elapsed = start_time.elapsed().as_secs_f32();
+            match error_format {
+                ErrorFormat::Text => println!(
+                    "rustren: snapshot(s) rendered in {:.2}s -> {}",
+                    elapsed,
+                    output.display()
+                ),
+                ErrorFormat::Json => {
+                    let payload = serde_json::json!({
+                        "ok": true,
+                        "output": output,
+                        "times": t,
+                        "count": t.len(),
+                        "elapsed_secs": elapsed,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+                }
+            }
         }
         Commands::Layout {
             input,
             t,
             cache_dir,
             composition,
+            diagnose,
+            error_format,
         } => {
-            let compiler = compilers::detect(&input)?;
-            let mut compiled = compiler.compile(&input)?;
+            require_input(&input, &error_format);
+            check_json_unknown_fields(&input, &error_format);
+            let compiler = match compilers::detect(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "unsupported_format", &format!("{e:#}"), 2),
+            };
+            let mut compiled = match compiler.compile(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
+            };
             let scene = compiled.as_static_mut();
-            if let Some(comp_name) = composition {
-                scene.apply_profile(&comp_name)?;
+            if let Some(comp_name) = composition
+                && let Err(e) = scene.apply_profile(&comp_name)
+            {
+                fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
-            capabilities::validate_scene_capabilities(scene)?;
-            let assets = AssetStore::load_for_scene(scene, Path::new(&cache_dir))?;
-            let layout = renderer::inspect_layout_at_time(scene, &assets, t)?;
-            println!("{}", serde_json::to_string_pretty(&layout)?);
+            if let Err(e) = capabilities::validate_scene_capabilities(scene) {
+                fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+            }
+            let assets = match AssetStore::load_for_scene(scene, Path::new(&cache_dir)) {
+                Ok(a) => a,
+                Err(e) => fail(&error_format, "missing_asset", &format!("{e:#}"), 1),
+            };
+            let layout = match renderer::inspect_layout_at_time(scene, &assets, t) {
+                Ok(l) => l,
+                Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
+            };
+            if diagnose {
+                let diagnostics = match renderer::diagnose_layout_at_time(scene, &assets, t) {
+                    Ok(d) => d,
+                    Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
+                };
+                eprintln!(
+                    "rustren: layout diagnostics: {} issue(s) found",
+                    diagnostics.len()
+                );
+                let out = serde_json::json!({
+                    "layout": layout,
+                    "diagnostics": diagnostics,
+                });
+                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            } else {
+                println!("{}", serde_json::to_string_pretty(&layout).unwrap());
+            }
         }
+        #[cfg(feature = "pro")]
         Commands::Serve {
             host,
             port,
@@ -412,9 +823,65 @@ fn main() -> Result<()> {
             threshold,
             out,
             cache_dir,
+            error_format,
         } => {
-            run_diff(&baseline, &current, t, threshold, out.as_deref(), &cache_dir)?;
+            check_json_unknown_fields(&baseline, &error_format);
+            check_json_unknown_fields(&current, &error_format);
+            require_input(&baseline, &error_format);
+            require_input(&current, &error_format);
+            match run_diff(
+                &baseline,
+                &current,
+                t,
+                threshold,
+                out.as_deref(),
+                &cache_dir,
+            ) {
+                Ok(report) => {
+                    let regressed = report.mae as f32 > threshold;
+                    match error_format {
+                        ErrorFormat::Text => {
+                            println!(
+                                "Diff at t={:.2}s: MAE={:.6} RMSE={:.6} changed_pixels={:.2}% (threshold={:.6})",
+                                t, report.mae, report.rmse, report.changed_pct, threshold
+                            );
+                            if regressed {
+                                fail(
+                                    &error_format,
+                                    "visual_regression",
+                                    &format!(
+                                        "Visual regression detected: MAE {:.6} > threshold {:.6}",
+                                        report.mae, threshold
+                                    ),
+                                    1,
+                                );
+                            }
+                        }
+                        ErrorFormat::Json => {
+                            // One JSON document: `ok: false` already carries the verdict,
+                            // so a regression does not need a second error payload.
+                            // Round f32s so 0.01 does not leak as 0.009999999776482582.
+                            let round = |v: f32| ((v as f64) * 1e6).round() / 1e6;
+                            let payload = serde_json::json!({
+                                "ok": !regressed,
+                                "t": round(t),
+                                "mae": report.mae,
+                                "rmse": report.rmse,
+                                "changed_pixels_pct": report.changed_pct,
+                                "threshold": round(threshold),
+                                "out": out,
+                            });
+                            println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+                            if regressed {
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                }
+                Err(e) => fail(&error_format, "diff_failed", &format!("{e:#}"), 1),
+            }
         }
+        #[cfg(feature = "pro")]
         Commands::Studio {
             input,
             host,
@@ -424,8 +891,14 @@ fn main() -> Result<()> {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()?;
-            rt.block_on(run_studio(input.as_deref(), &host, port, &cache_dir))?;
+            rt.block_on(studio::run_studio(
+                input.as_deref(),
+                &host,
+                port,
+                &cache_dir,
+            ))?;
         }
+        #[cfg(feature = "pro")]
         Commands::Preview {
             input,
             host,
@@ -435,8 +908,9 @@ fn main() -> Result<()> {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()?;
-            rt.block_on(run_studio(Some(&input), &host, port, &cache_dir))?;
+            rt.block_on(studio::run_studio(Some(&input), &host, port, &cache_dir))?;
         }
+        #[cfg(feature = "pro")]
         Commands::Mcp { input } => {
             mcp::run_mcp_server(&input)?;
         }
@@ -446,6 +920,79 @@ fn main() -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+/// Print either the example listing or a single example's source.
+fn run_examples(name: Option<&str>, tag: Option<&str>, format: &ErrorFormat) -> Result<()> {
+    if let Some(name) = name {
+        let Some(example) = examples_cmd::find(name) else {
+            let message = format!(
+                "unknown example '{}'; run `rustren examples` to list {} examples",
+                name,
+                examples_cmd::EXAMPLES.len()
+            );
+            emit_error(format, "unknown_example", &message)?;
+            std::process::exit(2);
+        };
+        match format {
+            // Source goes to stdout unchanged so it can be piped straight to a file.
+            ErrorFormat::Text => print!("{}", example.source),
+            ErrorFormat::Json => {
+                let payload = serde_json::json!({
+                    "name": example.name,
+                    "description": example.description,
+                    "format": example.format,
+                    "tags": example.tags,
+                    "source": example.source,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            }
+        }
+        return Ok(());
+    }
+
+    let listed = examples_cmd::by_tag(tag);
+
+    // Unknown tags are a typo, not an empty result; fail so agents notice.
+    if tag.is_some() && listed.is_empty() {
+        let message = format!(
+            "no example has tag '{}'; available tags: {}",
+            tag.unwrap_or_default(),
+            examples_cmd::all_tags().join(", ")
+        );
+        emit_error(format, "unknown_example_tag", &message)?;
+        std::process::exit(2);
+    }
+
+    match format {
+        ErrorFormat::Json => {
+            let payload = serde_json::json!({
+                "count": listed.len(),
+                "tags": examples_cmd::all_tags(),
+                "examples": listed.iter().map(|e| serde_json::json!({
+                    "name": e.name,
+                    "description": e.description,
+                    "format": e.format,
+                    "tags": e.tags,
+                })).collect::<Vec<_>>(),
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+        }
+        ErrorFormat::Text => {
+            for example in &listed {
+                println!(
+                    "{} ({}) - {}",
+                    example.name, example.format, example.description
+                );
+            }
+            println!(
+                "\n{} example(s). Print one with `rustren examples <name>`; tags: {}",
+                listed.len(),
+                examples_cmd::all_tags().join(", ")
+            );
+        }
+    }
     Ok(())
 }
 
@@ -460,7 +1007,9 @@ fn collect_video_audio_tracks(
     let mut series_cursor = 0.0f32;
     for layer in layers {
         let local_start = match timeline {
-            schema::TimelineMode::Series => (series_cursor + layer.start_sec - layer.overlap_secs).max(0.0),
+            schema::TimelineMode::Series => {
+                (series_cursor + layer.start_sec - layer.overlap_secs).max(0.0)
+            }
             _ => layer.start_sec,
         };
         let layer_dur = layer
@@ -481,26 +1030,25 @@ fn collect_video_audio_tracks(
                 muted,
                 ..
             } if !*muted && *volume > 0.0 => {
-                if let Some(va) = assets.videos.get(src) {
-                    if va.has_audio {
-                        let effective_trim_end = trim_end_sec.or_else(|| {
-                            Some(trim_start_sec + layer_dur * playback_rate.max(0.1))
-                        });
-                        out.push((
-                            schema::AudioTrack {
-                                src: src.clone(),
-                                start_sec: global_start,
-                                volume: *volume,
-                                trim_start_sec: Some(*trim_start_sec),
-                                trim_end_sec: effective_trim_end,
-                                playback_rate: *playback_rate,
-                                fade_in_secs: 0.0,
-                                fade_out_secs: 0.0,
-                                animations: Vec::new(),
-                            },
-                            va.path.clone(),
-                        ));
-                    }
+                if let Some(va) = assets.videos.get(src)
+                    && va.has_audio
+                {
+                    let effective_trim_end = trim_end_sec
+                        .or_else(|| Some(trim_start_sec + layer_dur * playback_rate.max(0.1)));
+                    out.push((
+                        schema::AudioTrack {
+                            src: src.clone(),
+                            start_sec: global_start,
+                            volume: *volume,
+                            trim_start_sec: Some(*trim_start_sec),
+                            trim_end_sec: effective_trim_end,
+                            playback_rate: *playback_rate,
+                            fade_in_secs: 0.0,
+                            fade_out_secs: 0.0,
+                            animations: Vec::new(),
+                        },
+                        va.path.clone(),
+                    ));
                 }
             }
             schema::LayerKind::Container {
@@ -512,7 +1060,14 @@ fn collect_video_audio_tracks(
                     schema::TimelineMode::Global => time_offset,
                     schema::TimelineMode::Local | schema::TimelineMode::Series => global_start,
                 };
-                collect_video_audio_tracks(children, *child_tl, child_offset, layer_dur, assets, out);
+                collect_video_audio_tracks(
+                    children,
+                    *child_tl,
+                    child_offset,
+                    layer_dur,
+                    assets,
+                    out,
+                );
             }
             _ => {}
         }
@@ -543,6 +1098,8 @@ pub fn render_scene_to_file_with_profile(
 ) -> Result<()> {
     if profile {
         renderer::reset_cache_stats();
+    } else {
+        renderer::clear_render_caches();
     }
     let assets = AssetStore::load_for_scene(scene, cache_dir)?;
     let mut audio_tracks: Vec<_> = scene
@@ -579,81 +1136,166 @@ pub fn render_scene_to_file_with_profile(
         Vec::new()
     };
 
-    // Render in small parallel batches to keep RAM usage low
-    let batch_size = rayon::current_num_threads().max(4) as u32;
-    for batch_start in (0..total_frames).step_by(batch_size as usize) {
-        let batch_end = (batch_start + batch_size).min(total_frames);
-        let frames: Vec<(Vec<u8>, Vec<u64>)> = (batch_start..batch_end)
-            .into_par_iter()
-            .map(|idx| {
-                if profile {
-                    renderer::render_frame_with_base_profiled(
-                        scene,
-                        &assets,
-                        idx,
-                        static_prefix_len,
-                        static_base.as_ref(),
-                    )
-                } else {
-                    renderer::render_frame_with_base(
-                        scene,
-                        &assets,
-                        idx,
-                        static_prefix_len,
-                        static_base.as_ref(),
-                    )
-                    .map(|b| (b, Vec::new()))
-                }
-            })
-            .collect::<Result<Vec<_>>>()?;
+    // Render batches in parallel with Rayon while streaming encoded frames over a bounded channel.
+    let batch_size = (rayon::current_num_threads() * 8).clamp(16, 64) as u32;
+    let (tx, rx) =
+        std::sync::mpsc::sync_channel::<std::sync::Arc<Vec<u8>>>((batch_size as usize) * 2);
+    let writer_handle = std::thread::spawn(move || -> Result<()> {
+        for frame in rx {
+            pipe.write_frame(&frame)?;
+            if let Ok(buf) = std::sync::Arc::try_unwrap(frame) {
+                renderer::recycle_frame_buffer(buf);
+            }
+        }
+        pipe.finish()
+    });
 
-        for (frame, lns) in frames {
-            if profile {
-                for (i, ns) in lns.into_iter().enumerate() {
-                    total_layer_ns[i] += ns;
+    let mut render_err: Option<anyhow::Error> = None;
+    'batches: for batch_start in (0..total_frames).step_by(batch_size as usize) {
+        let batch_end = (batch_start + batch_size).min(total_frames);
+        let mut batch_sigs: Vec<(u32, Option<u64>)> =
+            Vec::with_capacity((batch_end - batch_start) as usize);
+        let mut unique_to_render: Vec<(u32, Option<u64>)> =
+            Vec::with_capacity((batch_end - batch_start) as usize);
+        let mut seen_sigs: Vec<u64> = Vec::with_capacity((batch_end - batch_start) as usize);
+
+        for idx in batch_start..batch_end {
+            let t = idx as f32 / scene.canvas.fps as f32;
+            let sig = renderer::compute_frame_temporal_signature(scene, t, static_prefix_len);
+            if let Some(s) = sig {
+                if seen_sigs.contains(&s) {
+                    batch_sigs.push((idx, Some(s)));
+                    continue;
+                }
+                seen_sigs.push(s);
+            }
+            batch_sigs.push((idx, sig));
+            unique_to_render.push((idx, sig));
+        }
+
+        let skipped_in_batch = batch_sigs.len() - unique_to_render.len();
+        if skipped_in_batch > 0 {
+            renderer::record_frame_dedup_hits(skipped_in_batch as u64);
+        }
+
+        let frames_res: Result<Vec<(u32, Option<u64>, std::sync::Arc<Vec<u8>>, Vec<u64>)>> =
+            unique_to_render
+                .into_par_iter()
+                .map(|(idx, sig)| {
+                    renderer::render_frame_arc_with_base_profiled(
+                        scene,
+                        &assets,
+                        idx,
+                        static_prefix_len,
+                        static_base.as_ref(),
+                        profile,
+                    )
+                    .map(|(arc, lns)| (idx, sig, arc, lns))
+                })
+                .collect();
+
+        match frames_res {
+            Ok(rendered) => {
+                let mut by_idx: Vec<(u32, std::sync::Arc<Vec<u8>>)> =
+                    Vec::with_capacity(rendered.len());
+                let mut by_sig: Vec<(u64, std::sync::Arc<Vec<u8>>)> =
+                    Vec::with_capacity(rendered.len());
+                for (idx, sig, arc, lns) in rendered {
+                    if profile {
+                        for (i, ns) in lns.into_iter().enumerate() {
+                            total_layer_ns[i] += ns;
+                        }
+                    }
+                    if let Some(s) = sig {
+                        by_sig.push((s, arc.clone()));
+                    }
+                    by_idx.push((idx, arc));
+                }
+                for (idx, sig) in batch_sigs {
+                    let frame = if let Some(s) = sig {
+                        by_sig
+                            .iter()
+                            .find(|(ks, _)| *ks == s)
+                            .map(|(_, a)| a.clone())
+                    } else {
+                        None
+                    }
+                    .or_else(|| {
+                        by_idx
+                            .iter()
+                            .find(|(ki, _)| *ki == idx)
+                            .map(|(_, a)| a.clone())
+                    })
+                    .expect("rendered frame must exist for batch index");
+                    if tx.send(frame).is_err() {
+                        break 'batches;
+                    }
                 }
             }
-            pipe.write_frame(&frame)?;
+            Err(e) => {
+                render_err = Some(e);
+                break 'batches;
+            }
         }
     }
 
-    pipe.finish()?;
+    drop(tx);
+    let writer_res = writer_handle
+        .join()
+        .map_err(|_| anyhow::anyhow!("FFmpeg writer thread panicked"))?;
+
+    if let Some(e) = render_err {
+        renderer::clear_render_caches();
+        return Err(e);
+    }
+    writer_res?;
+    renderer::clear_render_caches();
+
     if profile {
         let (svg_hits, svg_misses, blur_hits, blur_misses) = renderer::get_cache_stats();
-        println!("--- rustren profile ---");
-        println!("static_prefix_skipped: {static_prefix_len}/{} root layers", scene.layers.len());
-        println!(
-            "svg_raster_cache:  hits={svg_hits}, misses={svg_misses} ({:.1}% hit)",
-            if svg_hits + svg_misses > 0 {
-                svg_hits as f64 * 100.0 / (svg_hits + svg_misses) as f64
+        let (text_hits, text_misses) = renderer::get_text_cache_stats();
+        let (dedup_hits, dedup_misses) = renderer::get_frame_dedup_stats();
+        let pct = |h: u64, m: u64| {
+            if h + m > 0 {
+                h as f64 * 100.0 / (h + m) as f64
             } else {
                 0.0
             }
+        };
+        println!("--- rustren profile ---");
+        println!(
+            "static_prefix_skipped: {static_prefix_len}/{} root layers",
+            scene.layers.len()
+        );
+        println!(
+            "svg_raster_cache:  hits={svg_hits}, misses={svg_misses} ({:.1}% hit)",
+            pct(svg_hits, svg_misses)
         );
         println!(
             "blur_cache:        hits={blur_hits}, misses={blur_misses} ({:.1}% hit)",
-            if blur_hits + blur_misses > 0 {
-                blur_hits as f64 * 100.0 / (blur_hits + blur_misses) as f64
-            } else {
-                0.0
-            }
+            pct(blur_hits, blur_misses)
+        );
+        println!(
+            "text_raster_cache: hits={text_hits}, misses={text_misses} ({:.1}% hit)",
+            pct(text_hits, text_misses)
+        );
+        println!(
+            "frame_dedup_cache: hits={dedup_hits}, misses={dedup_misses} ({:.1}% hit)",
+            pct(dedup_hits, dedup_misses)
         );
         let mut ranked: Vec<(usize, u64)> = total_layer_ns.into_iter().enumerate().collect();
         ranked.sort_by(|a, b| b.1.cmp(&a.1));
         println!("top root layers (cumulative CPU time across {total_frames} frames):");
         for (idx, ns) in ranked.into_iter().filter(|(_, ns)| *ns > 0).take(10) {
-            let name = scene.layers[idx]
-                .name
-                .as_deref()
-                .unwrap_or("(unnamed)");
+            let name = scene.layers[idx].name.as_deref().unwrap_or("(unnamed)");
             println!("  layers[{idx}] ({name}): {:.2}ms", ns as f64 / 1_000_000.0);
         }
     }
     Ok(())
 }
 
-fn premul_to_rgba_image(w: u32, h: u32, mut data: Vec<u8>) -> Result<image::RgbaImage> {
-    for px in data.chunks_exact_mut(4) {
+pub(crate) fn premul_to_rgba_image(w: u32, h: u32, mut data: Vec<u8>) -> Result<image::RgbaImage> {
+    for px in data.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a > 0 && a < 255 {
             let af = 255.0 / a as f32;
@@ -684,15 +1326,17 @@ fn render_snapshots(
         })
         .collect::<Result<Vec<_>>>()?;
 
-    if sheet || frames.len() > 1 && output.extension().and_then(|e| e.to_str()) == Some("png") && sheet {
+    if sheet
+        || frames.len() > 1 && output.extension().and_then(|e| e.to_str()) == Some("png") && sheet
+    {
         // handled below
     }
 
     if !sheet && frames.len() == 1 {
-        if let Some(parent) = output.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = output.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
         frames[0].1.save(output)?;
         return Ok(());
@@ -711,10 +1355,7 @@ fn render_snapshots(
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("snapshot");
-            let ext = output
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("png");
+            let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("png");
             let parent = output.parent().unwrap_or_else(|| Path::new("."));
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)?;
@@ -753,10 +1394,10 @@ fn render_snapshots(
         let oy = pad + row * (th + pad);
         image::imageops::overlay(&mut canvas, &thumb, ox as i64, oy as i64);
     }
-    if let Some(parent) = output.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
     canvas.save(output)?;
     Ok(())
@@ -780,10 +1421,10 @@ fn render_preview_once(
     let assets = AssetStore::load_for_scene(scene, cache_dir)?;
     let rgba = renderer::render_frame_at_time(scene, &assets, t)?;
     let img = premul_to_rgba_image(scene.canvas.width, scene.canvas.height, rgba)?;
-    if let Some(parent) = output.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
     img.save(output)?;
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -840,7 +1481,9 @@ fn run_watch(
                 let touches_target = event.paths.iter().any(|p| p == &abs_input);
                 if touches_target && last_render.elapsed() >= Duration::from_millis(80) {
                     last_render = Instant::now();
-                    if let Err(e) = render_preview_once(&abs_input, t, output, cache_dir, composition) {
+                    if let Err(e) =
+                        render_preview_once(&abs_input, t, output, cache_dir, composition)
+                    {
                         eprintln!("Render error: {:#}", e);
                     }
                 }
@@ -851,14 +1494,21 @@ fn run_watch(
     Ok(())
 }
 
+#[derive(Debug)]
+struct DiffReport {
+    mae: f64,
+    rmse: f64,
+    changed_pct: f64,
+}
+
 fn run_diff(
     baseline: &Path,
     current: &Path,
     t: f32,
-    threshold: f32,
+    _threshold: f32,
     out: Option<&Path>,
     cache_dir: &Path,
-) -> Result<()> {
+) -> Result<DiffReport> {
     let base_compiler = compilers::detect(baseline)?;
     let base_compiled = base_compiler.compile(baseline)?;
     let scene_base = base_compiled.as_static();
@@ -885,8 +1535,10 @@ fn run_diff(
         );
     }
 
-    let img_base = premul_to_rgba_image(scene_base.canvas.width, scene_base.canvas.height, rgba_base)?;
-    let img_curr = premul_to_rgba_image(scene_curr.canvas.width, scene_curr.canvas.height, rgba_curr)?;
+    let img_base =
+        premul_to_rgba_image(scene_base.canvas.width, scene_base.canvas.height, rgba_base)?;
+    let img_curr =
+        premul_to_rgba_image(scene_curr.canvas.width, scene_curr.canvas.height, rgba_curr)?;
 
     let total_channels = (img_base.width() as u64) * (img_base.height() as u64) * 4;
     let mut abs_sum: u64 = 0;
@@ -917,470 +1569,21 @@ fn run_diff(
 
     let mae = (abs_sum as f64) / (total_channels as f64 * 255.0);
     let rmse = ((sq_sum as f64) / (total_channels as f64)).sqrt() / 255.0;
-    let changed_pct = (diff_pixels as f64) * 100.0 / ((img_base.width() as f64) * (img_base.height() as f64));
+    let changed_pct =
+        (diff_pixels as f64) * 100.0 / ((img_base.width() as f64) * (img_base.height() as f64));
 
     if let Some(out_path) = out {
-        if let Some(parent) = out_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
         diff_img.save(out_path)?;
     }
 
-    println!(
-        "Diff at t={:.2}s: MAE={:.6} RMSE={:.6} changed_pixels={:.2}% (threshold={:.6})",
-        t, mae, rmse, changed_pct, threshold
-    );
-
-    if mae as f32 > threshold {
-        anyhow::bail!(
-            "Visual regression detected: MAE {:.6} > threshold {:.6}",
-            mae,
-            threshold
-        );
-    }
-
-    Ok(())
-}
-
-async fn run_studio(input_path: Option<&Path>, host: &str, port: u16, cache_dir: &Path) -> Result<()> {
-    use axum::{
-        extract::{ws::WebSocketUpgrade, State},
-        response::Html,
-        routing::get,
-        Router,
-    };
-
-    #[derive(Clone)]
-    struct StudioState {
-        cache_dir: PathBuf,
-        input_path: Option<PathBuf>,
-    }
-
-    let state = StudioState {
-        cache_dir: cache_dir.to_path_buf(),
-        input_path: input_path.map(|p| p.to_path_buf()),
-    };
-
-    let app = Router::new()
-        .route("/", get(|| async { Html(include_str!("studio.html")) }))
-        .route(
-            "/logo.png",
-            get(|| async {
-                (
-                    [(axum::http::header::CONTENT_TYPE, "image/png")],
-                    include_bytes!("../assets/logo.png").as_slice(),
-                )
-            }),
-        )
-        .route(
-            "/ws",
-            get(
-                |ws: WebSocketUpgrade, State(state): State<StudioState>| async move {
-                    ws.on_upgrade(move |socket| handle_studio_ws(socket, state.cache_dir, state.input_path))
-                },
-            ),
-        )
-        .with_state(state);
-
-    let addr = format!("{}:{}", host, port);
-    println!("🦀 rustren studio / preview listening at http://{}", addr);
-    if let Some(p) = input_path {
-        println!("   Loading scene: {}", p.display());
-    }
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
-    let url = format!("http://{}", addr);
-    open_browser(&url);
-    axum::serve(listener, app).await?;
-    Ok(())
-}
-
-fn open_browser(url: &str) {
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .spawn();
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-}
-
-async fn handle_studio_ws(mut socket: axum::extract::ws::WebSocket, cache_dir: PathBuf, input_path: Option<PathBuf>) {
-    use axum::extract::ws::Message;
-    use std::io::Cursor;
-
-    #[derive(serde::Deserialize)]
-    struct StudioReq {
-        #[serde(default)]
-        action: Option<String>,
-        #[serde(default)]
-        scene: Option<String>,
-        #[serde(default)]
-        filename: Option<String>,
-        #[serde(default)]
-        content: Option<String>,
-        #[serde(default)]
-        t: Option<f32>,
-        #[serde(default)]
-        variables: Option<serde_json::Map<String, serde_json::Value>>,
-        #[serde(default)]
-        layer_index: Option<usize>,
-        #[serde(default)]
-        dx: Option<f32>,
-        #[serde(default)]
-        dy: Option<f32>,
-        #[serde(default)]
-        ds: Option<f32>,
-        #[serde(default)]
-        drot: Option<f32>,
-    }
-
-    let mut dropped_file: Option<(String, String)> = None;
-    let mut layer_offsets: std::collections::HashMap<usize, (f32, f32)> = std::collections::HashMap::new();
-    let mut layer_scales: std::collections::HashMap<usize, f32> = std::collections::HashMap::new();
-    let mut layer_rots: std::collections::HashMap<usize, f32> = std::collections::HashMap::new();
-
-    let parse_scene_from_str = |raw_content: &str, name_or_path: &str, vars: Option<&serde_json::Map<String, serde_json::Value>>| -> Result<(Scene, String, Vec<serde_json::Value>, serde_json::Value)> {
-        let mut content = raw_content.to_string();
-        let mut detected_vars = Vec::new();
-        if let Ok(doc) = scraper::Html::parse_document(&content)
-            .select(&scraper::Selector::parse("html[data-composition-variables]").unwrap())
-            .next()
-            .and_then(|el| el.value().attr("data-composition-variables"))
-            .map(|v| serde_json::from_str::<Vec<serde_json::Value>>(v))
-            .transpose()
-        {
-            if let Some(dv) = doc {
-                detected_vars = dv;
-            }
-        }
-
-        for dv in &detected_vars {
-            if let (Some(id), Some(def)) = (dv.get("id").and_then(|v| v.as_str()), dv.get("default")) {
-                let placeholder = format!("{{{{{}}}}}", id);
-                let override_val = vars.and_then(|m| m.get(id)).unwrap_or(def);
-                let val_str = match override_val {
-                    serde_json::Value::String(s) => s.clone(),
-                    serde_json::Value::Number(n) => n.to_string(),
-                    serde_json::Value::Bool(b) => b.to_string(),
-                    other => other.to_string(),
-                };
-                content = content.replace(&placeholder, &val_str);
-            }
-        }
-        if let Some(v_map) = vars {
-            for (k, val) in v_map {
-                let placeholder = format!("{{{{{}}}}}", k);
-                let val_str = match val {
-                    serde_json::Value::String(s) => s.clone(),
-                    serde_json::Value::Number(n) => n.to_string(),
-                    serde_json::Value::Bool(b) => b.to_string(),
-                    other => other.to_string(),
-                };
-                content = content.replace(&placeholder, &val_str);
-            }
-        }
-
-        let is_html = name_or_path.ends_with(".html") || name_or_path.ends_with(".htm");
-        let scene = if is_html {
-            compilers::html::parse_html_scene(&content)?
-        } else {
-            serde_json::from_str::<Scene>(&content)?
-        };
-        let scene_val = serde_json::json!({
-            "canvas": {
-                "width": scene.canvas.width,
-                "height": scene.canvas.height,
-                "fps": scene.canvas.fps,
-                "duration_secs": scene.canvas.duration_secs,
-            },
-            "layers": scene.layers.iter().map(|l| {
-                serde_json::json!({
-                    "name": l.name,
-                    "type": match &l.kind {
-                        schema::LayerKind::Text { .. } => "text",
-                        schema::LayerKind::Image { .. } => "image",
-                        schema::LayerKind::Rect { .. } => "rect",
-                        schema::LayerKind::Circle { .. } => "circle",
-                        schema::LayerKind::Video { .. } => "video",
-                        schema::LayerKind::Waveform { .. } => "waveform",
-                        schema::LayerKind::Lottie { .. } => "lottie",
-                        schema::LayerKind::Svg { .. } => "svg",
-                        schema::LayerKind::Container { .. } => "container",
-                    },
-                    "start_sec": l.start_sec,
-                    "duration_secs": l.duration_secs,
-                    "animations": l.animations.iter().map(|a| {
-                        serde_json::json!({
-                            "start_sec": a.start_sec,
-                            "end_sec": a.end_sec,
-                        })
-                    }).collect::<Vec<_>>(),
-                })
-            }).collect::<Vec<_>>()
-        });
-        Ok((scene, name_or_path.to_string(), detected_vars, scene_val))
-    };
-
-    let load_current_scene = |dropped: Option<&(String, String)>, vars: Option<&serde_json::Map<String, serde_json::Value>>| -> Result<(Scene, String, Vec<serde_json::Value>, serde_json::Value)> {
-        if let Some((fname, fcontent)) = dropped {
-            parse_scene_from_str(fcontent, fname, vars)
-        } else if let Some(ref path) = input_path {
-            let content = std::fs::read_to_string(path)?;
-            parse_scene_from_str(&content, &path.display().to_string(), vars)
-        } else {
-            let default_json = "{\n  \"canvas\": { \"width\": 1280, \"height\": 720, \"fps\": 30, \"duration_secs\": 4.0, \"background\": { \"color\": \"#0b0d13\" } },\n  \"layers\": [\n    { \"type\": \"rect\", \"x\": 340, \"y\": 210, \"width\": 600, \"height\": 300, \"color\": \"#1e293b\" },\n    { \"type\": \"text\", \"x\": 640, \"y\": 360, \"anchor\": \"center\", \"content\": \"RUSTREN STUDIO\", \"font_size\": 48, \"color\": \"#60a5fa\" }\n  ]\n}";
-            let scene: Scene = serde_json::from_str(default_json)?;
-            let scene_val = serde_json::json!({
-                "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 4.0 },
-                "layers": [
-                    { "id": "background", "type": "rect", "start_sec": 0.0, "duration_secs": 4.0 },
-                    { "id": "title", "type": "text", "start_sec": 0.0, "duration_secs": 4.0 }
-                ]
-            });
-            Ok((scene, "default_scene.json".to_string(), vec![], scene_val))
-        }
-    };
-
-    while let Some(Ok(msg)) = socket.recv().await {
-        let Message::Text(txt) = msg else { continue };
-        let req: StudioReq = match serde_json::from_str(&txt) {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = socket
-                    .send(Message::Text(
-                        serde_json::json!({ "error": format!("Invalid request: {}", e) })
-                            .to_string(),
-                    ))
-                    .await;
-                continue;
-            }
-        };
-
-        if req.action.as_deref() == Some("transform_layer") {
-            let idx = req.layer_index.unwrap_or(0);
-            if let Some(ds) = req.ds {
-                let s = layer_scales.entry(idx).or_insert(1.0);
-                *s = (*s + ds).clamp(0.05, 10.0);
-            }
-            if let Some(drot) = req.drot {
-                let r = layer_rots.entry(idx).or_insert(0.0);
-                *r += drot;
-            }
-            let _ = socket
-                .send(Message::Text(
-                    serde_json::json!({ "type": "layer_transformed", "layer_index": idx }).to_string(),
-                ))
-                .await;
-            continue;
-        }
-
-        if req.action.as_deref() == Some("move_layer") {
-            let idx = req.layer_index.unwrap_or(0);
-            let dx = req.dx.unwrap_or(0.0);
-            let dy = req.dy.unwrap_or(0.0);
-            let entry = layer_offsets.entry(idx).or_insert((0.0, 0.0));
-            entry.0 += dx;
-            entry.1 += dy;
-            let _ = socket
-                .send(Message::Text(
-                    serde_json::json!({ "type": "layer_moved", "layer_index": idx }).to_string(),
-                ))
-                .await;
-            continue;
-        }
-
-        if req.action.as_deref() == Some("load_file") {
-            layer_offsets.clear();
-            if let (Some(fname), Some(fcontent)) = (req.filename, req.content) {
-                match parse_scene_from_str(&fcontent, &fname, None) {
-                    Ok((_scene, path_str, vars, scene_val)) => {
-                        dropped_file = Some((fname, fcontent));
-                        let _ = socket.send(Message::Text(
-                            serde_json::json!({
-                                "type": "init",
-                                "scene": scene_val,
-                                "path": path_str,
-                                "variables": vars
-                            }).to_string()
-                        )).await;
-                    }
-                    Err(e) => {
-                        let _ = socket.send(Message::Text(
-                            serde_json::json!({ "error": format!("Failed to parse dropped file: {:#}", e) }).to_string()
-                        )).await;
-                    }
-                }
-            }
-            continue;
-        }
-
-        if req.action.as_deref() == Some("export_mp4") {
-            match load_current_scene(dropped_file.as_ref(), req.variables.as_ref()) {
-                Ok((scene, _, _, _)) => {
-                    let out_path = PathBuf::from("rustren_studio_export.mp4");
-                    let cache_clone = cache_dir.clone();
-                    let out_clone = out_path.clone();
-                    let res = tokio::task::spawn_blocking(move || {
-                        render_scene_to_file(&scene, &out_clone, &cache_clone)
-                    })
-                    .await;
-                    match res {
-                        Ok(Ok(_)) => {
-                            let _ = socket
-                                .send(Message::Text(
-                                    serde_json::json!({
-                                        "type": "export_done",
-                                        "path": out_path.display().to_string()
-                                    })
-                                    .to_string(),
-                                ))
-                                .await;
-                        }
-                        Ok(Err(e)) => {
-                            let _ = socket
-                                .send(Message::Text(
-                                    serde_json::json!({ "error": format!("Export failed: {:#}", e) })
-                                        .to_string(),
-                                ))
-                                .await;
-                        }
-                        Err(e) => {
-                            let _ = socket
-                                .send(Message::Text(
-                                    serde_json::json!({ "error": format!("Export task panicked: {}", e) })
-                                        .to_string(),
-                                ))
-                                .await;
-                        }
-                    }
-                }
-                Err(e) => {
-                    let _ = socket
-                        .send(Message::Text(
-                            serde_json::json!({ "error": format!("Export failed: {:#}", e) })
-                                .to_string(),
-                        ))
-                        .await;
-                }
-            }
-            continue;
-        }
-
-        if req.action.as_deref() == Some("get_scene") {
-            match load_current_scene(dropped_file.as_ref(), None) {
-                Ok((_scene, path_str, vars, scene_val)) => {
-                    let _ = socket.send(Message::Text(
-                        serde_json::json!({
-                            "type": "init",
-                            "scene": scene_val,
-                            "path": path_str,
-                            "variables": vars
-                        }).to_string()
-                    )).await;
-                }
-                Err(e) => {
-                    let _ = socket.send(Message::Text(
-                        serde_json::json!({ "error": format!("Failed to load scene: {:#}", e) }).to_string()
-                    )).await;
-                }
-            }
-            continue;
-        }
-
-        let t = req.t.unwrap_or(0.0);
-        let start = std::time::Instant::now();
-        let render_res: Result<(Vec<u8>, u32, u32)> = (|| {
-            let mut scene = if let Some(ref s_str) = req.scene {
-                lint::validate_no_unknown_fields(s_str)?;
-                serde_json::from_str::<Scene>(s_str)?
-            } else {
-                let (s, _, _, _) = load_current_scene(dropped_file.as_ref(), req.variables.as_ref())?;
-                s
-            };
-            for (&idx, &(ox, oy)) in &layer_offsets {
-                if let Some(layer) = scene.layers.get_mut(idx) {
-                    match &mut layer.kind {
-                        schema::LayerKind::Rect { x, y, .. }
-                        | schema::LayerKind::Text { x, y, .. }
-                        | schema::LayerKind::Image { x, y, .. }
-                        | schema::LayerKind::Svg { x, y, .. }
-                        | schema::LayerKind::Video { x, y, .. }
-                        | schema::LayerKind::Waveform { x, y, .. }
-                        | schema::LayerKind::Lottie { x, y, .. }
-                        | schema::LayerKind::Container { x, y, .. } => {
-                            *x += ox;
-                            *y += oy;
-                        }
-                        schema::LayerKind::Circle { cx, cy, .. } => {
-                            *cx += ox;
-                            *cy += oy;
-                        }
-                    }
-                }
-            }
-
-            for (&idx, &smul) in &layer_scales {
-                if let Some(layer) = scene.layers.get_mut(idx) {
-                    match &mut layer.kind {
-                        schema::LayerKind::Rect { scale, .. }
-                        | schema::LayerKind::Circle { scale, .. }
-                        | schema::LayerKind::Text { scale, .. }
-                        | schema::LayerKind::Image { scale, .. }
-                        | schema::LayerKind::Video { scale, .. }
-                        | schema::LayerKind::Waveform { scale, .. }
-                        | schema::LayerKind::Lottie { scale, .. }
-                        | schema::LayerKind::Container { scale, .. } => {
-                            *scale *= smul;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            for (&idx, &drot) in &layer_rots {
-                if let Some(layer) = scene.layers.get_mut(idx) {
-                    match &mut layer.kind {
-                        schema::LayerKind::Rect { rotation, .. }
-                        | schema::LayerKind::Image { rotation, .. }
-                        | schema::LayerKind::Svg { rotation, .. }
-                        | schema::LayerKind::Video { rotation, .. }
-                        | schema::LayerKind::Container { rotation, .. } => {
-                            *rotation += drot;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-
-            capabilities::validate_scene_capabilities(&scene)?;
-            let assets = AssetStore::load_for_scene(&scene, &cache_dir)?;
-            let rgba = renderer::render_frame_at_time(&scene, &assets, t)?;
-            let img = premul_to_rgba_image(scene.canvas.width, scene.canvas.height, rgba)?;
-            let mut png_bytes = Vec::new();
-            img.write_to(&mut Cursor::new(&mut png_bytes), image::ImageFormat::Png)?;
-            Ok((png_bytes, scene.canvas.width, scene.canvas.height))
-        })();
-
-        match render_res {
-            Ok((png_bytes, width, height)) => {
-                let ms = start.elapsed().as_secs_f64() * 1000.0;
-                let _ = socket.send(Message::Binary(png_bytes)).await;
-                let _ = socket
-                    .send(Message::Text(
-                        serde_json::json!({ "type": "stats", "width": width, "height": height, "ms": ms })
-                            .to_string(),
-                    ))
-                    .await;
-            }
-            Err(e) => {
-                let _ = socket
-                    .send(Message::Text(
-                        serde_json::json!({ "error": format!("{:#}", e) }).to_string(),
-                    ))
-                    .await;
-            }
-        }
-    }
+    Ok(DiffReport {
+        mae,
+        rmse,
+        changed_pct,
+    })
 }

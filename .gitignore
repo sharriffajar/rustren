@@ -14,9 +14,25 @@
 snapshot*.png
 frame_*.png
 
+# Python bytecode from scripts/ and sdk/ checks
+__pycache__/
+*.pyc
+
 # Environment & OS files
 .env
 .env.*
 .DS_Store
 Thumbs.db
 rustren-windows-x86_64.zip
+
+# External archive & catalog
+zh1ddu.zip
+hyperframes-catalog/
+
+# Pro exclusive crate & commercial templates
+crates/rustren-pro/
+examples/showcase_*.html
+examples/components/
+
+# Local experiment / scratch workspaces
+work/

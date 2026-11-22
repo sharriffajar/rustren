@@ -4,7 +4,7 @@
 
 # rustren
 
-Browserless 2D video render engine in Rust — built to be **fast** and **predictable for AI-generated video**.
+Browserless 2.5D video render engine in Rust — built to be **fast** and **predictable for AI-generated video**.
 
 ```
 AI generates (JSON / HTML) → Compiler parses to IR → Schema validates → Previews (snapshot / layout) → Renderer executes → MP4 out
@@ -12,23 +12,64 @@ AI generates (JSON / HTML) → Compiler parses to IR → Schema validates → Pr
 
 `rustren` compiles declarative **JSON** or **HTML** scenes into an MP4 video or PNG frame snapshots without spawning a headless browser, DOM, or Chromium engine. Every stage of the pipeline is explicit, inspectable, and deterministic.
 
-## Teaser — Rustren Showreel (17s, 30fps)
+## Teaser — Rustren Showreel (60s, 30fps, 16 Scenes)
 **100% Rust, no browser. `JSON / HTML in → MP4 out.`**
 
-- **Source JSON:** [examples/showreel.json](examples/showreel.json) (`44` root layers, `65 KB`)
-- **Output MP4:** [assets/showreel.mp4](assets/showreel.mp4) (`1280×720 @ 30fps`, `17.0s` / `510` frames, `--crf 18 --preset medium`)
-- **Hardware:** `4 vCPU` Intel Xeon E5-2630 v4 @ 2.20GHz, `15 GiB` RAM (CPU-only, no GPU)
+- **Source JSON:** [examples/showreel.json](examples/showreel.json) (`93` root layers, `16` scenes including 2.5D spatial cards, isometric bento, card flips, surface shaders, and finale)
+- **Output MP4:** [assets/showreel.mp4](assets/showreel.mp4) (`1280×720 @ 30fps`, `60.0s` / `1,800` frames, default `--crf 18 --preset medium`)
+- **Hardware:** `8 vCPU` Intel Xeon E5-2630 v4 @ 2.20GHz, `15 GiB` RAM (CPU-only, no GPU)
 
-| Metric | Measured (`examples/showreel.json`) |
+| Metric | Measured (`--preset medium --crf 18`) |
 | :--- | :--- |
-| **Render Time (Wall Clock)** | `6.50s` |
-| **Average Speed** | `78.5 fps` (`2.62×` real-time) |
-| **Peak RAM (Max RSS)** | `305.6 MB` (`312,916 KB`) |
-| **MP4 File Size** | `358.8 KB` (`367,401 bytes`) |
-| **Total Bitrate** | `172.9 kbps` |
-| **Duration / Frame** | `12.7 ms / frame` |
+| **Render Time (Wall Clock)** | `11.71s` *(or `8.09s` on `veryfast`, `6.59s` on `ultrafast`)* |
+| **Average Speed** | `153.7 fps` (`5.12×` real-time) |
+| **MP4 File Size** | `2.2 MB` |
+| **Duration / Frame** | `6.51 ms / frame` |
+| **Frame Dedup Cache Hit** | `66.7%` (`1,200 hits / 600 misses`) |
 
-<video src="assets/showreel.mp4" controls muted playsinline width="720"></video>
+<details>
+<summary><strong>Preset Scaling Curve (<code>--crf 18</code>, 60s / 1,800 frames)</strong></summary>
+
+<p align="center">
+  <strong>Render time by preset</strong> (seconds, lower = faster)
+</p>
+
+```mermaid
+xychart-beta
+    title "Render Time by Preset (seconds) — 60s 720p30 @ CRF 18"
+    x-axis [ultrafast, superfast, veryfast, faster, fast, medium]
+    y-axis "Render time (s)" 0 --> 13
+    line [6.59, 6.79, 8.09, 9.59, 10.27, 11.71]
+```
+
+<p align="center">
+  <strong>MP4 file size by preset</strong> (MB, lower = smaller)
+</p>
+
+```mermaid
+xychart-beta
+    title "MP4 File Size by Preset (MB) — 60s 720p30 @ CRF 18"
+    x-axis [ultrafast, superfast, veryfast, faster, fast, medium]
+    y-axis "File size (MB)" 0 --> 9
+    line [7.8, 3.4, 1.9, 2.0, 2.1, 2.2]
+```
+
+> Measured on `examples/showreel.json`, one run per preset, so differences of a few percent are within run-to-run noise. Read the two charts together: `veryfast` is the best trade-off here — it renders faster than `faster`/`fast`/`medium` **and** produces the smallest file (`1.9 MB`), while `ultrafast`/`superfast` render slightly faster but at a much larger file size.
+
+| Preset | Render Time | Average Speed | MP4 File Size |
+| :--- | :--- | :--- | :--- |
+| `ultrafast` | `6.59s` | `273.1 fps` (`9.10×`) | `7.8 MB` |
+| `superfast` | `6.79s` | `265.1 fps` (`8.84×`) | `3.4 MB` |
+| `veryfast` | `8.09s` | `222.5 fps` (`7.42×`) | `1.9 MB` |
+| `faster` | `9.59s` | `187.7 fps` (`6.26×`) | `2.0 MB` |
+| `fast` | `10.27s` | `175.3 fps` (`5.84×`) | `2.1 MB` |
+| `medium` *(default)* | `11.71s` | `153.7 fps` (`5.12×`) | `2.2 MB` |
+
+</details>
+
+https://github.com/user-attachments/assets/7089ed1a-c188-4d1b-9f3a-ac08d2ca9e64
+
+> Full 60s `1280×720 @ 30fps` MP4: [assets/showreel.mp4](assets/showreel.mp4)
 
 ## Zero-Encode Preview (`snapshot` & `layout`) — AI One-Shot Loop
 Unlike traditional video pipelines that force you to encode a full MP4 just to check alignment, `rustren` lets AI agents and developers inspect any timestamp in milliseconds:
@@ -36,8 +77,8 @@ Unlike traditional video pipelines that force you to encode a full MP4 just to c
 ![Rustren contact sheet preview](assets/showreel_sheet.png)
 
 ```bash
-# Render 6 keyframes across the 17s showreel into one 3x2 contact sheet (~0.22s, no FFmpeg)
-rustren snapshot examples/showreel.json -t 1.5,3.2,5.6,7.0,11.0,14.5 --sheet --cols 3 -o assets/showreel_sheet.png
+# Render 16 keyframes across the 60s showreel into one 4x4 contact sheet (~0.95s, no FFmpeg)
+rustren snapshot examples/showreel.json -t 1.5,3.3,5.5,7.0,8.8,11.0,14.5,18.5,23.5,28.0,32.5,37.5,42.0,47.0,51.5,57.5 --sheet --cols 4 -o assets/showreel_sheet.png
 
 # Or inspect exact computed bounding boxes & measured text widths as JSON
 rustren layout examples/showreel.json -t 14.5
@@ -78,6 +119,7 @@ rustren render examples/cuboid_carousel.html -o cuboid.mp4
 ## Prerequisites & Installation
 - **Rust toolchain** (edition `2024`, Cargo)
 - **`ffmpeg`** (and `ffprobe` for `video` layers) available in `PATH`
+- **Automatic GPU Hardware Encoding**: Probes for a working GPU H.264 encoder (`h264_nvenc`, `h264_videotoolbox`, `h264_qsv`) by default and falls back cleanly to `libx264` CPU encoding when unavailable. Override with `RUSTREN_HW_ENCODER=off` (force CPU) or an explicit encoder name.
 
 Build from source:
 ```bash
@@ -142,6 +184,8 @@ rustren capabilities
 # Validate and lint a scene JSON before rendering (add --strict-determinism for CI)
 rustren validate scene.json
 rustren validate scene.json --strict-determinism
+# Machine-readable result on stdout: {valid, warnings:[{code,path,message,fix,...}]}
+rustren validate scene.json --error-format json
 
 # Render a single frame or contact sheet to PNG (no FFmpeg encode)
 rustren snapshot scene.json -t 1.5 -o frame.png
@@ -152,6 +196,8 @@ rustren layout scene.json -t 5.0
 
 # Render scene JSON to MP4 (default: --crf 18 --preset medium)
 rustren render scene.json -o output.mp4
+# Machine-readable summary on stdout, progress on stderr
+rustren render scene.json -o output.mp4 --error-format json
 
 # Render with custom encoding options and per-layer/cache profiling
 rustren render scene.json -o output.mp4 --crf 20 --preset fast --profile
@@ -184,9 +230,19 @@ Type definitions matching `schema.json` are included for AI pipelines:
 - **TypeScript:** [sdk/typescript/rustren.d.ts](sdk/typescript/rustren.d.ts)
 - **Python:** [sdk/python/rustren_types.py](sdk/python/rustren_types.py)
 
+Both files are generated from the schema. After editing `schema.json` run:
+
+```bash
+python3 scripts/gen_sdk.py          # rewrite both SDK files
+python3 scripts/gen_sdk.py --check  # exit 1 when they are stale
+```
+
+`cargo test` enforces the same parity (`tests/sdk_parity.rs`), so a stale SDK fails the build
+even without Python.
+
 ## Examples
 Browse [examples/](examples) for full scenes you can validate or render directly, including:
-- [examples/showreel.json](examples/showreel.json) — 17-second v1.1 showreel (`dynamic` typewriter & timecode, `skew_x`, `anchor`, `stagger_secs`)
+- [examples/showreel.json](examples/showreel.json) — 60-second, 16-scene v1.1 showreel (2.5D perspective, surface shaders, `dynamic` typewriter & timecode, `skew_x`, `anchor`, `stagger_secs`)
 - [examples/showreel.html](examples/showreel.html) — declarative HTML showreel scene
 - [examples/cuboid_carousel.html](examples/cuboid_carousel.html) — 200-frame 1080p declarative HTML card carousel
 - [examples/rustren_showcase_15s.json](examples/rustren_showcase_15s.json) — 15-second multi-scene showcase
@@ -195,13 +251,19 @@ Browse [examples/](examples) for full scenes you can validate or render directly
 
 ## Documentation & Testing
 - Full schema reference: [SCHEMA.md](SCHEMA.md) & [schema.json](schema.json)
+- AI agent skill (workflow, rules, recipes): [SKILL.md](SKILL.md)
 - Run unit & conformance tests:
 ```bash
 cargo test --release
 ```
 
 ## License
-Licensed under the [Apache License, Version 2.0](LICENSE).
+`rustren` is **dual-licensed**:
+
+- **Open Source — [GNU Affero General Public License v3.0 (`AGPL-3.0-only`)](LICENSE)**: Free to use, modify, and self-host for personal projects, research, and AGPL-compatible open-source software. If you run a modified or integrated version of `rustren` as a network service / SaaS, you must make the corresponding source code available under AGPL-3.0.
+- **Commercial License (Whitelist)**: For companies, agencies, or SaaS products that want to embed or operate `rustren` in proprietary / closed-source commercial workflows without AGPL-3.0 obligations, please contact the repository owner to obtain a commercial license.
+
+*(Note: Previous releases `v0.1.0`–`v0.3.1` remain under their original Apache-2.0 license.)*
 
 
 ---
