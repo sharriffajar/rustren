@@ -1,0 +1,28 @@
+{
+  "title": "Why never go out at Maghrib?",
+  "answer": "Because someone is waiting|under the tree",
+  "scene": "night",
+  "props": [
+    {"type": "house", "x": 0.14, "scale": 0.85},
+    {"type": "lamp", "x": 0.46, "scale": 0.78},
+    {"type": "ball", "x": 0.55},
+    {"type": "tree", "x": 0.88, "scale": 1.05}
+  ],
+  "figures": [
+    {"id": "raka", "x": 0.22, "label": "Raka", "scale": 0.88, "hat": "cap", "hatColor": "#E2574C", "facing": "right"},
+    {"id": "kunti", "x": 1.16, "label": "Kunti", "head": "#E8EEF2", "hat": "hair", "hatColor": "#1B1B1F", "facing": "left"}
+  ],
+  "beats": [
+    {"who": "raka", "do": "walk", "at": 0.0, "for": 1.4, "to": 0.48, "say": "Ambil bola dulu"},
+    {"who": "kunti", "do": "walk", "at": 1.1, "for": 1.2, "to": 0.78, "say": "Dek..."},
+    {"who": "raka", "do": "look", "at": 2.1, "for": 0.7, "to": "kunti"},
+    {"who": "kunti", "do": "wave", "at": 2.3, "for": 1.5, "say": "Temani aku..."},
+    {"who": "raka", "do": "surprised", "at": 2.8, "for": 1.0, "say": "KUNTILANAK!!"},
+    {"who": "raka", "do": "run", "at": 3.8, "for": 0.9, "to": 0.20, "say": "AMPUN BU!"},
+    {"who": "kunti", "do": "laugh", "at": 4.2, "for": 1.4, "say": "Hehehe..."},
+    {"who": "raka", "do": "surprised", "at": 4.7, "for": 1.1, "say": "Pantes dilarang!"}
+  ],
+  "arrows": [
+    {"from": "kunti", "to": "raka", "at": 2.2, "for": 0.45, "color": "#FF6B6B"}
+  ]
+}
