@@ -249,7 +249,10 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 - **Container Inheritance**:
   - Container `opacity` does **not** cascade to `children` by default (`cascade_opacity: false`), though if `opacity <= 0` children are skipped. Set `"cascade_opacity": true` to fade an entire scene/container together (enable `cascade_opacity: true` on nested containers as well if they should inherit).
   - `start_sec` / `end_sec` on `children` are evaluated according to the container's `timeline` mode (`"global"`, `"local"`, or `"series"`), and when the parent container is outside its active window, all `children` are skipped.
-  - `cx`, `cy`, `r` apply to `circle` (enabling pulse & ripple animations).
+  - `cx`, `cy`, `r` set the absolute center/radius of `circle` (enabling pulse & ripple animations). Animating `x`/`y` on `circle` applies an **additive offset** on top of `cx`/`cy` rather than setting the absolute center (`rustren validate` warns with `CIRCLE_XY_ANIMATION`).
+  - Inside a `container`, children with `position: "relative"` (the default) have static `x`/`y` (or `cx`/`cy` on `circle`) ignored by Taffy flex layout (`FLEX_CHILD_XY_IGNORED`), while `x`/`y` **animations** still apply as additive offsets (used by `pan-*`/`slide-*` transitions). Set `"position": "absolute"` to honor static coordinates.
+  - **`lottie` timing**: `lottie` layers evaluate against the **global scene clock (`time_sec`)**, not `t - start_sec`. For multi-shot scenes where a Lottie layer starts after `t = 0`, offset its internal keyframes by `start_sec * fps` (with `loop_animation: false`) or animate `progress` (`0.0..1.0`).
+  - **`audio[]` duration**: always set `trim_end_sec <= canvas.duration_secs` (`trim-end` in HTML) on every audio track so muxed container duration does not extend past the video canvas (`AUDIO_MISSING_TRIM_END`).
   - `rotation` applies to `container`, `rect`, `image`, `video`, and `svg`.
   - `scale` applies to `container`, `rect`, `text`, `image`, `video`, and `circle`.
   - `scale_x` / `scale_y` multiply the layer `scale` per axis for transform-capable layers; `focal_x` / `focal_y` drive video `cover` cropping.
@@ -263,8 +266,11 @@ Use these primitives to keep AI-generated JSON compact and expressive:
   - When `fonts: []`, the engine automatically falls back to system sans-serif.
   - `font_family` matches the font's internal family name. `font_weight: "bold"` requests bold weight from `cosmic-text`.
   - `text_align` aligns text within `max_width` (or canvas width if omitted). Supports `\n` newlines and system color emojis.
+  - When a `text` layer sets `max_width` and uses a horizontally centered `anchor` (`"center"`, `"top_center"`, `"bottom_center"`), also set `"text_align": "center"` (`text-align="center"` in HTML) so wrapped lines center inside the box (`TEXT_ANCHOR_VS_ALIGN`).
 - **Gradients & Colors**: Colors use hex strings (`#RGB`, `#RRGGBB`, `#RRGGBBAA`). `gradient` supports `"type": "linear" | "radial"` and multi-stop `"stops": [{ "offset": 0.0, "color": "#..." }, ...]` (or 2-stop `"from"` / `"to"`). `angle` is measured clockwise in degrees from the positive X-axis (`0°` = left-to-right, `90°` = top-to-bottom).
-- **SVG**: Rendered via `resvg`/`usvg` (supports `<path>`, `<rect>`, `<circle>`, `<pattern>`, `<radialGradient>`, `<linearGradient>`, etc.).
+  - **Radial gradients in JSON**: `gradient` (`"type": "radial"`) accepts optional normalized `cx`, `cy`, `r`, `fx`, `fy` (`0.0..1.0`, `r` relative to `max(width, height)`) alongside `stops` in strict JSON validation.
+  - **Radial gradients in HTML**: CSS `radial-gradient(circle|ellipse|at X% Y%, ...)` parses `cx`/`cy` (mirroring `fx = cx`, `fy = cy`, default `r`).
+- **SVG & HTML `<path>`**: Rendered via `resvg`/`usvg` (supports `<path>`, `<rect>`, `<circle>`, `<pattern>`, `<radialGradient>`, `<linearGradient>`, etc.). Inline `<svg>` layers with `width`/`height` must declare exact camelCase `viewBox="0 0 W H"` (`SVG_MISSING_VIEWBOX`); external `.svg` files must also include `xmlns="http://www.w3.org/2000/svg"`. In HTML scenes, every `<path>` element must have an `<svg>` ancestor (orphan `<path>` outside `<svg>` fails compilation).
 
 ## Output Specs & Performance
 - **Format**: MP4 (H.264 High Profile, `yuv420p`, `30fps` default).

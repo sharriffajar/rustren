@@ -1089,7 +1089,9 @@ fn check_layers_unknown_fields(layers: &[serde_json::Value], prefix: &str) -> an
             check_allowed_keys(
                 grad,
                 &format!("{path}.gradient"),
-                &["type", "from", "to", "stops", "angle"],
+                &[
+                    "type", "from", "to", "stops", "angle", "cx", "cy", "r", "fx", "fy",
+                ],
             )?;
             if let Some(stops) = grad.get("stops").and_then(|v| v.as_array()) {
                 for (si, st) in stops.iter().enumerate() {
@@ -1666,5 +1668,23 @@ mod tests {
                 .iter()
                 .any(|w| w.code == "SVG_MISSING_VIEWBOX")
         );
+    }
+
+    #[test]
+    fn test_radial_gradient_cx_cy_r_fx_fy_passes_unknown_field_validation() {
+        let raw = r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 2.0 },
+            "layers": [{
+                "type": "rect", "x": 0, "y": 0, "width": 1280, "height": 720, "color": "#130904",
+                "gradient": {
+                    "type": "radial", "cx": 0.45, "cy": 0.52, "r": 0.68, "fx": 0.48, "fy": 0.50,
+                    "stops": [
+                        { "offset": 0.0, "color": "#CF9B59" },
+                        { "offset": 1.0, "color": "#130904" }
+                    ]
+                }
+            }]
+        }"##;
+        validate_no_unknown_fields(raw).expect("radial gradient cx/cy/r/fx/fy must be accepted");
     }
 }

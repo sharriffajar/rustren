@@ -127,6 +127,16 @@ export interface LinearGradient {
   stops?: GradientStop[];
   /** Clockwise degrees (0 = left to right); default: 0.0 */
   angle?: number;
+  /** Normalized radial gradient center X (0.0..1.0) */
+  cx?: number;
+  /** Normalized radial gradient center Y (0.0..1.0) */
+  cy?: number;
+  /** Normalized radial gradient radius (relative to max(width, height)) */
+  r?: number;
+  /** Normalized radial gradient focal X (0.0..1.0) */
+  fx?: number;
+  /** Normalized radial gradient focal Y (0.0..1.0) */
+  fy?: number;
 }
 
 export interface Layout {
@@ -385,7 +395,7 @@ export interface CircleLayer extends BaseLayer {
   cy?: number;
   r: number;
   color: HexColor;
-  gradient?: Gradient;
+  gradient?: LinearGradient;
   border_color?: HexColor;
   /** default: 0.0 */
   border_width?: number;

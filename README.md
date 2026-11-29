@@ -99,6 +99,9 @@ rustren layout examples/showreel.json -t 14.5
 # Watch mode: re-validate and re-render the active frame on every save (~12ms/frame)
 rustren watch examples/showreel.json -t 1.5 -o preview.png
 
+# Fast 480p / <=12fps motion preview (--draft defaults to crf=28, preset=ultrafast; ~5-12x faster)
+rustren render examples/showreel.json -o preview.mp4 --draft
+
 # Visual regression test: compare two scenes at timestamp t and fail if MAE > threshold
 rustren diff baseline.json current.json -t 1.5 --threshold 0.01 --out diff.png
 ```
@@ -231,7 +234,10 @@ rustren snapshot scene.json -t 1.5,5.6,14.5 --sheet -o sheet.png
 # Inspect computed layer bounding boxes & layout diagnostics
 rustren layout scene.json -t 5.0
 
-# Render scene to MP4 (supports --composition <profile>, --crf, --preset, --profile)
+# Fast 480p / <=12fps motion preview (defaults to crf=28, preset=ultrafast; explicit --crf/--preset override)
+rustren render scene.json -o preview.mp4 --draft
+
+# Render scene to MP4 (supports --composition <profile>, --draft, --crf, --preset, --profile)
 rustren render scene.json -o output.mp4 --composition portrait --crf 20 --preset fast --profile
 
 # Explore bundled examples, detect audio beats, watch/diff, or launch local Studio/Preview

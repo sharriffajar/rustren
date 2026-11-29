@@ -540,3 +540,82 @@ fn mcp_tools_persist_and_sense_end_to_end() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn render_draft_emits_480p_12fps_json_and_respects_crf_preset_overrides() {
+    let dir = std::env::temp_dir().join(format!("rustren_draft_cli_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let scene_path = dir.join("draft_test.json");
+    let out_default = dir.join("draft_default.mp4");
+    let out_override = dir.join("draft_override.mp4");
+    std::fs::write(
+        &scene_path,
+        r##"{
+            "schema_version": "1.2",
+            "canvas": { "width": 1920, "height": 1080, "fps": 30, "duration_secs": 0.5, "background": "#130904" },
+            "layers": [{
+                "type": "rect", "x": 100, "y": 100, "width": 1720, "height": 880, "color": "#CF9B59",
+                "gradient": {
+                    "type": "radial", "cx": 0.5, "cy": 0.5, "r": 0.6,
+                    "stops": [{ "offset": 0.0, "color": "#CF9B59" }, { "offset": 1.0, "color": "#130904" }]
+                }
+            }]
+        }"##,
+    )
+    .unwrap();
+
+    // 1. Default --draft with --error-format json -> 854x480 @ 12fps (6 frames)
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rustren"))
+        .args([
+            "render",
+            scene_path.to_str().unwrap(),
+            "-o",
+            out_default.to_str().unwrap(),
+            "--draft",
+            "--error-format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "draft render failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["canvas"]["width"], 854);
+    assert_eq!(payload["canvas"]["height"], 480);
+    assert_eq!(payload["canvas"]["fps"], 12);
+    assert_eq!(payload["frames"], 6);
+
+    // 2. Explicit --draft --crf 18 --preset medium overrides draft defaults
+    let out2 = std::process::Command::new(env!("CARGO_BIN_EXE_rustren"))
+        .args([
+            "render",
+            scene_path.to_str().unwrap(),
+            "-o",
+            out_override.to_str().unwrap(),
+            "--draft",
+            "--crf",
+            "18",
+            "--preset",
+            "medium",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out2.status.success(),
+        "draft override render failed: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+    let stdout2 = String::from_utf8_lossy(&out2.stdout);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        stdout2.contains("854x480 @ 12fps")
+            && stdout2.contains("crf=18")
+            && stdout2.contains("preset=medium"),
+        "expected explicit crf=18 preset=medium override in stdout, got: {stdout2}"
+    );
+}

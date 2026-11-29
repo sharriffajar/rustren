@@ -53,6 +53,11 @@ LinearGradient = TypedDict(
         "to": str,
         "stops": list[GradientStop],
         "angle": float,
+        "cx": float,
+        "cy": float,
+        "r": float,
+        "fx": float,
+        "fy": float,
     },
     total=False,
 )
@@ -238,7 +243,7 @@ class CircleLayer(TypedDict, total=False):
     cy: float
     r: float
     color: str
-    gradient: Gradient
+    gradient: LinearGradient
     border_color: str
     border_width: float
     path_progress: float

@@ -1526,3 +1526,60 @@ fn test_v1_2_world_whip_presets_and_camera_motion_blur() {
         );
     }
 }
+
+#[test]
+fn test_draft_preview_renders_unclipped_with_static_base_blur_vignette_matte_and_text() {
+    let mut scene: Scene = serde_json::from_str(r##"{
+        "schema_version": "1.2",
+        "canvas": { "width": 1920, "height": 1080, "fps": 30, "duration_secs": 2.0, "background": "#130904" },
+        "layers": [
+            {
+                "type": "rect", "x": 0, "y": 0, "width": 1920, "height": 1080, "color": "#130904",
+                "gradient": {
+                    "type": "radial", "cx": 0.5, "cy": 0.5, "r": 0.65,
+                    "stops": [{ "offset": 0.0, "color": "#CF9B59" }, { "offset": 1.0, "color": "#130904" }]
+                }
+            },
+            {
+                "type": "container", "x": 120, "y": 120, "width": 1680, "height": 840,
+                "blur": 6.0, "vignette": 0.4,
+                "matte_layer": {
+                    "type": "rect", "x": 120, "y": 120, "width": 1680, "height": 840, "color": "#FFFFFF"
+                },
+                "children": [
+                    { "type": "rect", "position": "absolute", "x": 1000, "y": 400, "width": 400, "height": 300, "color": "#D8CCB8" },
+                    { "type": "text", "position": "absolute", "content": "Draft Preview", "x": 960, "y": 700, "font_size": 48, "color": "#F0ECE4", "anchor": "bottom_center", "text_align": "center", "max_width": 900 }
+                ]
+            }
+        ]
+    }"##).unwrap();
+
+    scene.apply_draft_preview(480, 12);
+    assert_eq!(
+        (scene.canvas.width, scene.canvas.height, scene.canvas.fps),
+        (854, 480, 12)
+    );
+
+    let assets =
+        AssetStore::load_for_scene(&scene, std::path::Path::new(".rustren_cache")).unwrap();
+    let (prefix_len, base_pm) =
+        crate::renderer::build_static_prefix_pixmap(&scene, &assets).unwrap();
+    let (bytes, _) = crate::renderer::render_frame_at_time_with_base_profile(
+        &scene,
+        &assets,
+        0.5,
+        prefix_len,
+        base_pm.as_ref(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(bytes.len(), (854 * 480 * 4) as usize);
+    // Confirm the right-side rect (logical x=1000..1400 -> draft x~444..622) rendered non-background pixels (unclipped)
+    let sample_idx = ((260 * 854 + 540) * 4) as usize;
+    let luma =
+        bytes[sample_idx] as u32 + bytes[sample_idx + 1] as u32 + bytes[sample_idx + 2] as u32;
+    assert!(
+        luma > 80,
+        "expected unclipped right-side draft content, got RGB sum {luma}"
+    );
+}

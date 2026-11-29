@@ -2,7 +2,7 @@
 name: rustren
 description: Render MP4 videos from declarative HTML or JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics from still images, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> render loop. Don't use for full 3D game engines (experimental CPU `mesh3d` is opt-in via `--features exp-3d`), live streaming, or editing existing video timelines frame-by-frame in a GUI.
 metadata:
-  skill_version: "1.5.0"
+  skill_version: "1.6.0"
   rustren_version: "0.6.0"
   schema_version: "1.2"
   renderer_version: "1.2"
@@ -74,10 +74,13 @@ rustren snapshot scene.html --t 0.5,3,6 --sheet -o sheet.png
 # 3. If something looks wrong, get exact geometry instead of guessing
 rustren layout scene.html --t 3 --diagnose
 
-# 4. Only now render
+# 4. Fast motion/cadence preview (480p / <=12fps / CRF 28 / ultrafast — ~5-12x faster)
+rustren render scene.html -o preview.mp4 --draft
+
+# 5. Only now render full quality
 rustren render scene.html -o out.mp4 --profile
 
-# 5. Audit final MP4 (black frames, frozen frames, EBU R128 loudness & clipping)
+# 6. Audit final MP4 (black frames, frozen frames, EBU R128 loudness & clipping)
 rustren qa out.mp4 --json
 ```
 
@@ -94,7 +97,7 @@ Rules for the loop:
 | `validate <file>` | Lint without rendering | `--strict-determinism`, `--composition <name>`, `--error-format json`, `--fix` (+`--in-place`), `--ignore-unknown`, `--check-assets` |
 | `snapshot <file>` | PNG of one or more timestamps | `--t 1.5,5` (required), `--sheet`, `--cols N`, `-o` |
 | `layout <file>` | Computed boxes + text sizes as JSON | `--t <sec>`, `--diagnose` (overlap/clip/overflow) |
-| `render <file>` | Produce MP4 | `-o`, `--crf` (default 18), `--preset` (default medium), `--profile`, `--composition` |
+| `render <file>` | Produce MP4 | `-o`, `--draft` (480p / <=12fps / crf=28 / ultrafast), `--crf` (default 18, overrides `--draft`), `--preset` (default medium, overrides `--draft`), `--profile`, `--composition` |
 | `capabilities` | Supported features as JSON | none |
 | `examples` | List built-in copy-ready scenes, or print one | `<name>`, `--tag <tag>`, `--error-format json` |
 | `watch <file>` | Re-render the active frame to PNG on every save | |
@@ -164,7 +167,15 @@ copying one is cheaper than guessing and cheaper than recovering from a schema e
 7. **Fade whole groups**: container `opacity` does not cascade by default. Set `cascade-opacity="true"` (HTML) / `"cascade_opacity": true` (JSON) on the container (and nested containers) to fade a whole scene together.
 8. **Missing assets fail the render** with a non-zero exit code (`image`, `video`, `svg`, `audio`, `fonts`). Prefer local paths. Remote URLs are fetched with SSRF protection and are flagged by `validate --strict-determinism`.
 9. **Cache-friendly authoring** (faster renders): see the "Cache-aware authoring" section below for the full checklist. Short version: static backgrounds first, animate `opacity`/`x`/`y`/`rotation`, reuse identical `src` strings, and check `render --profile`.
-10. **Safe sizes for 9:16 (1080x1920)**: keep body text >= 28px and keep key content inside the safe area. `validate` warns on font_size < 14.
+10. **Safe sizes for 9:16 (1080x1920)**: keep body text >= 28px and keep raw `y` inside the 15%–78% vertical safe band (`SAFE_ZONE_9_16`). `validate` warns on `font_size < 14` (landscape) or `< 26` (9:16).
+11. **Avoid the 6 silent DSL traps (caught by `validate` & HTML compiler)**:
+    - `Circle`: animate `cx`/`cy` for absolute center motion (`x`/`y` on `Circle` is an additive offset; triggers `CIRCLE_XY_ANIMATION`).
+    - `Container` flex children: set `position: "absolute"` if using static `x`/`y` (`cx`/`cy`), or flex layout ignores them (`FLEX_CHILD_XY_IGNORED`).
+    - `audio[]`: always set `trim_end_sec <= canvas.duration_secs` (`trim-end` in HTML) or muxed container duration can extend past the canvas (`AUDIO_MISSING_TRIM_END`).
+    - Centered `Text` with `max_width`: pair centered `anchor` (`center` / `top_center` / `bottom_center`) with `text_align: "center"` (`TEXT_ANCHOR_VS_ALIGN`).
+    - Inline `<svg>` with `width`/`height`: always include exact camelCase `viewBox="0 0 W H"` (`SVG_MISSING_VIEWBOX`); external `.svg` files must also include `xmlns="http://www.w3.org/2000/svg"`.
+    - HTML `<path>`: always place `<path>` inside an `<svg viewBox="...">` element (orphan `<path>` outside `<svg>` is a compile error).
+12. **`Lottie` timing**: `Lottie` layers evaluate against the **global scene clock (`time_sec`)**, not `t - start_sec`. For multi-shot scenes starting after `t=0`, offset Lottie keyframes by `start_sec * fps` or drive `progress` / `AnimProperty::Progress`.
 
 ## 6. Reading `validate` output
 
@@ -177,6 +188,11 @@ Typical warnings and the fix:
 | low contrast | Change text/background colors. |
 | out-of-canvas bounds | Run `layout --diagnose`, then move or resize. |
 | remote URL / empty `fonts` / `repeat=infinite` (only with `--strict-determinism`) | Use local assets, bundle fonts, use finite repeats. |
+| `CIRCLE_XY_ANIMATION` | Animate `cx`/`cy` instead of `x`/`y` for absolute `Circle` center motion (or wrap in a `<container>` for relative offsets). |
+| `FLEX_CHILD_XY_IGNORED` | Add `position="absolute"` on the container child to honor static `x`/`y` (`cx`/`cy`), or remove static coords and use flex alignment/gap. |
+| `AUDIO_MISSING_TRIM_END` | Set `trim_end_sec <= canvas.duration_secs` (`trim-end` in HTML) on every audio track. |
+| `TEXT_ANCHOR_VS_ALIGN` | Add `text_align: "center"` (`text-align="center"` in HTML) when using a centered `anchor` with `max_width`. |
+| `SVG_MISSING_VIEWBOX` | Add exact camelCase `viewBox="0 0 W H"` on the opening `<svg>` tag so `width`/`height` scaling works. |
 
 ## 7. Recipe: dramatize existing still images (motion comic / slideshow / Ken Burns)
 
@@ -322,6 +338,7 @@ errors point at the offending tag (`line 2, column 3: <include> is missing a src
 
 ## Changelog
 
+- **1.6.0** (rustren 0.6.0, schema 1.2): added `rustren render --draft` (480p / <=12fps / CRF 28 / ultrafast preview via uniform scene-level scaling with `--crf`/`--preset` override precedence), documented the 6 silent-failure diagnostics (`CIRCLE_XY_ANIMATION`, `FLEX_CHILD_XY_IGNORED`, `AUDIO_MISSING_TRIM_END`, `TEXT_ANCHOR_VS_ALIGN`, `SVG_MISSING_VIEWBOX`, and HTML orphan `<path>` rejection), aligned JSON radial `gradient` (`cx`/`cy`/`r`/`fx`/`fy`) across `schema.json`/`lint.rs`/SDKs, documented global `Lottie` timing, and updated the Genre Skills Router for `stick-figure` and `dark-story` toolkits.
 - **1.5.0** (rustren 0.6.0, schema 1.2): documented the 2.5D `world` camera (presets incl. `whip_left` / `whip_right`, `space`, `depth_slot`), velocity-driven `motion_blur`, `uv_warp` / `relight` living raster, Lottie upgrades, `grain_mode`, echo `tint_colors`, and routed flat kinetic promo work to `skills/simple-motion/SKILL.md`.
 - **1.4.1** (rustren 0.5.1, schema 1.1): added longitudinal `wave_warp` axes (`stretch_x`, `stretch_y`) for rubber-band stretched typography and full `font_weight` support (`thin`..`black` and numeric `100`..`900`).
 - **1.4.0** (rustren 0.5.0, schema 1.1): added non-uniform `scale_x`/`scale_y` + custom `pivot_x`/`pivot_y`, per-character/word `text_animator`, multiline `line_height` & `anchor: "center"` without `max_width`, `clip_feather`, `wave_warp`, anti-OOM windowed `video` decoder (`playback_rate`, `loop`, `focal_x`/`focal_y`, `luma_key`), transparent PNG premultiply alpha, HTTP API `GET /` & `/llms.txt` discovery + `POST /snapshot` & `POST /layout`, and installer auto-setup of `~/.claude/skills/rustren/SKILL.md`.
@@ -404,7 +421,8 @@ Before authoring a scene, pick **at most one** genre skill matching the user's r
 | [skills/product-showcase/SKILL.md](skills/product-showcase/SKILL.md) | SaaS/UI demos, dark tech keynotes, CRT terminals, and 2.5D app flythroughs (`whip_left`/`whip_right`) |
 | [skills/sketch-explainer/SKILL.md](skills/sketch-explainer/SKILL.md) | Whiteboard, chalkboard, sketchnote, and one-line hand-drawn explainers (`path_progress` / `stroke_dashoffset`) |
 | [skills/retro-print/SKILL.md](skills/retro-print/SKILL.md) | Risograph prints, halftone dossiers, silkscreen posters, and 1920s newsreels (`halftone`, `grain_mode: "film"`) |
-| [skills/dark-story/SKILL.md](skills/dark-story/SKILL.md) | Indonesian dark-story, horror folklore, shadow-puppet (wayang/kelir), and stepped 2D cut-out rigging animations |
+| [skills/dark-story/SKILL.md](skills/dark-story/SKILL.md) | Indonesian dark-story, horror folklore, shadow-puppet (wayang/kelir), and 2D cut-out rigging animations (smooth 30fps default, optional stepped stop-motion; includes zero-dep `rig_builder.py`, `subs_gen.py`, `qa_shot.py`) |
+| [skills/stick-figure/SKILL.md](skills/stick-figure/SKILL.md) | Native browserless stick-figure cartoon explainers (~25-line semantic spec -> Lottie + Schema 1.2 via `scripts/compile.py`) |
 
 ## 9:16 Kinetic Flat Promo Grammar (Agency-Grade Pattern)
 

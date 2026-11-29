@@ -273,6 +273,26 @@
           "type": "number",
           "default": 0.0,
           "description": "Clockwise degrees (0 = left to right)"
+        },
+        "cx": {
+          "type": "number",
+          "description": "Normalized radial gradient center X (0.0..1.0)."
+        },
+        "cy": {
+          "type": "number",
+          "description": "Normalized radial gradient center Y (0.0..1.0)."
+        },
+        "r": {
+          "type": "number",
+          "description": "Normalized radial gradient radius (relative to max(width, height))."
+        },
+        "fx": {
+          "type": "number",
+          "description": "Normalized radial gradient focal X (0.0..1.0)."
+        },
+        "fy": {
+          "type": "number",
+          "description": "Normalized radial gradient focal Y (0.0..1.0)."
         }
       }
     },
@@ -1319,7 +1339,7 @@
           "$ref": "#/$defs/HexColor"
         },
         "gradient": {
-          "$ref": "#/$defs/Gradient"
+          "$ref": "#/$defs/LinearGradient"
         },
         "border_color": {
           "$ref": "#/$defs/HexColor"

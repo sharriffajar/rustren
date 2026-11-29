@@ -69,12 +69,15 @@ enum Commands {
         /// Directory for caching downloaded assets
         #[arg(long, default_value = ".rustren_cache")]
         cache_dir: PathBuf,
-        /// Constant Rate Factor for libx264 (0-51, lower is higher quality)
-        #[arg(long, default_value_t = 18, value_parser = clap::value_parser!(u8).range(0..=51))]
-        crf: u8,
-        /// libx264 encoding preset (ultrafast..veryslow)
-        #[arg(long, default_value = "medium")]
-        preset: String,
+        /// Constant Rate Factor for libx264 (0-51, lower is higher quality; defaults to 18, or 28 with --draft)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=51))]
+        crf: Option<u8>,
+        /// libx264 encoding preset (ultrafast..veryslow; defaults to "medium", or "ultrafast" with --draft)
+        #[arg(long)]
+        preset: Option<String>,
+        /// Fast 480p / <=12fps preview mode (defaults to crf=28, preset=ultrafast unless explicitly overridden)
+        #[arg(long, default_value_t = false)]
+        draft: bool,
         /// Print per-layer timing and cache hit/miss stats after render
         #[arg(long, default_value_t = false)]
         profile: bool,
@@ -599,6 +602,7 @@ fn main() -> Result<()> {
             cache_dir,
             crf,
             preset,
+            draft,
             profile,
             composition,
             error_format,
@@ -619,6 +623,12 @@ fn main() -> Result<()> {
                 && let Err(e) = scene.apply_profile(&comp_name)
             {
                 fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+            }
+            let crf = crf.unwrap_or(if draft { 28 } else { 18 });
+            let preset =
+                preset.unwrap_or_else(|| if draft { "ultrafast" } else { "medium" }.to_string());
+            if draft {
+                scene.apply_draft_preview(480, 12);
             }
             if let Err(e) = capabilities::validate_scene_capabilities(scene) {
                 fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
