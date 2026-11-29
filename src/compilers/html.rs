@@ -697,6 +697,25 @@ fn parse_html_scene_internal(
             )
         })?;
 
+    // Reject any orphan <path> element that lacks an <svg> ancestor
+    let path_sel = Selector::parse("path").unwrap();
+    for path_elem in root_elem.select(&path_sel) {
+        let has_svg_ancestor = path_elem
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .any(|anc| anc.value().name().eq_ignore_ascii_case("svg"));
+        if !has_svg_ancestor {
+            let parent_name = path_elem
+                .parent()
+                .and_then(ElementRef::wrap)
+                .map(|p| p.value().name().to_string())
+                .unwrap_or_else(|| "root".to_string());
+            return Err(anyhow::anyhow!(
+                "HTML: orphan <path> element inside <{parent_name}> is not allowed — <path> must be inside an <svg viewBox=\"...\"> element"
+            ));
+        }
+    }
+
     // 1. Canvas
     let width = get_attr_f32(&root_elem, "width").unwrap_or(1280.0) as u32;
     let height = get_attr_f32(&root_elem, "height").unwrap_or(720.0) as u32;
@@ -2670,5 +2689,52 @@ mod tests {
         assert_eq!(g.kind, GradientTypeSpec::Radial);
         assert_eq!(g.cx, Some(0.3));
         assert_eq!(g.cy, Some(0.3));
+    }
+
+    #[test]
+    fn test_orphan_path_rejected_and_svg_path_allowed() {
+        // 1. Direct child of <scene> -> error
+        let orphan_scene = r##"
+            <scene width="1280" height="720" fps="30" duration="2">
+              <path d="M 0 0 L 100 100" stroke="#FFFFFF" />
+            </scene>
+        "##;
+        let err1 = parse_html_scene(orphan_scene).unwrap_err().to_string();
+        assert!(
+            err1.contains("<path>") && err1.contains("<svg"),
+            "unexpected err: {err1}"
+        );
+
+        // 2. Nested inside orphan <g> (outside <svg>) -> error
+        let orphan_g = r##"
+            <scene width="1280" height="720" fps="30" duration="2">
+              <g><path d="M 0 0 L 100 100" stroke="#FFFFFF" /></g>
+            </scene>
+        "##;
+        let err2 = parse_html_scene(orphan_g).unwrap_err().to_string();
+        assert!(
+            err2.contains("<path>") && err2.contains("<svg"),
+            "unexpected err: {err2}"
+        );
+
+        // 3. Valid <svg><path .../></svg> -> ok
+        let valid_direct = r##"
+            <scene width="1280" height="720" fps="30" duration="2">
+              <svg width="200" height="200" viewBox="0 0 200 200">
+                <path d="M 0 0 L 100 100" stroke="#FFFFFF" />
+              </svg>
+            </scene>
+        "##;
+        assert!(parse_html_scene(valid_direct).is_ok());
+
+        // 4. Valid <svg><g><path .../></g></svg> -> ok
+        let valid_grouped = r##"
+            <scene width="1280" height="720" fps="30" duration="2">
+              <svg width="200" height="200" viewBox="0 0 200 200">
+                <g><path d="M 0 0 L 100 100" stroke="#FFFFFF" /></g>
+              </svg>
+            </scene>
+        "##;
+        assert!(parse_html_scene(valid_grouped).is_ok());
     }
 }
