@@ -1,0 +1,29 @@
+{
+  "style": {
+    "font_size": 32,
+    "color": "#F0ECE4",
+    "max_width": 1280,
+    "max_lines": 2,
+    "fade_secs": 0.15,
+    "pill": true,
+    "pill_color": "#0D0906",
+    "pill_opacity": 0.6
+  },
+  "cues": [
+    {
+      "start": 0.4,
+      "end": 3.6,
+      "text": "Menjelang maghrib, jangan sekali-kali berdiri di ambang pintu."
+    },
+    {
+      "start": 4.2,
+      "end": 7.6,
+      "text": "Karena bayangan yang pulang bersamamu belum tentu milikmu."
+    },
+    {
+      "start": 8.2,
+      "end": 11.4,
+      "text": "Dan saat kau menoleh ke depan... ia sudah menatapmu."
+    }
+  ]
+}
