@@ -58,7 +58,7 @@ Useful flags:
 
 1. **Card size**: 1–3 words, never more. Cards break at line ends and at pauses > 0.55 s.
 2. **Reading speed**: ≤ 17 characters per second per card. Cards under 0.34 s are merged into the neighbour — never ship a flash frame.
-3. **Safe zone**: caption band stays inside the `SAFE_ZONE_9_16` band (15 %–78 % vertical). The default `CARD_TOP = 1310` on 1080×1920 keeps text bottom above 1498 px.
+3. **Safe zone**: caption band stays inside the `SAFE_ZONE_9_16` band (15 %–78 % vertical). The `clip` style uses `card_top = 1310` on 1080×1920, keeping text bottom above 1498 px.
 4. **Legibility**: every caption word carries a dark outline (`#000000CC`, width ≈ 5.5 % of font size) plus a bottom scrim. Never depend on the video being dark.
 5. **One active word**: exactly one word is highlighted per instant. The active word gets accent colour + `scale 1.14` + full opacity; idle words sit at `0.62` opacity.
 6. **Font**: measure, do not guess. `build.py` runs one `rustren layout` probe over all unique words at `font_size: 100` and picks the largest size that fits `1080 − 2×80` px. Range is clamped to 96 px (max) and 44 px (min).

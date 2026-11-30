@@ -6,7 +6,12 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 ## [Unreleased]
 
 ### Added
+- **`lyric-video` skill**: `lrc_import.py` (plain/enhanced LRC, multi-stamp, `[offset:]`, refuses to fake word timing without `--spread`), `envelope.py` (stdlib `wave` -> normalized RMS keyframes, replacing the procedural `waveform` illusion), `tap_lrc.py` (TTY tapping with undo/nudge/interpolation, `--manual` and `--times` modes), `tests/test_toolkit.py`, and a "one card per lyric line, 1-2 centred rows (3 only as fallback)" `--style lyric` preset in `caption-clips/build.py` plus `--bg-gradient`, `--pulse` and `--credit`.
 - **`caption-clips` skill**: `ingest.py` (YouTube URL or local media -> `source.wav`, `source_720p.mp4`, per-word `words.json` from `json3`/VTT/SRT, rolling-caption dedupe, overlap clamping, QA flags) and `build.py` (measured-font 1-3 word word-pop cards, `pad`/`fill` layouts, `--loudnorm` −14 LUFS, snapshot QA) plus `tests/test_toolkit.py` and an Inter Black caption font.
+
+### Fixed
+- **`lyric-video` timing**: repeated `[stamp][stamp]` lines rebase their `<word>` tags; missing and partial tags interpolate strictly monotonically; a negative `[offset:]` no longer collapses every word to `0.0`; `tap_lrc` rejects non-increasing `--times`, never starts a line before the previous line's words, and stops the player on Ctrl+C. `envelope.py` accepts an empty WAV and rejects `--fps 0`.
+- **`caption-clips` scene**: `--style lyric` no longer merges separate lyric lines, card durations stay positive, `--bg-gradient` requires exactly two stops, `--credit` sits below the caption band, `--pulse` rejects keyframe arrays/non-numeric frames instead of crashing, and the scene keeps a 1 s tail.
 
 ## [0.6.0] - 2026-11-27
 
