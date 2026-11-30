@@ -17,7 +17,6 @@ pub(super) const MAX_BLUR_CACHE_ENTRIES: usize = 256;
 pub(super) const MAX_WARP_CACHE_ENTRIES: usize = 512;
 pub(super) const MAX_SHADOW_CACHE_ENTRIES: usize = 256;
 pub(super) const MAX_SVG_RASTER_CACHE_ENTRIES: usize = 512;
-#[cfg(feature = "pro")]
 pub(super) const MAX_FRAME_DEDUP_CACHE_ENTRIES: usize = 16;
 
 /// Cache kill-switches for bisecting hit-vs-miss divergence.
@@ -76,7 +75,6 @@ pub(super) static GLOBAL_SHADOW_CACHE: LazyLock<
 pub(super) static GLOBAL_FRAME_DEDUP_CACHE: LazyLock<RwLock<HashMap<u64, Arc<Vec<u8>>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-#[cfg(feature = "pro")]
 static GLOBAL_FRAME_POOL: LazyLock<std::sync::Mutex<Vec<Vec<u8>>>> =
     LazyLock::new(|| std::sync::Mutex::new(Vec::new()));
 
@@ -164,7 +162,6 @@ impl Drop for ScratchPixmap {
     }
 }
 
-#[cfg(feature = "pro")]
 pub fn recycle_frame_buffer(buf: Vec<u8>) {
     let mut pool = GLOBAL_FRAME_POOL.lock().unwrap_or_else(|e| e.into_inner());
     if pool.len() < 48 {
@@ -172,15 +169,10 @@ pub fn recycle_frame_buffer(buf: Vec<u8>) {
     }
 }
 
-#[cfg(not(feature = "pro"))]
-pub fn recycle_frame_buffer(_buf: Vec<u8>) {}
-
-#[cfg(feature = "pro")]
 pub(super) fn recycle_rgba_buffer(buf: Vec<u8>) {
     recycle_scratch_rgba(buf);
 }
 
-#[cfg(feature = "pro")]
 pub(super) fn take_pooled_yuv_buffer(needed: usize) -> Vec<u8> {
     let mut pool = GLOBAL_FRAME_POOL.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(pos) = pool.iter().position(|b| b.len() == needed) {
@@ -189,18 +181,12 @@ pub(super) fn take_pooled_yuv_buffer(needed: usize) -> Vec<u8> {
     Vec::with_capacity(needed)
 }
 
-#[cfg(feature = "pro")]
 pub(super) fn take_pooled_pixmap(base: &Pixmap) -> Option<Pixmap> {
     let needed = base.data().len();
     let mut buf = take_scratch_rgba(needed, false);
     buf.copy_from_slice(base.data());
     let size = tiny_skia::IntSize::from_wh(base.width(), base.height())?;
     Pixmap::from_vec(buf, size)
-}
-
-#[cfg(not(feature = "pro"))]
-pub(super) fn take_pooled_pixmap(_base: &Pixmap) -> Option<Pixmap> {
-    None
 }
 
 pub fn record_frame_dedup_hits(count: u64) {
@@ -227,13 +213,10 @@ pub fn clear_render_caches() {
         .unwrap_or_else(|e| e.into_inner())
         .clear();
     THREAD_RGBA_POOL.with(|cell| cell.borrow_mut().clear());
-    #[cfg(feature = "pro")]
-    {
-        GLOBAL_FRAME_POOL
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-    }
+    GLOBAL_FRAME_POOL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     text::clear_text_raster_cache();
 }
 

@@ -38,12 +38,10 @@ use self::cache::{
     THREAD_SVG_RASTER_CACHE, cache_disabled, return_fx_scratch_pixmap, take_fx_scratch_pixmap,
     take_pooled_pixmap, with_thread_font_system,
 };
-#[cfg(feature = "pro")]
 use self::cache::{
     FRAME_DEDUP_HITS, FRAME_DEDUP_MISSES, GLOBAL_FRAME_DEDUP_CACHE, MAX_FRAME_DEDUP_CACHE_ENTRIES,
     take_pooled_yuv_buffer,
 };
-#[cfg(feature = "pro")]
 use self::yuv::rgba_to_yuv420p_into;
 
 use crate::animation::{eval_color_property, eval_property};
@@ -400,7 +398,6 @@ pub fn render_frame_with_base(
     Ok(bytes)
 }
 
-#[cfg(feature = "pro")]
 pub fn render_frame_arc_with_base_profiled(
     scene: &Scene,
     assets: &AssetStore,
@@ -459,27 +456,6 @@ pub fn render_frame_arc_with_base_profiled(
         }
     }
     Ok((arc, layer_ns))
-}
-
-#[cfg(not(feature = "pro"))]
-pub fn render_frame_arc_with_base_profiled(
-    scene: &Scene,
-    assets: &AssetStore,
-    frame_idx: u32,
-    static_prefix_len: usize,
-    static_base: Option<&Pixmap>,
-    collect_profile: bool,
-) -> Result<(Arc<Vec<u8>>, Vec<u64>)> {
-    let time_sec = frame_idx as f32 / scene.canvas.fps as f32;
-    let (bytes, layer_ns) = render_frame_at_time_with_base_profile(
-        scene,
-        assets,
-        time_sec,
-        static_prefix_len,
-        static_base,
-        collect_profile,
-    )?;
-    Ok((Arc::new(bytes), layer_ns))
 }
 
 pub fn render_frame_at_time(scene: &Scene, assets: &AssetStore, time_sec: f32) -> Result<Vec<u8>> {

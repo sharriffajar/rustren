@@ -81,7 +81,7 @@ jobs:
           export CC_aarch64_linux_android="$BIN/aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="$BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android24-clang"
-          cargo build --release --target aarch64-linux-android
+          cargo build --release --no-default-features --target aarch64-linux-android
 
       - name: Package Android (Termux) binary
         run: |

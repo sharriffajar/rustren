@@ -698,13 +698,24 @@ def build_character_lottie_layers(
         rim_hex = char_def.get("rim_color")
         rim_w = float(char_def.get("rim_width", 0.0))
 
+    foot_height = 9.0 * scale
+    leg_total = upper_leg_len + lower_leg_len + foot_height
+
+    def resolve_hip_y(obj: Dict[str, Any], fallback_y: float) -> float:
+        if obj.get("ground_y") is not None:
+            return float(obj["ground_y"]) - leg_total
+        if obj.get("y") is not None:
+            return float(obj["y"])
+        return fallback_y
+
+    default_hip_y = resolve_hip_y(placement, 720.0)
     raw_kfs = placement.get("keyframes")
     if not raw_kfs:
         raw_kfs = [
             {
                 "t": 0.0,
                 "x": placement.get("x", 960.0),
-                "y": placement.get("y", 720.0),
+                "y": default_hip_y,
                 "facing": placement.get("facing", "right"),
                 "pose": placement.get("pose", "idle"),
                 "overrides": placement.get("overrides", {}),
@@ -752,9 +763,9 @@ def build_character_lottie_layers(
         pose_a = resolve_pose(kf_a)
         pose_b = resolve_pose(kf_b)
         xa = float(kf_a.get("x", placement.get("x", 960.0)))
-        ya = float(kf_a.get("y", placement.get("y", 720.0)))
+        ya = resolve_hip_y(kf_a, default_hip_y)
         xb = float(kf_b.get("x", xa))
-        yb = float(kf_b.get("y", ya))
+        yb = resolve_hip_y(kf_b, ya)
 
         mode = str(kf_b.get("mode", "tween")).lower()
         tween_dur = float(kf_b.get("tween_secs", max(0.0, tb - ta)))
@@ -1197,7 +1208,11 @@ def build_camera_animations(
     return anims
 
 
-def compile_act(act_spec: Dict[str, Any], out_dir: Path) -> Tuple[Path, Dict[str, Any]]:
+def compile_act(
+    act_spec: Dict[str, Any],
+    out_dir: Path,
+    max_duration: Optional[float] = None,
+) -> Tuple[Path, Dict[str, Any]]:
     if not isinstance(act_spec, dict):
         raise ValueError("Act spec root must be a JSON object")
 
@@ -1250,9 +1265,9 @@ def compile_act(act_spec: Dict[str, Any], out_dir: Path) -> Tuple[Path, Dict[str
         cursor = end
 
     total_duration = round(cursor, 3)
-    if total_duration > 60.5:
+    if max_duration is not None and total_duration > max_duration + 1e-3:
         raise ValueError(
-            f"Act duration ({total_duration:.2f}s) exceeds 60s single-Act limit; split into multiple Acts"
+            f"Act duration ({total_duration:.2f}s) exceeds --max-duration ({max_duration:.2f}s)"
         )
     total_act_frames = max(1, int(round(total_duration * fps)) + 1)
 
@@ -1538,6 +1553,24 @@ def compile_act(act_spec: Dict[str, Any], out_dir: Path) -> Tuple[Path, Dict[str
         "layers": scene_layers,
     }
 
+    # Emit transparent shot_windows manifest so crossfade overlaps are explicit before render.
+    manifest = {
+        "total_duration_secs": total_duration,
+        "local_only_over_60s": total_duration > 60.0,
+        "shot_windows": [
+            {
+                "index": i,
+                "id": str(sh.get("id", f"shot_{i:02d}")),
+                "transition": str(sh.get("transition", "cut")).lower(),
+                "start_sec": round(s_start, 3),
+                "end_sec": round(min(s_end, total_duration), 3),
+                "fade_in_sec": round(fade_in, 3),
+            }
+            for i, (sh, (s_start, s_end, fade_in)) in enumerate(zip(shots, shot_windows))
+        ],
+    }
+    (out_dir / "shot_windows.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
     scene_path = out_dir / "scene.json"
     scene_path.write_text(json.dumps(scene_doc, indent=2), encoding="utf-8")
     return scene_path, scene_doc
@@ -1549,11 +1582,21 @@ def main() -> int:
     )
     parser.add_argument("act_json", help="Path to *.act.json specification")
     parser.add_argument("--out-dir", "-o", required=True, help="Output directory for scene.json and assets/")
+    parser.add_argument(
+        "--max-duration",
+        type=float,
+        default=None,
+        help="Optional max Act duration in seconds (default: unlimited for local renders; set 60 for VPS)",
+    )
     args = parser.parse_args()
 
     act_path = Path(args.act_json)
     act_spec = json.loads(act_path.read_text(encoding="utf-8"))
-    scene_path, scene_doc = compile_act(act_spec, Path(args.out_dir))
+    scene_path, scene_doc = compile_act(act_spec, Path(args.out_dir), max_duration=args.max_duration)
+    if scene_doc["canvas"]["duration_secs"] > 60.0:
+        print(
+            "  note: Act duration exceeds 60s VPS/API limit; render locally via `rustren render`."
+        )
 
     print(
         f"dark-story rig_builder: compiled {len(scene_doc['layers'])} shot(s), "

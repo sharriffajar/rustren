@@ -376,8 +376,12 @@ fn lint_layers(
                 if *opacity >= 0.2
                     && let Some(fg) = parse_rgb(color)
                 {
-                    let t_check = (layer.start_sec + 0.05)
-                        .min(layer.end_sec.unwrap_or(duration_secs).max(layer.start_sec));
+                    let end_sec = layer
+                        .end_sec
+                        .or_else(|| layer.duration_secs.map(|d| layer.start_sec + d))
+                        .unwrap_or(duration_secs);
+                    let dur = (end_sec - layer.start_sec).max(0.0);
+                    let t_check = layer.start_sec + (dur * 0.5).min(0.45);
                     let bg = find_effective_bg_at(layers, i, *x, *y, t_check, default_bg);
                     let ratio = contrast_ratio(fg, bg);
                     if ratio < 2.2 {
@@ -609,6 +613,28 @@ fn is_active_at(layer: &Layer, t: f32, duration_secs: f32) -> bool {
     t >= layer.start_sec && t <= end
 }
 
+fn eval_lint_number(layer: &Layer, prop: AnimProperty, base: f32, t: f32) -> f32 {
+    let mut val = base;
+    for a in &layer.animations {
+        if a.property != prop {
+            continue;
+        }
+        let (AnimValue::Number(from), AnimValue::Number(to)) = (&a.from, &a.to) else {
+            continue;
+        };
+        if t < a.start_sec {
+            val = *from;
+        } else if t >= a.end_sec {
+            val = *to;
+        } else {
+            let span = (a.end_sec - a.start_sec).max(1e-6);
+            let frac = ((t - a.start_sec) / span).clamp(0.0, 1.0);
+            val = *from + (*to - *from) * frac;
+        }
+    }
+    val
+}
+
 fn find_effective_bg_at(
     siblings: &[Layer],
     before_idx: usize,
@@ -631,11 +657,22 @@ fn find_effective_bg_at(
                 opacity,
                 ..
             } => {
-                if *opacity >= 0.85
-                    && px >= *x
-                    && px <= *x + *width
-                    && py >= *y
-                    && py <= *y + *height
+                let eff_op = eval_lint_number(layer, AnimProperty::Opacity, *opacity, t);
+                let eff_x = eval_lint_number(layer, AnimProperty::X, *x, t);
+                let eff_y = eval_lint_number(layer, AnimProperty::Y, *y, t);
+                let eff_scale = eval_lint_number(layer, AnimProperty::Scale, 1.0, t);
+                let eff_sx = eval_lint_number(layer, AnimProperty::ScaleX, eff_scale, t);
+                let eff_sy = eval_lint_number(layer, AnimProperty::ScaleY, eff_scale, t);
+                let eff_w = eval_lint_number(layer, AnimProperty::Width, *width, t) * eff_sx;
+                let eff_h = eval_lint_number(layer, AnimProperty::Height, *height, t) * eff_sy;
+                let (ax, ay) = layer.anchor.factors();
+                let x0 = eff_x - ax * eff_w;
+                let y0 = eff_y - ay * eff_h;
+                if eff_op >= 0.85
+                    && px >= x0
+                    && px <= x0 + eff_w
+                    && py >= y0
+                    && py <= y0 + eff_h
                     && let Some(c) = parse_rgb(color)
                     && c.3 >= 0.85
                 {
@@ -650,18 +687,14 @@ fn find_effective_bg_at(
                 opacity,
                 ..
             } => {
-                let eff_r = layer
-                    .animations
-                    .iter()
-                    .find(|a| a.property == AnimProperty::R && t >= a.end_sec)
-                    .and_then(|a| match a.to {
-                        AnimValue::Number(v) => Some(v),
-                        AnimValue::Color(_) => None,
-                    })
-                    .unwrap_or(*r);
-                let dx = px - *cx;
-                let dy = py - *cy;
-                if *opacity >= 0.85
+                let eff_op = eval_lint_number(layer, AnimProperty::Opacity, *opacity, t);
+                let eff_cx = eval_lint_number(layer, AnimProperty::Cx, *cx, t);
+                let eff_cy = eval_lint_number(layer, AnimProperty::Cy, *cy, t);
+                let eff_scale = eval_lint_number(layer, AnimProperty::Scale, 1.0, t);
+                let eff_r = eval_lint_number(layer, AnimProperty::R, *r, t) * eff_scale;
+                let dx = px - eff_cx;
+                let dy = py - eff_cy;
+                if eff_op >= 0.85
                     && (dx * dx + dy * dy) <= eff_r * eff_r
                     && let Some(c) = parse_rgb(color)
                     && c.3 >= 0.85
@@ -672,14 +705,42 @@ fn find_effective_bg_at(
             LayerKind::Container {
                 x,
                 y,
+                width,
+                height,
+                background,
                 children,
                 opacity,
                 ..
-            } if *opacity >= 0.85 => {
-                let inner =
-                    find_effective_bg_at(children, children.len(), px - *x, py - *y, t, default_bg);
+            } => {
+                let eff_op = eval_lint_number(layer, AnimProperty::Opacity, *opacity, t);
+                if eff_op < 0.85 {
+                    continue;
+                }
+                let eff_x = eval_lint_number(layer, AnimProperty::X, *x, t);
+                let eff_y = eval_lint_number(layer, AnimProperty::Y, *y, t);
+                let inner = find_effective_bg_at(
+                    children,
+                    children.len(),
+                    px - eff_x,
+                    py - eff_y,
+                    t,
+                    default_bg,
+                );
                 if inner != default_bg {
                     return inner;
+                }
+                if let Some(bg_hex) = background.as_deref()
+                    && let Some(c) = parse_rgb(bg_hex)
+                    && c.3 >= 0.85
+                {
+                    let (ax, ay) = layer.anchor.factors();
+                    let w = width.unwrap_or(0.0);
+                    let h = height.unwrap_or(0.0);
+                    let x0 = eff_x - ax * w;
+                    let y0 = eff_y - ay * h;
+                    if w > 0.0 && h > 0.0 && px >= x0 && px <= x0 + w && py >= y0 && py <= y0 + h {
+                        return c;
+                    }
                 }
             }
             #[cfg(feature = "exp-3d")]
@@ -1686,5 +1747,65 @@ mod tests {
             }]
         }"##;
         validate_no_unknown_fields(raw).expect("radial gradient cx/cy/r/fx/fy must be accepted");
+    }
+
+    #[test]
+    fn test_low_contrast_respects_centered_dark_rect_and_entrance_animation() {
+        let scene = parse_scene(
+            r##"{
+            "canvas": { "width": 1080, "height": 1920, "fps": 30, "duration_secs": 4.0, "background": "#F3F0E6" },
+            "layers": [
+                {
+                    "type": "rect",
+                    "x": 540, "y": 960, "width": 800, "height": 400,
+                    "anchor": "center",
+                    "color": "#1E293B",
+                    "opacity": 1.0,
+                    "animations": [
+                        { "property": "scale", "from": 0.2, "to": 1.0, "start_sec": 0.0, "end_sec": 0.3 }
+                    ]
+                },
+                {
+                    "type": "text",
+                    "content": "DARK CARD HEADLINE",
+                    "x": 540, "y": 960,
+                    "anchor": "center",
+                    "text_align": "center",
+                    "font_size": 48,
+                    "color": "#FFFFFF",
+                    "max_width": 700
+                }
+            ]
+        }"##,
+        );
+        let warnings = collect_lint_warnings_structured(&scene);
+        assert!(
+            !warnings.iter().any(|w| w.code == "low_contrast"),
+            "white text on centered dark rect must not trigger LOW_CONTRAST, got: {warnings:?}"
+        );
+
+        let bad_scene = parse_scene(
+            r##"{
+            "canvas": { "width": 1080, "height": 1920, "fps": 30, "duration_secs": 4.0, "background": "#F3F0E6" },
+            "layers": [
+                {
+                    "type": "text",
+                    "content": "UNREADABLE TEXT",
+                    "x": 540, "y": 960,
+                    "anchor": "center",
+                    "text_align": "center",
+                    "font_size": 48,
+                    "color": "#FFFFFF",
+                    "max_width": 700
+                }
+            ]
+        }"##,
+        );
+        assert!(
+            collect_lint_warnings_structured(&bad_scene)
+                .iter()
+                .any(|w| w.code == "low_contrast"),
+            "white text directly on cream canvas must still trigger LOW_CONTRAST"
+        );
     }
 }

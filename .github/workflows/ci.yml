@@ -17,8 +17,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Run clippy
         run: cargo clippy --all-targets
+      - name: Check & test slim CLI build (no server/studio deps)
+        run: |
+          cargo check --no-default-features
+          cargo test --no-default-features
       - name: Run unit & conformance tests
         run: cargo test
+      - name: Run dark-story Python toolkit tests
+        run: python3 -m unittest discover -s skills/dark-story/tests -v
       - name: Build release binary
         run: cargo build --release
       - name: Validate showcase example

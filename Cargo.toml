@@ -17,8 +17,9 @@ exclude = [
 ]
 
 [features]
-default = ["pro"]
-pro = ["dep:axum", "dep:subtle", "dep:tokio", "dep:uuid"]
+default = ["server"]
+server = ["dep:axum", "dep:subtle", "dep:tokio", "dep:uuid"]
+pro = ["server"]
 exp-3d = ["dep:glam", "dep:gltf"]
 
 [dependencies]

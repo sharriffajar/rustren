@@ -84,3 +84,10 @@ Stage every shot as a front-planar shadow theater (`0` 3D perspective distortion
   }
 }
 ```
+
+## 8. Field-Tested Toolkit Contracts (Fase 1)
+- **Local >60s Acts vs. VPS Cap**: `rig_builder.py` allows full Acts >60s locally by default (pass `--max-duration 60` only when targeting `rustren serve` / VPS, which enforces a hard 60s HTTP 400 cap).
+- **Transparent `crossfade` Timing**: `rig_builder.py` writes `shot_windows.json` on every compile so `crossfade` overlaps (`start = cursor - fade_sec`) are explicit. Use `transition: "cut"` whenever syncing to a fixed Voice Over timeline.
+- **Ground-Anchored Characters (`ground_y`)**: Prefer `ground_y` on character placements/keyframes; `rig_builder.py` computes `hip_y = ground_y - (upper_leg_len + lower_leg_len + 9 * scale)` (`171 * scale` default) so feet rest above bottom subtitles. Legacy `y` remains supported as hip coordinate.
+- **Particle `speed` & `freezedetect`**: Particle `speed` multiplies base velocity (`(80..260) * speed`). Keep atmospheric dust `speed` near `0.35` and pair with subtle lamp/ambient `flicker` so long holds pass `freezedetect`.
+- **48 kHz Audio Consistency & Fast Iteration**: Standardize audio tracks to `48000 Hz` (`qa_shot.py` checks `.wav` headers via stdlib `wave` and compressed tracks via optional `ffprobe`). Iterate with `rustren render ... --draft` + `rustren snapshot --sheet` before 1080p master renders.

@@ -129,12 +129,11 @@ impl FfmpegPipe {
         }
         let size_arg = format!("{}x{}", width, height);
         let fps_arg = fps.to_string();
-        let input_pix_fmt =
-            if cfg!(feature = "pro") && width.is_multiple_of(2) && height.is_multiple_of(2) {
-                "yuv420p"
-            } else {
-                "rgba"
-            };
+        let input_pix_fmt = if width.is_multiple_of(2) && height.is_multiple_of(2) {
+            "yuv420p"
+        } else {
+            "rgba"
+        };
 
         let mut cmd = Command::new("ffmpeg");
         cmd.args([

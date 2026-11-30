@@ -22,6 +22,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import wave
 import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -202,6 +203,67 @@ def measure_png_luma(png_path: Path, sample_stride: int = 4) -> Dict[str, float]
     }
 
 
+def probe_audio_sample_rate(audio_path: Path) -> Optional[int]:
+    """Zero-dep WAV sample-rate check via stdlib `wave`, with optional `ffprobe` for compressed audio."""
+    if not audio_path.is_file():
+        return None
+    if audio_path.suffix.lower() == ".wav":
+        try:
+            with wave.open(str(audio_path), "rb") as wf:
+                return int(wf.getframerate())
+        except Exception:
+            return None
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=sample_rate",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(audio_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return int(proc.stdout.strip().splitlines()[0])
+    except Exception:
+        pass
+    return None
+
+
+def check_audio_sample_rates(scene_doc: Dict[str, Any], scene_dir: Path, target_hz: int = 48000) -> List[str]:
+    """Return advisories if audio tracks have <48 kHz or mismatched sample rates."""
+    rates: List[Tuple[str, int]] = []
+    for tr in scene_doc.get("audio") or []:
+        src = str(tr.get("src", "")).strip()
+        if not src:
+            continue
+        p = Path(src)
+        if not p.is_absolute():
+            p = (scene_dir / p) if (scene_dir / p).is_file() else p
+        sr = probe_audio_sample_rate(p)
+        if sr is not None:
+            rates.append((src, sr))
+    advisories: List[str] = []
+    for src, sr in rates:
+        if sr < target_hz:
+            advisories.append(f"audio {src!r} sample_rate={sr}Hz (< {target_hz}Hz recommended)")
+    unique_rates = {sr for _, sr in rates}
+    if len(unique_rates) > 1:
+        advisories.append(f"mismatched audio sample rates across tracks: {sorted(unique_rates)}Hz (standardize on {target_hz}Hz)")
+    return advisories
+
+
 def run_qa(
     scene_path: Path,
     out_dir: Path,
@@ -297,7 +359,7 @@ def run_qa(
         else 0.0
     )
 
-    advisories: List[str] = []
+    advisories: List[str] = check_audio_sample_rates(scene_doc, scene_path.parent)
     if avg_luma < thresholds["mean_luma_min"] or avg_luma > thresholds["mean_luma_max"]:
         advisories.append(
             f"mean_luma ({avg_luma:.1f}) outside target [{thresholds['mean_luma_min']:.1f}..{thresholds['mean_luma_max']:.1f}]"

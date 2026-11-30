@@ -27,10 +27,10 @@ mod qa;
 mod renderer;
 mod schema;
 mod security;
-#[cfg(feature = "pro")]
+#[cfg(feature = "server")]
 mod server;
 mod source_map;
-#[cfg(feature = "pro")]
+#[cfg(feature = "server")]
 mod studio;
 
 pub use lint::collect_lint_warnings;
@@ -84,6 +84,9 @@ enum Commands {
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]
         composition: Option<String>,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
         /// Emit a machine-readable JSON summary (progress moves to stderr)
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
@@ -136,6 +139,9 @@ enum Commands {
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]
         composition: Option<String>,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
         /// Emit a machine-readable JSON summary (progress moves to stderr)
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
@@ -174,7 +180,7 @@ enum Commands {
         error_format: ErrorFormat,
     },
     /// Start the HTTP render service and job queue (Phase 3 VPS API)
-    #[cfg(feature = "pro")]
+    #[cfg(feature = "server")]
     Serve {
         /// Bind address
         #[arg(long, default_value = "0.0.0.0")]
@@ -254,6 +260,9 @@ enum Commands {
         /// Directory for caching downloaded assets
         #[arg(long, default_value = ".rustren_cache")]
         cache_dir: PathBuf,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
         /// Emit a machine-readable JSON summary (progress moves to stderr)
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
@@ -267,7 +276,7 @@ enum Commands {
         json: bool,
     },
     /// Launch browser-based live studio UI with interactive timeline, scrubber and preview
-    #[cfg(feature = "pro")]
+    #[cfg(feature = "server")]
     Studio {
         /// Optional path to scene file (JSON or HTML) to open in studio
         input: Option<PathBuf>,
@@ -282,7 +291,7 @@ enum Commands {
         cache_dir: PathBuf,
     },
     /// Alias for Studio: preview a scene file in browser with live scrubber
-    #[cfg(feature = "pro")]
+    #[cfg(feature = "server")]
     Preview {
         /// Path to scene file (JSON or HTML) to preview
         input: PathBuf,
@@ -605,6 +614,7 @@ fn main() -> Result<()> {
             draft,
             profile,
             composition,
+            max_video_cache_mb,
             error_format,
         } => {
             require_input(&input, &error_format);
@@ -664,7 +674,9 @@ fn main() -> Result<()> {
                 ),
             }
 
-            if let Err(e) = render_scene_to_file_with_base(
+            let video_cache_bytes =
+                max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+            if let Err(e) = render_scene_to_file_with_budget(
                 scene,
                 &output,
                 Path::new(&cache_dir),
@@ -672,6 +684,7 @@ fn main() -> Result<()> {
                 crf,
                 &preset,
                 profile,
+                video_cache_bytes,
             ) {
                 fail(&error_format, "render_failed", &format!("{e:#}"), 1);
             }
@@ -706,6 +719,7 @@ fn main() -> Result<()> {
             cols,
             cache_dir,
             composition,
+            max_video_cache_mb,
             error_format,
         } => {
             require_input(&input, &error_format);
@@ -729,10 +743,13 @@ fn main() -> Result<()> {
                 fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
             let base_dir = input.parent();
-            let assets = match AssetStore::load_for_scene_with_base(
+            let video_cache_bytes =
+                max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+            let assets = match AssetStore::load_for_scene_with_budget(
                 scene,
                 Path::new(&cache_dir),
                 base_dir,
+                video_cache_bytes,
             ) {
                 Ok(a) => a,
                 Err(e) => fail(&error_format, "missing_asset", &format!("{e:#}"), 1),
@@ -817,7 +834,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&layout).unwrap());
             }
         }
-        #[cfg(feature = "pro")]
+        #[cfg(feature = "server")]
         Commands::Serve {
             host,
             port,
@@ -878,19 +895,23 @@ fn main() -> Result<()> {
             threshold,
             out,
             cache_dir,
+            max_video_cache_mb,
             error_format,
         } => {
             check_json_unknown_fields(&baseline, &error_format);
             check_json_unknown_fields(&current, &error_format);
             require_input(&baseline, &error_format);
             require_input(&current, &error_format);
-            match run_diff(
+            let video_cache_bytes =
+                max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+            match run_diff_with_budget(
                 &baseline,
                 &current,
                 t,
                 threshold,
                 out.as_deref(),
                 &cache_dir,
+                video_cache_bytes,
             ) {
                 Ok(report) => {
                     let regressed = report.mae as f32 > threshold;
@@ -936,7 +957,7 @@ fn main() -> Result<()> {
                 Err(e) => fail(&error_format, "diff_failed", &format!("{e:#}"), 1),
             }
         }
-        #[cfg(feature = "pro")]
+        #[cfg(feature = "server")]
         Commands::Studio {
             input,
             host,
@@ -953,7 +974,7 @@ fn main() -> Result<()> {
                 &cache_dir,
             ))?;
         }
-        #[cfg(feature = "pro")]
+        #[cfg(feature = "server")]
         Commands::Preview {
             input,
             host,
@@ -1165,12 +1186,29 @@ pub fn render_scene_to_file_with_base(
     preset: &str,
     profile: bool,
 ) -> Result<()> {
+    render_scene_to_file_with_budget(
+        scene, output, cache_dir, base_dir, crf, preset, profile, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_scene_to_file_with_budget(
+    scene: &Scene,
+    output: &Path,
+    cache_dir: &Path,
+    base_dir: Option<&Path>,
+    crf: u8,
+    preset: &str,
+    profile: bool,
+    max_video_cache_bytes: Option<usize>,
+) -> Result<()> {
     if profile {
         renderer::reset_cache_stats();
     } else {
         renderer::clear_render_caches();
     }
-    let mut assets = AssetStore::load_for_scene_with_base(scene, cache_dir, base_dir)?;
+    let mut assets =
+        AssetStore::load_for_scene_with_budget(scene, cache_dir, base_dir, max_video_cache_bytes)?;
     let mut audio_tracks: Vec<_> = scene
         .audio
         .iter()
@@ -1629,28 +1667,49 @@ struct DiffReport {
     changed_pct: f64,
 }
 
+#[allow(dead_code)]
 pub(crate) fn run_diff(
+    baseline: &Path,
+    current: &Path,
+    t: f32,
+    threshold: f32,
+    out: Option<&Path>,
+    cache_dir: &Path,
+) -> Result<DiffReport> {
+    run_diff_with_budget(baseline, current, t, threshold, out, cache_dir, None)
+}
+
+pub(crate) fn run_diff_with_budget(
     baseline: &Path,
     current: &Path,
     t: f32,
     _threshold: f32,
     out: Option<&Path>,
     cache_dir: &Path,
+    max_video_cache_bytes: Option<usize>,
 ) -> Result<DiffReport> {
     let base_compiler = compilers::detect(baseline)?;
     let base_compiled = base_compiler.compile(baseline)?;
     let scene_base = base_compiled.as_static();
     capabilities::validate_scene_capabilities(scene_base)?;
-    let assets_base =
-        AssetStore::load_for_scene_with_base(scene_base, cache_dir, baseline.parent())?;
+    let assets_base = AssetStore::load_for_scene_with_budget(
+        scene_base,
+        cache_dir,
+        baseline.parent(),
+        max_video_cache_bytes,
+    )?;
     let rgba_base = renderer::render_frame_at_time(scene_base, &assets_base, t)?;
 
     let curr_compiler = compilers::detect(current)?;
     let curr_compiled = curr_compiler.compile(current)?;
     let scene_curr = curr_compiled.as_static();
     capabilities::validate_scene_capabilities(scene_curr)?;
-    let assets_curr =
-        AssetStore::load_for_scene_with_base(scene_curr, cache_dir, current.parent())?;
+    let assets_curr = AssetStore::load_for_scene_with_budget(
+        scene_curr,
+        cache_dir,
+        current.parent(),
+        max_video_cache_bytes,
+    )?;
     let rgba_curr = renderer::render_frame_at_time(scene_curr, &assets_curr, t)?;
 
     if scene_base.canvas.width != scene_curr.canvas.width

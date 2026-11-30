@@ -2,9 +2,9 @@ use anyhow::{Context, Result, anyhow};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
-use std::io::Read;
+use std::io::{BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use crate::schema::{Layer, LayerKind, Scene};
@@ -12,8 +12,28 @@ use crate::schema::{Layer, LayerKind, Scene};
 /// Maximum number of decoded frames kept per video. A windowed cache keeps a
 /// 1–3 minute clip from being decoded into RAM in full.
 const VIDEO_CACHE_MAX_FRAMES: usize = 96;
-/// Byte budget for a single video's frame window (anti-OOM guard for 4K clips).
-const VIDEO_CACHE_MAX_BYTES: usize = 512 * 1024 * 1024;
+/// Default byte budget (MiB) for a single video's frame window (lower on Android to avoid LMK OOM).
+#[cfg(target_os = "android")]
+pub const DEFAULT_VIDEO_CACHE_MAX_MB: usize = 128;
+#[cfg(not(target_os = "android"))]
+pub const DEFAULT_VIDEO_CACHE_MAX_MB: usize = 512;
+
+/// Minimum allowed video cache budget (MiB).
+pub const MIN_VIDEO_CACHE_MAX_MB: usize = 16;
+
+/// Resolve effective video cache byte budget from explicit CLI value, env var, or platform default.
+pub fn resolve_video_cache_bytes(override_bytes: Option<usize>) -> usize {
+    if let Some(b) = override_bytes {
+        return b.max(MIN_VIDEO_CACHE_MAX_MB * 1024 * 1024);
+    }
+    if let Ok(raw) = std::env::var("RUSTREN_MAX_VIDEO_CACHE_MB")
+        && let Ok(mb) = raw.trim().parse::<usize>()
+        && mb >= MIN_VIDEO_CACHE_MAX_MB
+    {
+        return mb.saturating_mul(1024 * 1024);
+    }
+    DEFAULT_VIDEO_CACHE_MAX_MB * 1024 * 1024
+}
 
 #[allow(dead_code)]
 enum VideoBackend {
@@ -127,7 +147,7 @@ impl VideoAsset {
         // Seek half a frame before the window start so the first emitted frame
         // is deterministically `start` (input seeking discards earlier frames).
         let seek = ((start as f64 - 0.5).max(0.0)) / fps as f64;
-        let output = Command::new("ffmpeg")
+        let mut child = Command::new("ffmpeg")
             .args(["-v", "error", "-ss", &format!("{seek:.6}"), "-i"])
             .arg(&self.path)
             .args([
@@ -139,27 +159,79 @@ impl VideoAsset {
                 "rgba",
                 "-",
             ])
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .with_context(|| {
                 format!(
-                    "Failed to decode video window [{start}..{}] from {}",
+                    "Failed to spawn ffmpeg for video window [{start}..{}] from {}",
                     start + count,
                     self.path.display()
                 )
             })?;
-        if !output.status.success() {
+
+        let frame_bytes = (self.width as usize) * (self.height as usize) * 4;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("Failed to capture ffmpeg stdout"))?;
+        let mut stderr = child.stderr.take();
+
+        // Drain stderr concurrently to prevent pipe deadlocks while streaming frames.
+        let (frames_res, stderr_buf) = std::thread::scope(|s| {
+            let stderr_handle = s.spawn(move || {
+                let mut err = Vec::new();
+                if let Some(ref mut se) = stderr {
+                    let _ = se.read_to_end(&mut err);
+                }
+                err
+            });
+
+            let mut reader = BufReader::new(stdout);
+            let mut frames: Vec<Vec<u8>> = Vec::with_capacity(count);
+            let mut read_err: Option<std::io::Error> = None;
+            for _ in 0..count {
+                let mut buf = vec![0u8; frame_bytes];
+                match reader.read_exact(&mut buf) {
+                    Ok(()) => frames.push(buf),
+                    Err(e) if e.kind() == ErrorKind::UnexpectedEof => break,
+                    Err(e) => {
+                        read_err = Some(e);
+                        break;
+                    }
+                }
+            }
+            drop(reader);
+            let err_bytes = stderr_handle.join().unwrap_or_default();
+            (
+                match read_err {
+                    Some(e) => Err(e),
+                    None => Ok(frames),
+                },
+                err_bytes,
+            )
+        });
+
+        let status = child.wait().with_context(|| {
+            format!(
+                "Failed waiting on ffmpeg video window [{start}..{}] from {}",
+                start + count,
+                self.path.display()
+            )
+        })?;
+        if !status.success() {
             return Err(anyhow!(
                 "ffmpeg video window decode failed on {}: {}",
                 self.path.display(),
-                String::from_utf8_lossy(&output.stderr)
+                String::from_utf8_lossy(&stderr_buf)
             ));
         }
-        let frame_bytes = (self.width as usize) * (self.height as usize) * 4;
-        let frames: Vec<Vec<u8>> = output
-            .stdout
-            .chunks_exact(frame_bytes)
-            .map(|c| c.to_vec())
-            .collect();
+        let frames = frames_res.with_context(|| {
+            format!(
+                "Failed reading raw video frames from {}",
+                self.path.display()
+            )
+        })?;
         if frames.is_empty() {
             return Err(anyhow!(
                 "Decoded 0 video frames from {} starting at frame {}",
@@ -344,6 +416,17 @@ impl AssetStore {
         cache_dir: &Path,
         base_dir: Option<&Path>,
     ) -> Result<Self> {
+        Self::load_for_scene_with_budget(scene, cache_dir, base_dir, None)
+    }
+
+    /// Load every asset referenced by `scene` with an optional per-video frame cache byte budget.
+    pub fn load_for_scene_with_budget(
+        scene: &Scene,
+        cache_dir: &Path,
+        base_dir: Option<&Path>,
+        max_video_cache_bytes: Option<usize>,
+    ) -> Result<Self> {
+        let video_cache_bytes = resolve_video_cache_bytes(max_video_cache_bytes);
         fs::create_dir_all(cache_dir).context("Failed to create asset cache directory")?;
 
         let mut fonts = Vec::with_capacity(scene.fonts.len());
@@ -362,6 +445,7 @@ impl AssetStore {
             &scene.layers,
             cache_dir,
             base_dir,
+            video_cache_bytes,
             &mut images,
             &mut svgs,
             &mut lotties,
@@ -391,7 +475,7 @@ impl AssetStore {
 
     /// Load assets relative to the working directory, for callers that render
     /// an already-compiled scene without knowing its source path.
-    #[cfg_attr(not(any(feature = "pro", test)), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "server", test)), allow(dead_code))]
     pub fn load_for_scene(scene: &Scene, cache_dir: &Path) -> Result<Self> {
         Self::load_for_scene_with_base(scene, cache_dir, None)
     }
@@ -446,6 +530,7 @@ fn collect_layer_assets(
     layers: &[Layer],
     cache_dir: &Path,
     base_dir: Option<&Path>,
+    video_cache_bytes: usize,
     images: &mut HashMap<String, image::RgbaImage>,
     svgs: &mut HashMap<String, Vec<u8>>,
     lotties: &mut HashMap<String, serde_json::Value>,
@@ -457,6 +542,7 @@ fn collect_layer_assets(
                 std::slice::from_ref(matte.as_ref()),
                 cache_dir,
                 base_dir,
+                video_cache_bytes,
                 images,
                 svgs,
                 lotties,
@@ -510,7 +596,7 @@ fn collect_layer_assets(
             LayerKind::Video { src, .. } => {
                 if !videos.contains_key(src) {
                     let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
-                    let asset = load_video_asset(&path)?;
+                    let asset = load_video_asset(&path, video_cache_bytes)?;
                     videos.insert(src.clone(), asset);
                 }
             }
@@ -529,7 +615,16 @@ fn collect_layer_assets(
                 }
             }
             LayerKind::Container { children, .. } => {
-                collect_layer_assets(children, cache_dir, base_dir, images, svgs, lotties, videos)?;
+                collect_layer_assets(
+                    children,
+                    cache_dir,
+                    base_dir,
+                    video_cache_bytes,
+                    images,
+                    svgs,
+                    lotties,
+                    videos,
+                )?;
             }
             _ => {}
         }
@@ -547,7 +642,7 @@ fn parse_fps_rational(s: &str) -> f32 {
     }
 }
 
-fn load_video_asset(path: &Path) -> Result<VideoAsset> {
+fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset> {
     let probe = Command::new("ffprobe")
         .args([
             "-v",
@@ -628,7 +723,7 @@ fn load_video_asset(path: &Path) -> Result<VideoAsset> {
         .ok_or_else(|| anyhow!("Could not determine frame count for {}", path.display()))?;
 
     let frame_bytes = (width as usize) * (height as usize) * 4;
-    let byte_capacity = (VIDEO_CACHE_MAX_BYTES / frame_bytes.max(1)).max(1);
+    let byte_capacity = (video_cache_bytes / frame_bytes.max(1)).max(1);
     let cache_capacity = VIDEO_CACHE_MAX_FRAMES
         .min(byte_capacity)
         .min(frame_count.max(1));

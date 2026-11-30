@@ -102,7 +102,7 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
     }
 }
 
-#[cfg_attr(not(feature = "pro"), allow(dead_code))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 #[derive(Clone)]
 pub struct ServiceLimits {
     pub allow_local_paths: bool,
@@ -127,7 +127,7 @@ impl Default for ServiceLimits {
 }
 
 /// Validates scene limits and asset sources for untrusted API submissions.
-#[cfg_attr(not(feature = "pro"), allow(dead_code))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Result<()> {
     if scene.canvas.width == 0 || scene.canvas.height == 0 {
         bail!("Canvas dimensions must be > 0");
@@ -152,9 +152,15 @@ pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Resu
     if scene.canvas.fps == 0 || scene.canvas.fps > limits.max_fps {
         bail!("Canvas fps must be between 1 and {}", limits.max_fps);
     }
-    if scene.canvas.duration_secs <= 0.0 || scene.canvas.duration_secs > limits.max_duration_secs {
+    if scene.canvas.duration_secs <= 0.0 {
         bail!(
-            "Canvas duration_secs ({:.2}s) must be between 0 and {:.2}s",
+            "Canvas duration_secs ({:.2}s) must be > 0",
+            scene.canvas.duration_secs
+        );
+    }
+    if scene.canvas.duration_secs > limits.max_duration_secs {
+        bail!(
+            "Canvas duration_secs ({:.2}s) exceeds server/VPS limit ({:.2}s); run `rustren render` locally for longer videos",
             scene.canvas.duration_secs,
             limits.max_duration_secs
         );
@@ -171,7 +177,7 @@ pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Resu
     Ok(())
 }
 
-#[cfg_attr(not(feature = "pro"), allow(dead_code))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 fn validate_layers_assets(
     layers: &[Layer],
     allow_local_paths: bool,
@@ -235,7 +241,7 @@ fn validate_layers_assets(
     Ok(())
 }
 
-#[cfg_attr(not(feature = "pro"), allow(dead_code))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 fn validate_asset_ref(src: &str, allow_local_paths: bool, allow_inline_svg: bool) -> Result<()> {
     let trimmed = src.trim();
     if allow_inline_svg && trimmed.starts_with("<svg") {
