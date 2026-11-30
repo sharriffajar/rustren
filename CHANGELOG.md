@@ -3,6 +3,11 @@
 All notable changes to `rustren` are documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **`caption-clips` skill**: `ingest.py` (YouTube URL or local media -> `source.wav`, `source_720p.mp4`, per-word `words.json` from `json3`/VTT/SRT, rolling-caption dedupe, overlap clamping, QA flags) and `build.py` (measured-font 1-3 word word-pop cards, `pad`/`fill` layouts, `--loudnorm` −14 LUFS, snapshot QA) plus `tests/test_toolkit.py` and an Inter Black caption font.
+
 ## [0.6.0] - 2026-11-27
 
 ### Added

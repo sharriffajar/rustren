@@ -423,6 +423,7 @@ Before authoring a scene, pick **at most one** genre skill matching the user's r
 | [skills/retro-print/SKILL.md](skills/retro-print/SKILL.md) | Risograph prints, halftone dossiers, silkscreen posters, and 1920s newsreels (`halftone`, `grain_mode: "film"`) |
 | [skills/dark-story/SKILL.md](skills/dark-story/SKILL.md) | Indonesian dark-story, horror folklore, shadow-puppet (wayang/kelir), and 2D cut-out rigging animations (smooth 30fps default, optional stepped stop-motion; includes zero-dep `rig_builder.py`, `subs_gen.py`, `qa_shot.py`) |
 | [skills/stick-figure/SKILL.md](skills/stick-figure/SKILL.md) | Native browserless stick-figure cartoon explainers (~25-line semantic spec -> Lottie + Schema 1.2 via `scripts/compile.py`) |
+| [skills/caption-clips/SKILL.md](skills/caption-clips/SKILL.md) | Vertical podcast/interview clips with word-level karaoke captions (`ingest.py` from a URL, measured-font 3-word cards, `--loudnorm`, pad/fill layouts) |
 
 ## 9:16 Kinetic Flat Promo Grammar (Agency-Grade Pattern)
 
