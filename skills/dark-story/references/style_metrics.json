@@ -1,0 +1,199 @@
+{
+  "generated_at_utc": "2026-11-28T10:36:40.743992+00:00",
+  "sample_size_note": "Empirical measurements from N=1 representative episode per channel (3 videos, 30 extracted clips).",
+  "channels": [
+    {
+      "channel": "Mitos Sandekala",
+      "slug": "mitos_sandekala",
+      "video_id": "-dsly5FGwTE",
+      "url": "https://www.youtube.com/watch?v=-dsly5FGwTE",
+      "media": {
+        "duration_sec": 589.11,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0,
+        "audio_sample_rate": 44100,
+        "audio_channels": 2
+      },
+      "pacing": {
+        "cut_count": 8,
+        "cuts_per_min": 0.81,
+        "shot_count": 9,
+        "asl_sec": 65.46,
+        "median_shot_sec": 3.13,
+        "p25_shot_sec": 3.13,
+        "p75_shot_sec": 3.13
+      },
+      "audio": {
+        "integrated_lufs": -15.8,
+        "lra_lu": 6.3,
+        "true_peak_dbfs": -1.5,
+        "pause_method": "silencedetect_-32dB",
+        "pauses_per_min": 5.09,
+        "avg_pause_sec": 0.72,
+        "transient_spikes_per_min": 43.29
+      },
+      "clips": {
+        "clips_analyzed": 10,
+        "motion": {
+          "effective_fps": 1.69,
+          "changed_frame_ratio": 0.056,
+          "localized_rigging_ratio": 0.009,
+          "global_camera_ratio": 0.04,
+          "static_hold_ratio": 0.944,
+          "mean_pair_mad": 0.605
+        },
+        "color_lighting": {
+          "dominant_hex": [
+            {"hex": "#161917", "weight_pct": 36.3},
+            {"hex": "#3E372E", "weight_pct": 19.9},
+            {"hex": "#615C4B", "weight_pct": 16.7},
+            {"hex": "#7F908E", "weight_pct": 14.1},
+            {"hex": "#B8BCB1", "weight_pct": 9.1},
+            {"hex": "#AF8945", "weight_pct": 4.0}
+          ],
+          "mean_luma_0_255": 76.96,
+          "dynamic_contrast_p95_p05": 164.0,
+          "shadow_pixel_ratio": 0.365,
+          "mean_saturation_pct": 32.86,
+          "mean_value_pct": 33.81
+        },
+        "contact_sheet": "contact_sheets/mitos_sandekala_contact.jpg"
+      }
+    },
+    {
+      "channel": "story Rawi",
+      "slug": "story_rawi",
+      "video_id": "nYkGBbhul68",
+      "url": "https://www.youtube.com/watch?v=nYkGBbhul68",
+      "media": {
+        "duration_sec": 494.35,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0,
+        "audio_sample_rate": 44100,
+        "audio_channels": 2
+      },
+      "pacing": {
+        "cut_count": 36,
+        "cuts_per_min": 4.37,
+        "shot_count": 37,
+        "asl_sec": 13.36,
+        "median_shot_sec": 5.27,
+        "p25_shot_sec": 3.37,
+        "p75_shot_sec": 14.73
+      },
+      "audio": {
+        "integrated_lufs": -6.5,
+        "lra_lu": 3.5,
+        "true_peak_dbfs": 3.1,
+        "pause_method": "adaptive_rms_p15_fallback",
+        "pauses_per_min": 1.34,
+        "avg_pause_sec": 1.19,
+        "transient_spikes_per_min": 0.0
+      },
+      "clips": {
+        "clips_analyzed": 10,
+        "motion": {
+          "effective_fps": 3.68,
+          "changed_frame_ratio": 0.123,
+          "localized_rigging_ratio": 0.018,
+          "global_camera_ratio": 0.096,
+          "static_hold_ratio": 0.877,
+          "mean_pair_mad": 1.071
+        },
+        "color_lighting": {
+          "dominant_hex": [
+            {"hex": "#1E120C", "weight_pct": 31.0},
+            {"hex": "#472D1C", "weight_pct": 25.8},
+            {"hex": "#6E492E", "weight_pct": 18.3},
+            {"hex": "#967B5A", "weight_pct": 11.1},
+            {"hex": "#C0A073", "weight_pct": 9.7},
+            {"hex": "#C87533", "weight_pct": 4.1}
+          ],
+          "mean_luma_0_255": 69.88,
+          "dynamic_contrast_p95_p05": 153.0,
+          "shadow_pixel_ratio": 0.346,
+          "mean_saturation_pct": 56.28,
+          "mean_value_pct": 35.75
+        },
+        "contact_sheet": "contact_sheets/story_rawi_contact.jpg"
+      }
+    },
+    {
+      "channel": "Kelir Malam",
+      "slug": "kelir_malam",
+      "video_id": "Gt3L8WUvVM8",
+      "url": "https://www.youtube.com/watch?v=Gt3L8WUvVM8",
+      "media": {
+        "duration_sec": 448.63,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0,
+        "audio_sample_rate": 44100,
+        "audio_channels": 2
+      },
+      "pacing": {
+        "cut_count": 85,
+        "cuts_per_min": 11.37,
+        "shot_count": 86,
+        "asl_sec": 5.22,
+        "median_shot_sec": 4.27,
+        "p25_shot_sec": 3.03,
+        "p75_shot_sec": 6.0
+      },
+      "audio": {
+        "integrated_lufs": -14.3,
+        "lra_lu": 6.2,
+        "true_peak_dbfs": -2.2,
+        "pause_method": "adaptive_rms_p15_fallback",
+        "pauses_per_min": 2.54,
+        "avg_pause_sec": 0.77,
+        "transient_spikes_per_min": 32.9
+      },
+      "clips": {
+        "clips_analyzed": 10,
+        "motion": {
+          "effective_fps": 9.15,
+          "changed_frame_ratio": 0.305,
+          "localized_rigging_ratio": 0.248,
+          "global_camera_ratio": 0.036,
+          "static_hold_ratio": 0.695,
+          "mean_pair_mad": 1.81
+        },
+        "color_lighting": {
+          "dominant_hex": [
+            {"hex": "#130904", "weight_pct": 37.2},
+            {"hex": "#442813", "weight_pct": 16.9},
+            {"hex": "#6D4724", "weight_pct": 16.9},
+            {"hex": "#9A6B38", "weight_pct": 13.9},
+            {"hex": "#CF9B59", "weight_pct": 9.6},
+            {"hex": "#D8CCB8", "weight_pct": 5.5}
+          ],
+          "mean_luma_0_255": 68.06,
+          "dynamic_contrast_p95_p05": 192.0,
+          "shadow_pixel_ratio": 0.423,
+          "mean_saturation_pct": 64.3,
+          "mean_value_pct": 35.26
+        },
+        "contact_sheet": "contact_sheets/kelir_malam_contact.jpg"
+      }
+    }
+  ],
+  "unified_blueprint_ranges": {
+    "cuts_per_min": {"min": 0.81, "median": 4.37, "max": 11.37},
+    "asl_sec": {"min": 5.22, "median": 13.36, "max": 65.46},
+    "median_shot_sec": {"min": 3.13, "median": 4.27, "max": 5.27},
+    "effective_fps": {"min": 1.69, "median": 3.68, "max": 9.15},
+    "localized_rigging_ratio": {"min": 0.01, "median": 0.02, "max": 0.25},
+    "global_camera_ratio": {"min": 0.04, "median": 0.04, "max": 0.1},
+    "static_hold_ratio": {"min": 0.69, "median": 0.88, "max": 0.94},
+    "mean_luma_0_255": {"min": 68.06, "median": 69.88, "max": 76.96},
+    "shadow_pixel_ratio": {"min": 0.35, "median": 0.36, "max": 0.42},
+    "mean_saturation_pct": {"min": 32.86, "median": 56.28, "max": 64.3},
+    "integrated_lufs": {"min": -15.8, "median": -14.3, "max": -6.5},
+    "lra_lu": {"min": 3.5, "median": 6.2, "max": 6.3},
+    "pauses_per_min": {"min": 1.34, "median": 2.54, "max": 5.09},
+    "transient_spikes_per_min": {"min": 0.0, "median": 32.9, "max": 43.29}
+  }
+}

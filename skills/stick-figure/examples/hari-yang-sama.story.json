@@ -1,0 +1,18 @@
+{
+  "size": "1080x1920",
+  "fps": 30,
+  "silent": true,
+  "shots": [
+    { "id": "s01_alarm",       "template": "alarm_cu",     "duration": 4.0, "bg_inner": "#FFF6E6", "bg_outer": "#F2DEC0", "hit_at": 2.1 },
+    { "id": "s02_wake_wide",   "template": "wake_wide",    "duration": 4.5, "bg_inner": "#FFF4E0", "bg_outer": "#E8D5B8", "expression": "yawn" },
+    { "id": "s03_shower",      "template": "shower",       "duration": 4.0, "bg_inner": "#E4F1F7", "bg_outer": "#C6DFE9", "expression": "fresh" },
+    { "id": "s04_breakfast",   "template": "breakfast",    "duration": 4.0, "bg_inner": "#FDF3E3", "bg_outer": "#EBD8BC", "expression": "shock" },
+    { "id": "s05_commute",     "template": "commute_ojol", "duration": 4.5, "bg_inner": "#D9ECF7", "bg_outer": "#B8D8EC", "expression": "tired" },
+    { "id": "s06_office_work", "template": "office_work",  "duration": 4.5, "bg_inner": "#ECEFF4", "bg_outer": "#D5DCE6", "expression": "tired" },
+    { "id": "s07_boss_yell",   "template": "boss_yell",    "duration": 4.5, "bg_inner": "#F2E9E4", "bg_outer": "#DECAC2" },
+    { "id": "s08_face_burn",   "template": "face_cu",      "duration": 3.5, "bg_inner": "#E8E4E1", "bg_outer": "#CFC7C2" },
+    { "id": "s09_walk_night",  "template": "walk_night",   "duration": 4.5, "bg_inner": "#172033", "bg_outer": "#0D1320" },
+    { "id": "s10_collapse",    "template": "collapse_bed", "duration": 4.5, "bg_inner": "#1E2436", "bg_outer": "#111521" },
+    { "id": "s11_sleep_cu",    "template": "sleep_cu",     "duration": 3.5, "bg_inner": "#161B29", "bg_outer": "#0B0E17" }
+  ]
+}

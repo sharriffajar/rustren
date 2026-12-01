@@ -18,7 +18,9 @@ FitMode = Literal["fill", "cover", "contain"]
 
 Easing = Literal["linear", "ease_in", "ease_out", "ease_in_out", "ease_in_quad", "ease_out_quad", "ease_in_out_quad", "ease_in_expo", "ease_out_expo", "ease_in_out_expo", "ease_in_back", "ease_out_back", "ease_in_out_back", "ease_out_bounce", "cubic_bezier", "spring"]
 
-AnimProperty = Literal["x", "y", "width", "height", "opacity", "scale", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "stroke_dashoffset", "volume"]
+AnimProperty = Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume"]
+
+TextAnimatorMode = Literal["char", "word"]
 
 Anchor = Literal["top_left", "top_center", "top_right", "center_left", "center", "center_right", "bottom_left", "bottom_center", "bottom_right"]
 
@@ -51,6 +53,11 @@ LinearGradient = TypedDict(
         "to": str,
         "stops": list[GradientStop],
         "angle": float,
+        "cx": float,
+        "cy": float,
+        "r": float,
+        "fx": float,
+        "fy": float,
     },
     total=False,
 )
@@ -84,7 +91,7 @@ class TextSpan(TypedDict, total=False):
     """TextSpan. Required: text."""
     text: str
     color: str
-    font_weight: Literal["normal", "bold"]
+    font_weight: Literal["thin", "extralight", "light", "normal", "medium", "semibold", "bold", "extrabold", "black", 100, 200, 300, 400, 500, 600, 700, 800, 900]
     font_family: str
     font_size: float
 
@@ -99,11 +106,32 @@ class Echo(TypedDict, total=False):
     count: int
     step_sec: float
     decay: float
+    tint_colors: list[str]
+
+class TextAnimator(TypedDict, total=False):
+    """TextAnimator."""
+    mode: TextAnimatorMode
+    start_sec: float
+    stagger_secs: float
+    duration_secs: float
+    y_offset: float
+    x_offset: float
+    opacity_from: float
+    scale_from: float
+    easing: Easing
+
+class WaveWarp(TypedDict, total=False):
+    """WaveWarp. Required: amplitude, wavelength."""
+    amplitude: float
+    wavelength: float
+    speed: float
+    phase: float
+    axis: Literal["x", "y", "stretch_x", "stretch_y"]
 
 Animation = TypedDict(
     "Animation",
     {
-        "property": Literal["x", "y", "width", "height", "opacity", "scale", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "stroke_dashoffset", "volume"],
+        "property": Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume"],
         "expr": str,
         "from": Union[float, str],
         "to": Union[float, str],
@@ -134,9 +162,14 @@ class BaseLayer(TypedDict, total=False):
     margin: float
     blend_mode: BlendMode
     blur: float
+    motion_blur: float
     shadow: Shadow
     opacity: float
     anchor: Literal["top_left", "top_center", "top_right", "center_left", "center", "center_right", "bottom_left", "bottom_center", "bottom_right"]
+    scale_x: float
+    scale_y: float
+    pivot_x: float
+    pivot_y: float
     skew_x: float
     skew_y: float
     track_matte: Literal["none", "alpha", "alpha_inverted", "luma", "luma_inverted"]
@@ -155,7 +188,14 @@ class BaseLayer(TypedDict, total=False):
     grain: float
     vignette: float
     halftone: float
+    wave_warp: WaveWarp
     echo: Echo
+    space: Literal["screen", "world"]
+    depth_slot: Literal["backdrop", "far", "mid", "subject", "foreground"]
+    depth_z: float
+    uv_warp: dict[str, Any]
+    relight: dict[str, Any]
+    grain_mode: Literal["fine", "film"]
 
 class ContainerLayer(TypedDict, total=False):
     """ContainerLayer."""
@@ -168,6 +208,7 @@ class ContainerLayer(TypedDict, total=False):
     scale: float
     rotation: float
     clip: bool
+    clip_feather: float
     cascade_opacity: bool
     timeline: Literal["global", "local", "series"]
     stagger_secs: float
@@ -202,6 +243,7 @@ class CircleLayer(TypedDict, total=False):
     cy: float
     r: float
     color: str
+    gradient: LinearGradient
     border_color: str
     border_width: float
     path_progress: float
@@ -220,13 +262,14 @@ class TextLayer(TypedDict, total=False):
     line_height: float
     letter_spacing: float
     font_family: str
-    font_weight: Literal["normal", "bold"]
+    font_weight: Union[Literal["thin", "extralight", "light", "normal", "medium", "semibold", "bold", "extrabold", "black"], int]
     text_align: Literal["left", "center", "right", "start", "end"]
     direction: Literal["auto", "ltr", "rtl"]
     color: str
     gradient: LinearGradient
     outline: dict[str, Any]
     scale: float
+    text_animator: TextAnimator
     max_width: float
 
 class SvgLayer(TypedDict, total=False):
@@ -266,6 +309,11 @@ class VideoLayer(TypedDict, total=False):
     trim_start_sec: float
     trim_end_sec: float
     playback_rate: float
+    loop_video: bool
+    loop: bool
+    focal_x: float
+    focal_y: float
+    luma_key: float
     volume: float
     muted: bool
     rotation: float
@@ -296,6 +344,8 @@ class LottieLayer(TypedDict, total=False):
     src: str
     loop_animation: bool
     speed: float
+    progress: float
+    color_overrides: dict[str, Any]
     rotation: float
     scale: float
 
@@ -384,3 +434,4 @@ class RustrenScene(TypedDict, total=False):
     fonts: list[str]
     audio: list[AudioTrack]
     layers: list["Layer"]
+    world: dict[str, Any]

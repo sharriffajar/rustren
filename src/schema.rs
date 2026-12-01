@@ -6,12 +6,179 @@ pub struct Scene {
     pub schema_version: String,
     pub canvas: Canvas,
     #[serde(default)]
+    pub world: Option<WorldCameraSpec>,
+    #[serde(default)]
     pub profiles: std::collections::HashMap<String, CompositionProfile>,
     #[serde(default)]
     pub fonts: Vec<String>,
     #[serde(default)]
     pub audio: Vec<AudioTrack>,
     pub layers: Vec<Layer>,
+}
+
+/// Film grain rendering mode:
+/// - `fine` (default, v1.1 compatible): 1x1 per-pixel noise at 30fps (highest detail, larger H.264 bitrate)
+/// - `film`: coarse 2x2 grain at 12fps cadence (organic 16mm look, much faster libx264 encode & smaller MP4)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrainMode {
+    #[default]
+    Fine,
+    Film,
+}
+
+/// Coordinate space for a layer: `screen` (default, v1.1 behavior, unaffected by 2.5D camera)
+/// or `world` (opt-in v1.2 2.5D diorama plane).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerSpace {
+    #[default]
+    Screen,
+    World,
+}
+
+/// Semantic depth slots for 2.5D diorama planes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DepthSlot {
+    Backdrop,
+    Far,
+    Mid,
+    Subject,
+    Foreground,
+}
+
+impl DepthSlot {
+    pub fn default_z(self) -> f32 {
+        match self {
+            DepthSlot::Backdrop => -1.0,
+            DepthSlot::Far => -0.5,
+            DepthSlot::Mid => 0.0,
+            DepthSlot::Subject => 0.25,
+            DepthSlot::Foreground => 0.65,
+        }
+    }
+}
+
+/// High-level 2.5D camera motion presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraPreset {
+    PushIn,
+    PullOut,
+    TruckLeft,
+    TruckRight,
+    WhipLeft,
+    WhipRight,
+    RackFocus,
+    PunchCut,
+}
+
+/// Opt-in 2.5D scalar virtual camera (`schema_version: "1.2"`).
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct WorldCameraSpec {
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default)]
+    pub z: f32,
+    #[serde(default)]
+    pub roll: f32,
+    #[serde(default)]
+    pub focus_z: Option<f32>,
+    #[serde(default = "default_dof_strength")]
+    pub dof_strength: f32,
+    #[serde(default)]
+    pub motion_blur: f32,
+    #[serde(default)]
+    pub preset: Option<CameraPreset>,
+    #[serde(default)]
+    pub animations: Vec<Animation>,
+}
+
+fn default_dof_strength() -> f32 {
+    1.2
+}
+
+/// Rigidity-masked procedural UV warp (`schema_version: "1.2"`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct UvWarpSpec {
+    #[serde(default)]
+    pub mask_src: Option<String>,
+    #[serde(default = "default_uv_amp")]
+    pub amplitude_x: f32,
+    #[serde(default)]
+    pub amplitude_y: f32,
+    #[serde(default = "default_uv_freq")]
+    pub freq: f32,
+    #[serde(default = "default_uv_wavelength")]
+    pub wavelength: f32,
+    #[serde(default)]
+    pub phase: f32,
+    #[serde(default = "default_scale")]
+    pub speed: f32,
+}
+
+fn default_uv_amp() -> f32 {
+    6.0
+}
+fn default_uv_freq() -> f32 {
+    0.5
+}
+fn default_uv_wavelength() -> f32 {
+    120.0
+}
+
+/// 2D point light for half-res normal/emission relighting (`schema_version: "1.2"`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Light2DSpec {
+    #[serde(default = "default_pivot")]
+    pub x: f32,
+    #[serde(default = "default_pivot")]
+    pub y: f32,
+    #[serde(default = "default_light_z")]
+    pub z: f32,
+    #[serde(default = "default_light_color")]
+    pub color: String,
+    #[serde(default = "default_light_intensity")]
+    pub intensity: f32,
+    #[serde(default = "default_light_radius")]
+    pub radius: f32,
+    #[serde(default)]
+    pub flicker_amp: f32,
+    #[serde(default)]
+    pub flicker_freq: f32,
+}
+
+fn default_light_z() -> f32 {
+    0.35
+}
+fn default_light_color() -> String {
+    "#ffddaa".to_string()
+}
+fn default_light_intensity() -> f32 {
+    1.2
+}
+fn default_light_radius() -> f32 {
+    0.65
+}
+
+/// Half-res 2D normal & emission relighting pass (`schema_version: "1.2"`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct RelightSpec {
+    #[serde(default)]
+    pub normal_src: Option<String>,
+    #[serde(default)]
+    pub emission_src: Option<String>,
+    #[serde(default = "default_ambient")]
+    pub ambient: f32,
+    #[serde(default)]
+    pub lights: Vec<Light2DSpec>,
+}
+
+fn default_ambient() -> f32 {
+    0.25
 }
 
 fn default_schema_version() -> String {
@@ -43,6 +210,357 @@ impl Scene {
             self.canvas.background = bg.clone();
         }
         Ok(())
+    }
+
+    /// Scale the scene uniformly to a fast draft preview resolution (bounding the shorter
+    /// side to `max_short_side`, nearest even >= 64) and cap FPS to `1..=max_fps` while
+    /// keeping `duration_secs`, audio timing, and normalized fields (`pivot_x`/`pivot_y`) intact.
+    pub fn apply_draft_preview(&mut self, max_short_side: u32, max_fps: u32) {
+        let max_fps = max_fps.max(1);
+        self.canvas.fps = self.canvas.fps.clamp(1, max_fps);
+
+        let w = self.canvas.width;
+        let h = self.canvas.height;
+        let short_side = w.min(h);
+        if short_side <= max_short_side || max_short_side == 0 {
+            return;
+        }
+
+        let scale = max_short_side as f32 / short_side as f32;
+        let nearest_even = |v: f32| -> u32 { (((v / 2.0).round() as u32) * 2).max(64) };
+        let out_w = nearest_even(w as f32 * scale);
+        let out_h = nearest_even(h as f32 * scale);
+
+        self.canvas.width = out_w;
+        self.canvas.height = out_h;
+
+        let eff_scale = ((out_w as f32 / w as f32) + (out_h as f32 / h as f32)) * 0.5;
+        if let Some(world) = &mut self.world {
+            world.x *= eff_scale;
+            world.y *= eff_scale;
+            scale_animations_spatial(&mut world.animations, eff_scale);
+        }
+        for layer in &mut self.layers {
+            scale_layer_spatial(layer, eff_scale);
+        }
+    }
+}
+
+fn scale_anim_value(val: &mut AnimValue, s: f32) {
+    if let AnimValue::Number(n) = val {
+        *n *= s;
+    }
+}
+
+fn scale_animations_spatial(anims: &mut [Animation], s: f32) {
+    for a in anims {
+        let is_spatial = matches!(
+            a.property,
+            AnimProperty::X
+                | AnimProperty::Y
+                | AnimProperty::Cx
+                | AnimProperty::Cy
+                | AnimProperty::R
+                | AnimProperty::Width
+                | AnimProperty::Height
+                | AnimProperty::Radius
+                | AnimProperty::Perspective
+                | AnimProperty::StrokeDashoffset
+        );
+        if !is_spatial {
+            continue;
+        }
+        scale_anim_value(&mut a.from, s);
+        scale_anim_value(&mut a.to, s);
+        for kf in &mut a.keyframes {
+            scale_anim_value(&mut kf.value, s);
+        }
+        if let Some(expr) = &mut a.expr {
+            *expr = format!("({}) * {:.6}", expr, s);
+        }
+    }
+}
+
+fn scale_layer_spatial(layer: &mut Layer, s: f32) {
+    // Do NOT scale normalized `pivot_x`/`pivot_y` ([0.0..1.0]).
+    layer.blur *= s;
+    layer.perspective *= s;
+    if let Some(v) = &mut layer.margin {
+        *v *= s;
+    }
+    if let Some(v) = &mut layer.margin_top {
+        *v *= s;
+    }
+    if let Some(v) = &mut layer.margin_right {
+        *v *= s;
+    }
+    if let Some(v) = &mut layer.margin_bottom {
+        *v *= s;
+    }
+    if let Some(v) = &mut layer.margin_left {
+        *v *= s;
+    }
+    if let Some(sh) = &mut layer.shadow {
+        sh.offset_x *= s;
+        sh.offset_y *= s;
+        sh.blur *= s;
+    }
+    if let Some(ww) = &mut layer.wave_warp {
+        ww.amplitude *= s;
+        ww.wavelength *= s;
+    }
+    if let Some(uv) = &mut layer.uv_warp {
+        uv.amplitude_x *= s;
+        uv.amplitude_y *= s;
+        uv.wavelength *= s;
+    }
+    if let Some(matte) = &mut layer.matte_layer {
+        scale_layer_spatial(matte, s);
+    }
+    scale_animations_spatial(&mut layer.animations, s);
+
+    match &mut layer.kind {
+        LayerKind::Rect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+            border_width,
+            stroke_dashoffset,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            *width *= s;
+            *height *= s;
+            *radius *= s;
+            *border_width *= s;
+            if let Some(sd) = stroke_dashoffset {
+                *sd *= s;
+            }
+        }
+        LayerKind::Circle {
+            cx,
+            cy,
+            r,
+            border_width,
+            stroke_dashoffset,
+            ..
+        } => {
+            *cx *= s;
+            *cy *= s;
+            *r *= s;
+            *border_width *= s;
+            if let Some(sd) = stroke_dashoffset {
+                *sd *= s;
+            }
+        }
+        LayerKind::Text {
+            x,
+            y,
+            font_size,
+            letter_spacing,
+            max_width,
+            outline,
+            spans,
+            text_animator,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            *font_size *= s;
+            *letter_spacing *= s;
+            if let Some(mw) = max_width {
+                *mw *= s;
+            }
+            if let Some(ol) = outline {
+                ol.width *= s;
+            }
+            for sp in spans {
+                if let Some(fs) = &mut sp.font_size {
+                    *fs *= s;
+                }
+            }
+            if let Some(ta) = text_animator {
+                ta.x_offset *= s;
+                ta.y_offset *= s;
+            }
+        }
+        LayerKind::Image {
+            x,
+            y,
+            width,
+            height,
+            scale,
+            ..
+        }
+        | LayerKind::Video {
+            x,
+            y,
+            width,
+            height,
+            scale,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            if width.is_none() && height.is_none() {
+                *scale *= s;
+            } else {
+                if let Some(w) = width {
+                    *w *= s;
+                }
+                if let Some(h) = height {
+                    *h *= s;
+                }
+            }
+        }
+        LayerKind::Svg {
+            x,
+            y,
+            width,
+            height,
+            stroke_dashoffset,
+            stroke_dasharray,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            if width.is_none() && height.is_none() {
+                layer.scale_x *= s;
+                layer.scale_y *= s;
+            } else {
+                if let Some(w) = width {
+                    *w *= s;
+                }
+                if let Some(h) = height {
+                    *h *= s;
+                }
+            }
+            if let Some(sd) = stroke_dashoffset {
+                *sd *= s;
+            }
+            if let Some(da) = stroke_dasharray {
+                for v in da {
+                    *v *= s;
+                }
+            }
+        }
+        LayerKind::Lottie {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            if width.is_none() && height.is_none() {
+                // Renderer defaults omitted Lottie width/height to 200.0 logical px
+                *width = Some(200.0 * s);
+                *height = Some(200.0 * s);
+            } else {
+                if let Some(w) = width {
+                    *w *= s;
+                }
+                if let Some(h) = height {
+                    *h *= s;
+                }
+            }
+        }
+        LayerKind::Waveform {
+            x,
+            y,
+            width,
+            height,
+            bar_gap,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            *width *= s;
+            *height *= s;
+            *bar_gap *= s;
+        }
+        LayerKind::Particles {
+            x,
+            y,
+            width,
+            height,
+            size,
+            gravity,
+            speed,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            *width *= s;
+            *height *= s;
+            *size *= s;
+            *gravity *= s;
+            *speed *= s;
+        }
+        LayerKind::Container {
+            x,
+            y,
+            width,
+            height,
+            layout,
+            border_width,
+            radius,
+            clip_feather,
+            children,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            if let Some(w) = width {
+                *w *= s;
+            }
+            if let Some(h) = height {
+                *h *= s;
+            }
+            *border_width *= s;
+            *radius *= s;
+            *clip_feather *= s;
+            layout.gap *= s;
+            if let Some(v) = &mut layout.row_gap {
+                *v *= s;
+            }
+            if let Some(v) = &mut layout.column_gap {
+                *v *= s;
+            }
+            layout.padding *= s;
+            if let Some(v) = &mut layout.padding_top {
+                *v *= s;
+            }
+            if let Some(v) = &mut layout.padding_right {
+                *v *= s;
+            }
+            if let Some(v) = &mut layout.padding_bottom {
+                *v *= s;
+            }
+            if let Some(v) = &mut layout.padding_left {
+                *v *= s;
+            }
+            for child in children {
+                scale_layer_spatial(child, s);
+            }
+        }
+        #[cfg(feature = "exp-3d")]
+        LayerKind::Mesh3d {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            *width *= s;
+            *height *= s;
+        }
     }
 }
 
@@ -120,9 +638,19 @@ pub struct Layer {
     #[serde(default)]
     pub blur: f32,
     #[serde(default)]
+    pub motion_blur: f32,
+    #[serde(default)]
     pub shadow: Option<ShadowSpec>,
     #[serde(default)]
     pub anchor: AnchorSpec,
+    #[serde(default = "default_scale")]
+    pub scale_x: f32,
+    #[serde(default = "default_scale")]
+    pub scale_y: f32,
+    #[serde(default = "default_pivot")]
+    pub pivot_x: f32,
+    #[serde(default = "default_pivot")]
+    pub pivot_y: f32,
     #[serde(default)]
     pub skew_x: f32,
     #[serde(default)]
@@ -140,19 +668,42 @@ pub struct Layer {
     #[serde(default)]
     pub grain: f32,
     #[serde(default)]
+    pub grain_mode: GrainMode,
+    #[serde(default)]
     pub vignette: f32,
     #[serde(default)]
     pub halftone: f32,
     #[serde(default)]
+    pub wave_warp: Option<WaveWarpSpec>,
+    #[serde(default)]
     pub track_matte: TrackMatteMode,
     #[serde(default)]
     pub matte_layer: Option<Box<Layer>>,
+    #[serde(default)]
+    pub space: LayerSpace,
+    #[serde(default)]
+    pub depth_slot: Option<DepthSlot>,
+    #[serde(default)]
+    pub depth_z: Option<f32>,
+    #[serde(default)]
+    pub uv_warp: Option<UvWarpSpec>,
+    #[serde(default)]
+    pub relight: Option<RelightSpec>,
     #[serde(default)]
     pub echo: Option<EchoSpec>,
     #[serde(flatten)]
     pub kind: LayerKind,
     #[serde(default)]
     pub animations: Vec<Animation>,
+}
+
+impl Layer {
+    /// Effective normalized depth for 2.5D world-space planes.
+    pub fn effective_depth_z(&self) -> f32 {
+        self.depth_z
+            .or_else(|| self.depth_slot.map(|s| s.default_z()))
+            .unwrap_or(0.0)
+    }
 }
 
 impl Layer {
@@ -179,7 +730,29 @@ pub enum TrackMatteMode {
     LumaInverted,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WaveAxisSpec {
+    #[default]
+    X,
+    Y,
+    StretchX,
+    StretchY,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
+pub struct WaveWarpSpec {
+    pub amplitude: f32,
+    pub wavelength: f32,
+    #[serde(default)]
+    pub speed: f32,
+    #[serde(default)]
+    pub phase: f32,
+    #[serde(default)]
+    pub axis: WaveAxisSpec,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct EchoSpec {
     #[serde(default = "default_echo_count")]
     pub count: u32,
@@ -187,6 +760,8 @@ pub struct EchoSpec {
     pub step_sec: f32,
     #[serde(default = "default_echo_decay")]
     pub decay: f32,
+    #[serde(default)]
+    pub tint_colors: Vec<String>,
 }
 
 fn default_echo_count() -> u32 {
@@ -279,6 +854,44 @@ fn default_text_outline_color() -> String {
 
 fn default_text_outline_width() -> f32 {
     2.0
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAnimatorModeSpec {
+    #[default]
+    Char,
+    Word,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TextAnimatorSpec {
+    #[serde(default)]
+    pub mode: TextAnimatorModeSpec,
+    #[serde(default)]
+    pub start_sec: f32,
+    #[serde(default = "default_text_animator_stagger")]
+    pub stagger_secs: f32,
+    #[serde(default = "default_text_animator_duration")]
+    pub duration_secs: f32,
+    #[serde(default)]
+    pub y_offset: f32,
+    #[serde(default)]
+    pub x_offset: f32,
+    #[serde(default = "default_opacity")]
+    pub opacity_from: f32,
+    #[serde(default = "default_scale")]
+    pub scale_from: f32,
+    #[serde(default)]
+    pub easing: Easing,
+}
+
+fn default_text_animator_stagger() -> f32 {
+    0.05
+}
+
+fn default_text_animator_duration() -> f32 {
+    0.4
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
@@ -386,6 +999,16 @@ pub struct LinearGradientSpec {
     pub stops: Vec<GradientStopSpec>,
     #[serde(default)]
     pub angle: f32,
+    #[serde(default)]
+    pub cx: Option<f32>,
+    #[serde(default)]
+    pub cy: Option<f32>,
+    #[serde(default)]
+    pub fx: Option<f32>,
+    #[serde(default)]
+    pub fy: Option<f32>,
+    #[serde(default)]
+    pub r: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -425,6 +1048,8 @@ pub enum LayerKind {
         cy: f32,
         r: f32,
         color: String,
+        #[serde(default)]
+        gradient: Option<LinearGradientSpec>,
         #[serde(default)]
         border_color: Option<String>,
         #[serde(default)]
@@ -475,6 +1100,8 @@ pub enum LayerKind {
         max_width: Option<f32>,
         #[serde(default = "default_scale")]
         scale: f32,
+        #[serde(default)]
+        text_animator: Option<TextAnimatorSpec>,
     },
     Image {
         #[serde(default)]
@@ -528,6 +1155,14 @@ pub enum LayerKind {
         trim_end_sec: Option<f32>,
         #[serde(default = "default_scale")]
         playback_rate: f32,
+        #[serde(default, alias = "loop")]
+        loop_video: bool,
+        #[serde(default = "default_pivot")]
+        focal_x: f32,
+        #[serde(default = "default_pivot")]
+        focal_y: f32,
+        #[serde(default)]
+        luma_key: Option<f32>,
         #[serde(default = "default_opacity")]
         volume: f32,
         #[serde(default)]
@@ -575,6 +1210,10 @@ pub enum LayerKind {
         loop_animation: bool,
         #[serde(default = "default_scale")]
         speed: f32,
+        #[serde(default)]
+        progress: Option<f32>,
+        #[serde(default)]
+        color_overrides: Option<std::collections::HashMap<String, String>>,
         #[serde(default = "default_opacity")]
         opacity: f32,
         #[serde(default)]
@@ -647,6 +1286,8 @@ pub enum LayerKind {
         rotation: f32,
         #[serde(default)]
         clip: bool,
+        #[serde(default)]
+        clip_feather: f32,
         #[serde(default)]
         cascade_opacity: bool,
         #[serde(default)]
@@ -848,6 +1489,10 @@ fn default_scale() -> f32 {
     1.0
 }
 
+fn default_pivot() -> f32 {
+    0.5
+}
+
 fn default_font_size() -> f32 {
     48.0
 }
@@ -956,6 +1601,10 @@ pub const ANIM_PROPERTY_NAMES: &[&str] = &[
     "height",
     "opacity",
     "scale",
+    "scale_x",
+    "scale_y",
+    "focal_x",
+    "focal_y",
     "rotation",
     "skew_x",
     "skew_y",
@@ -971,6 +1620,7 @@ pub const ANIM_PROPERTY_NAMES: &[&str] = &[
     "color",
     "border_color",
     "path_progress",
+    "progress",
     "stroke_dashoffset",
 ];
 
@@ -984,6 +1634,10 @@ pub enum AnimProperty {
     Height,
     Opacity,
     Scale,
+    ScaleX,
+    ScaleY,
+    FocalX,
+    FocalY,
     Rotation,
     SkewX,
     SkewY,
@@ -1001,6 +1655,7 @@ pub enum AnimProperty {
     Color,
     BorderColor,
     PathProgress,
+    Progress,
     StrokeDashoffset,
 }
 
@@ -1046,10 +1701,187 @@ pub enum TextAlignSpec {
     End,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FontWeightSpec {
+    Thin,
+    ExtraLight,
+    Light,
     #[default]
     Normal,
+    Medium,
+    SemiBold,
     Bold,
+    ExtraBold,
+    Black,
+}
+
+impl FontWeightSpec {
+    pub fn to_u16(self) -> u16 {
+        match self {
+            FontWeightSpec::Thin => 100,
+            FontWeightSpec::ExtraLight => 200,
+            FontWeightSpec::Light => 300,
+            FontWeightSpec::Normal => 400,
+            FontWeightSpec::Medium => 500,
+            FontWeightSpec::SemiBold => 600,
+            FontWeightSpec::Bold => 700,
+            FontWeightSpec::ExtraBold => 800,
+            FontWeightSpec::Black => 900,
+        }
+    }
+
+    pub fn from_u16(n: u16) -> Option<Self> {
+        match n {
+            100 => Some(FontWeightSpec::Thin),
+            200 => Some(FontWeightSpec::ExtraLight),
+            300 => Some(FontWeightSpec::Light),
+            400 => Some(FontWeightSpec::Normal),
+            500 => Some(FontWeightSpec::Medium),
+            600 => Some(FontWeightSpec::SemiBold),
+            700 => Some(FontWeightSpec::Bold),
+            800 => Some(FontWeightSpec::ExtraBold),
+            900 => Some(FontWeightSpec::Black),
+            _ => None,
+        }
+    }
+
+    pub fn from_str_loose(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "thin" | "100" => Some(FontWeightSpec::Thin),
+            "extralight" | "extra_light" | "extra-light" | "200" => {
+                Some(FontWeightSpec::ExtraLight)
+            }
+            "light" | "300" => Some(FontWeightSpec::Light),
+            "normal" | "regular" | "400" => Some(FontWeightSpec::Normal),
+            "medium" | "500" => Some(FontWeightSpec::Medium),
+            "semibold" | "semi_bold" | "semi-bold" | "600" => Some(FontWeightSpec::SemiBold),
+            "bold" | "700" => Some(FontWeightSpec::Bold),
+            "extrabold" | "extra_bold" | "extra-bold" | "800" => Some(FontWeightSpec::ExtraBold),
+            "black" | "heavy" | "900" => Some(FontWeightSpec::Black),
+            _ => None,
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FontWeightSpec {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct FontWeightVisitor;
+        impl<'de> serde::de::Visitor<'de> for FontWeightVisitor {
+            type Value = FontWeightSpec;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                write!(
+                    f,
+                    "a font weight name (thin..black) or numeric weight (100..900)"
+                )
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                FontWeightSpec::from_str_loose(v)
+                    .ok_or_else(|| E::custom(format!("invalid font_weight '{v}'")))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                u16::try_from(v)
+                    .ok()
+                    .and_then(FontWeightSpec::from_u16)
+                    .ok_or_else(|| E::custom(format!("invalid font_weight {v}")))
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                u16::try_from(v)
+                    .ok()
+                    .and_then(FontWeightSpec::from_u16)
+                    .ok_or_else(|| E::custom(format!("invalid font_weight {v}")))
+            }
+        }
+        deserializer.deserialize_any(FontWeightVisitor)
+    }
+}
+
+#[cfg(test)]
+mod draft_preview_tests {
+    use super::*;
+
+    fn mk_scene(w: u32, h: u32, fps: u32) -> Scene {
+        serde_json::from_str(&format!(
+            r#"{{"canvas": {{"width": {w}, "height": {h}, "fps": {fps}, "duration_secs": 3.0}}, "layers": []}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn test_apply_draft_preview_dimension_and_fps_boundaries() {
+        let cases = [
+            (1920, 1080, 30, 854, 480, 12),
+            (1080, 1920, 60, 480, 854, 12),
+            (1080, 1080, 24, 480, 480, 12),
+            (320, 240, 30, 320, 240, 12),
+            (32, 32, 10, 32, 32, 10),
+            (321, 241, 0, 321, 241, 1),
+        ];
+        for (w, h, fps, ew, eh, efps) in cases {
+            let mut sc = mk_scene(w, h, fps);
+            sc.apply_draft_preview(480, 12);
+            assert_eq!(
+                (sc.canvas.width, sc.canvas.height, sc.canvas.fps),
+                (ew, eh, efps)
+            );
+            assert!((sc.canvas.duration_secs - 3.0).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn test_apply_draft_preview_preserves_pivot_and_scales_spatial_fields_and_expr() {
+        let mut sc: Scene = serde_json::from_str(r##"{
+            "canvas": { "width": 1920, "height": 1080, "fps": 30, "duration_secs": 2.0 },
+            "layers": [{
+                "type": "container",
+                "x": 100, "y": 200, "width": 800, "height": 400,
+                "pivot_x": 0.5, "pivot_y": 0.5,
+                "blur": 9.0,
+                "matte_layer": {
+                    "type": "rect", "x": 90, "y": 90, "width": 180, "height": 180, "color": "#FFFFFF"
+                },
+                "animations": [
+                    { "property": "x", "from": 0, "to": 180, "start_sec": 0, "end_sec": 1, "expr": "100 + t * 50" },
+                    { "property": "rotation", "from": 0, "to": 90, "start_sec": 0, "end_sec": 1 }
+                ],
+                "children": [
+                    { "type": "lottie", "src": "rig.json", "x": 90, "y": 90 }
+                ]
+            }]
+        }"##).unwrap();
+
+        sc.apply_draft_preview(480, 12);
+        let c = &sc.layers[0];
+        // Normalized pivot_x/pivot_y MUST remain untouched
+        assert!((c.pivot_x - 0.5).abs() < 1e-5);
+        assert!((c.pivot_y - 0.5).abs() < 1e-5);
+        // Blur & matte_layer scaled
+        assert!(c.blur < 4.5 && c.blur > 3.5);
+        let matte = c.matte_layer.as_ref().unwrap();
+        if let LayerKind::Rect { width, .. } = matte.kind {
+            assert!(width < 85.0 && width > 75.0);
+        } else {
+            panic!("expected matte rect");
+        }
+        // Spatial expr wrapped; angular rotation untouched
+        assert!(
+            c.animations[0]
+                .expr
+                .as_deref()
+                .unwrap()
+                .contains("(100 + t * 50) * ")
+        );
+        assert_eq!(c.animations[1].to, AnimValue::Number(90.0));
+        // Omitted Lottie width/height scaled from 200.0 fallback
+        if let LayerKind::Container { children, .. } = &c.kind {
+            if let LayerKind::Lottie { width, height, .. } = &children[0].kind {
+                assert!(width.unwrap() < 95.0 && width.unwrap() > 85.0);
+                assert!(height.unwrap() < 95.0 && height.unwrap() > 85.0);
+            } else {
+                panic!("expected lottie child");
+            }
+        }
+    }
 }

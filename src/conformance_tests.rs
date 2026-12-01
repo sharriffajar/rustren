@@ -150,8 +150,8 @@ fn test_schema_and_capabilities_alignment() {
     assert_eq!(schema_val["title"], "RustrenScene");
 
     let reg = CapabilityRegistry::current();
-    assert_eq!(reg.renderer_version, "1.1");
-    assert_eq!(reg.schema_version, "1.1");
+    assert_eq!(reg.renderer_version, "1.2");
+    assert_eq!(reg.schema_version, "1.2");
     assert!(reg.capabilities.elements.container);
     assert!(reg.capabilities.elements.rect);
     assert!(reg.capabilities.elements.circle);
@@ -1307,4 +1307,279 @@ fn test_all_examples_compile_and_validate() {
                 .unwrap_or_else(|e| panic!("Capabilities failed for {:?}: {}", path, e));
         }
     }
+}
+
+#[test]
+fn test_v1_1_frozen_golden_regression_and_phase0_primitives() {
+    // 1. Verify vCPU partitioning matches 4-vCPU (3/1) and 8-vCPU (6/2) contract
+    assert_eq!(crate::encoder::compute_vcpu_partition(4), (3, 1));
+    assert_eq!(crate::encoder::compute_vcpu_partition(8), (6, 2));
+
+    // 2. Verify shot-windowed 2-shot image eviction drops expired shots and retains active/future shots
+    let shot_json = r##"{
+        "schema_version": "1.1",
+        "canvas": { "width": 160, "height": 90, "fps": 24, "duration_secs": 30.0 },
+        "layers": [
+            { "type": "image", "src": "shot1.png", "x": 0, "y": 0, "width": 160, "height": 90, "start_sec": 0.0, "end_sec": 10.0 },
+            { "type": "image", "src": "shot2.png", "x": 0, "y": 0, "width": 160, "height": 90, "start_sec": 10.0, "end_sec": 20.0 },
+            { "type": "image", "src": "shot3.png", "x": 0, "y": 0, "width": 160, "height": 90, "start_sec": 20.0, "end_sec": 30.0 }
+        ]
+    }"##;
+    let shot_scene: crate::schema::Scene = serde_json::from_str(shot_json).unwrap();
+    let mut store = crate::assets::AssetStore {
+        fonts: Vec::new(),
+        images: std::collections::HashMap::from([
+            ("shot1.png".to_string(), image::RgbaImage::new(2, 2)),
+            ("shot2.png".to_string(), image::RgbaImage::new(2, 2)),
+            ("shot3.png".to_string(), image::RgbaImage::new(2, 2)),
+        ]),
+        svgs: std::collections::HashMap::new(),
+        lotties: std::collections::HashMap::new(),
+        videos: std::collections::HashMap::new(),
+        audio_paths: Vec::new(),
+    };
+    let evicted = store.evict_images_before(&shot_scene, 11.0);
+    assert_eq!(
+        evicted, 1,
+        "shot1.png (end=10.0) should be evicted at t=11.0"
+    );
+    assert!(!store.images.contains_key("shot1.png"));
+    assert!(store.images.contains_key("shot2.png"));
+    assert!(store.images.contains_key("shot3.png"));
+
+    // 3. Frozen v1.1 golden regression: deterministic render across repeated calls
+    let v11_json = r##"{
+        "schema_version": "1.1",
+        "canvas": { "width": 160, "height": 90, "fps": 24, "duration_secs": 2.0, "background": "#0f172a" },
+        "layers": [
+            {
+                "type": "container",
+                "x": 10, "y": 10, "width": 140, "height": 70,
+                "layout": { "direction": "column" },
+                "background": "#1e293b", "radius": 8,
+                "children": [
+                    { "type": "rect", "width": 80, "height": 20, "color": "#38bdf8", "radius": 4 }
+                ]
+            }
+        ]
+    }"##;
+    crate::lint::validate_no_unknown_fields(v11_json).unwrap();
+    let v11_scene: crate::schema::Scene = serde_json::from_str(v11_json).unwrap();
+    assert_eq!(v11_scene.schema_version, "1.1");
+    let assets =
+        crate::assets::AssetStore::load_for_scene(&v11_scene, &std::env::temp_dir()).unwrap();
+    let f_a = crate::renderer::render_frame_at_time(&v11_scene, &assets, 0.5).unwrap();
+    let f_b = crate::renderer::render_frame_at_time(&v11_scene, &assets, 0.5).unwrap();
+    assert_eq!(
+        f_a, f_b,
+        "frozen v1.1 scene must remain bit-for-bit deterministic"
+    );
+    assert!(f_a.iter().any(|&b| b > 0));
+}
+
+#[test]
+fn test_v1_2_world_camera_rack_focus_and_preflight_qa() {
+    let json = r##"{
+        "schema_version": "1.2",
+        "canvas": { "width": 160, "height": 90, "fps": 24, "duration_secs": 4.0, "background": "#020617" },
+        "world": { "preset": "truck_right", "focus_z": 0.25, "dof_strength": 1.2 },
+        "layers": [
+            {
+                "type": "rect", "space": "world", "depth_slot": "backdrop",
+                "x": 0, "y": 0, "width": 160, "height": 90, "color": "#1e293b"
+            },
+            {
+                "type": "rect", "space": "world", "depth_slot": "subject",
+                "x": 60, "y": 25, "width": 40, "height": 40, "color": "#38bdf8"
+            },
+            {
+                "type": "rect", "space": "screen",
+                "x": 10, "y": 10, "width": 20, "height": 10, "color": "#f43f5e"
+            }
+        ]
+    }"##;
+    crate::lint::validate_no_unknown_fields(json).unwrap();
+    let scene: crate::schema::Scene = serde_json::from_str(json).unwrap();
+    crate::capabilities::validate_scene_capabilities(&scene).unwrap();
+    let assets = crate::assets::AssetStore::load_for_scene(&scene, &std::env::temp_dir()).unwrap();
+    let f0 = crate::renderer::render_frame_at_time(&scene, &assets, 0.0).unwrap();
+    let f1 = crate::renderer::render_frame_at_time(&scene, &assets, 3.0).unwrap();
+    assert_ne!(
+        f0, f1,
+        "world camera truck_right must move world-space planes over time"
+    );
+
+    // Pre-flight QA must flag EDGE_REVEAL on non-overscaled 160x90 backdrop during truck_right
+    let warnings = crate::lint::collect_lint_warnings_structured(&scene);
+    assert!(
+        warnings.iter().any(|w| w.code == "EDGE_REVEAL"),
+        "expected EDGE_REVEAL warning, got: {warnings:#?}"
+    );
+}
+
+#[test]
+fn test_v1_2_living_raster_uv_warp_and_2d_relight() {
+    let json = r##"{
+        "schema_version": "1.2",
+        "canvas": { "width": 120, "height": 80, "fps": 24, "duration_secs": 2.0, "background": "#000000" },
+        "layers": [
+            {
+                "type": "rect",
+                "x": 20, "y": 10, "width": 80, "height": 60, "color": "#cbd5e1",
+                "uv_warp": { "amplitude_x": 8.0, "amplitude_y": 2.0, "freq": 1.0, "wavelength": 40.0 },
+                "relight": {
+                    "ambient": 0.2,
+                    "lights": [
+                        { "x": 0.5, "y": 0.5, "z": 0.3, "color": "#ffaa44", "intensity": 1.4, "radius": 0.6, "flicker_amp": 0.35, "flicker_freq": 3.0 }
+                    ]
+                }
+            }
+        ]
+    }"##;
+    crate::lint::validate_no_unknown_fields(json).unwrap();
+    let scene: crate::schema::Scene = serde_json::from_str(json).unwrap();
+    let assets = crate::assets::AssetStore::load_for_scene(&scene, &std::env::temp_dir()).unwrap();
+    let f0 = crate::renderer::render_frame_at_time(&scene, &assets, 0.0).unwrap();
+    let f1 = crate::renderer::render_frame_at_time(&scene, &assets, 0.4).unwrap();
+    assert_ne!(
+        f0, f1,
+        "uv_warp + flickering 2D relight must animate pixels across frames"
+    );
+    assert!(f0.iter().any(|&b| b > 0));
+}
+
+fn render_scene_json_at(json: &str, t: f32) -> Vec<u8> {
+    crate::lint::validate_no_unknown_fields(json).unwrap();
+    let scene: crate::schema::Scene = serde_json::from_str(json).unwrap();
+    crate::capabilities::validate_scene_capabilities(&scene).unwrap();
+    let assets = crate::assets::AssetStore::load_for_scene(&scene, &std::env::temp_dir()).unwrap();
+    crate::renderer::render_frame_at_time(&scene, &assets, t).unwrap()
+}
+
+#[test]
+fn test_v1_2_layer_motion_blur_is_velocity_driven() {
+    let scene_with = |mb: f32| {
+        format!(
+            r##"{{
+            "schema_version": "1.2",
+            "canvas": {{ "width": 160, "height": 90, "fps": 24, "duration_secs": 3.0, "background": "#f3f0e6" }},
+            "layers": [
+                {{
+                    "type": "rect", "x": 0, "y": 30, "width": 30, "height": 30, "color": "#e35b54",
+                    "motion_blur": {mb},
+                    "animations": [
+                        {{ "property": "x", "from": 0, "to": 100, "start_sec": 0.0, "end_sec": 1.0, "easing": "linear" }}
+                    ]
+                }}
+            ]
+        }}"##
+        )
+    };
+    let sharp_moving = render_scene_json_at(&scene_with(0.0), 0.5);
+    let blur_moving = render_scene_json_at(&scene_with(2.0), 0.5);
+    assert_ne!(
+        sharp_moving, blur_moving,
+        "motion_blur must smear a layer that is moving"
+    );
+
+    // At rest (animation finished) velocity is zero, so blur must collapse to the sharp frame.
+    let sharp_rest = render_scene_json_at(&scene_with(0.0), 2.0);
+    let blur_rest = render_scene_json_at(&scene_with(2.0), 2.0);
+    assert_eq!(
+        sharp_rest, blur_rest,
+        "motion_blur must be a no-op when the layer is not moving"
+    );
+}
+
+#[test]
+fn test_v1_2_world_whip_presets_and_camera_motion_blur() {
+    for preset in ["whip_left", "whip_right"] {
+        let scene_with = |mb: f32| {
+            format!(
+                r##"{{
+                "schema_version": "1.2",
+                "canvas": {{ "width": 160, "height": 90, "fps": 24, "duration_secs": 2.0, "background": "#020617" }},
+                "world": {{ "preset": "{preset}", "motion_blur": {mb} }},
+                "layers": [
+                    {{ "type": "rect", "space": "world", "depth_slot": "subject",
+                       "x": 60, "y": 25, "width": 40, "height": 40, "color": "#38bdf8" }}
+                ]
+            }}"##
+            )
+        };
+        let times = [0.2f32, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8];
+        let sharp: Vec<Vec<u8>> = times
+            .iter()
+            .map(|&t| render_scene_json_at(&scene_with(0.0), t))
+            .collect();
+        let blurred: Vec<Vec<u8>> = times
+            .iter()
+            .map(|&t| render_scene_json_at(&scene_with(1.5), t))
+            .collect();
+        assert!(
+            sharp.windows(2).any(|w| w[0] != w[1]),
+            "{preset} must move the world camera over time"
+        );
+        assert!(
+            sharp.iter().zip(&blurred).any(|(a, b)| a != b),
+            "{preset} with world.motion_blur must differ from the sharp render during the whip"
+        );
+    }
+}
+
+#[test]
+fn test_draft_preview_renders_unclipped_with_static_base_blur_vignette_matte_and_text() {
+    let mut scene: Scene = serde_json::from_str(r##"{
+        "schema_version": "1.2",
+        "canvas": { "width": 1920, "height": 1080, "fps": 30, "duration_secs": 2.0, "background": "#130904" },
+        "layers": [
+            {
+                "type": "rect", "x": 0, "y": 0, "width": 1920, "height": 1080, "color": "#130904",
+                "gradient": {
+                    "type": "radial", "cx": 0.5, "cy": 0.5, "r": 0.65,
+                    "stops": [{ "offset": 0.0, "color": "#CF9B59" }, { "offset": 1.0, "color": "#130904" }]
+                }
+            },
+            {
+                "type": "container", "x": 120, "y": 120, "width": 1680, "height": 840,
+                "blur": 6.0, "vignette": 0.4,
+                "matte_layer": {
+                    "type": "rect", "x": 120, "y": 120, "width": 1680, "height": 840, "color": "#FFFFFF"
+                },
+                "children": [
+                    { "type": "rect", "position": "absolute", "x": 1000, "y": 400, "width": 400, "height": 300, "color": "#D8CCB8" },
+                    { "type": "text", "position": "absolute", "content": "Draft Preview", "x": 960, "y": 700, "font_size": 48, "color": "#F0ECE4", "anchor": "bottom_center", "text_align": "center", "max_width": 900 }
+                ]
+            }
+        ]
+    }"##).unwrap();
+
+    scene.apply_draft_preview(480, 12);
+    assert_eq!(
+        (scene.canvas.width, scene.canvas.height, scene.canvas.fps),
+        (854, 480, 12)
+    );
+
+    let assets =
+        AssetStore::load_for_scene(&scene, std::path::Path::new(".rustren_cache")).unwrap();
+    let (prefix_len, base_pm) =
+        crate::renderer::build_static_prefix_pixmap(&scene, &assets).unwrap();
+    let (bytes, _) = crate::renderer::render_frame_at_time_with_base_profile(
+        &scene,
+        &assets,
+        0.5,
+        prefix_len,
+        base_pm.as_ref(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(bytes.len(), (854 * 480 * 4) as usize);
+    // Confirm the right-side rect (logical x=1000..1400 -> draft x~444..622) rendered non-background pixels (unclipped)
+    let sample_idx = ((260 * 854 + 540) * 4) as usize;
+    let luma =
+        bytes[sample_idx] as u32 + bytes[sample_idx + 1] as u32 + bytes[sample_idx + 2] as u32;
+    assert!(
+        luma > 80,
+        "expected unclipped right-side draft content, got RGB sum {luma}"
+    );
 }

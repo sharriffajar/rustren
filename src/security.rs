@@ -1,4 +1,4 @@
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use std::net::{IpAddr, ToSocketAddrs};
 
 use crate::schema::{Layer, LayerKind, Scene};
@@ -29,13 +29,24 @@ pub fn validate_remote_url(raw_url: &str) -> Result<()> {
         let p = host_port[end + 1..]
             .strip_prefix(':')
             .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(if trimmed.starts_with("https://") { 443 } else { 80 });
+            .unwrap_or(if trimmed.starts_with("https://") {
+                443
+            } else {
+                80
+            });
         (h, p)
     } else if let Some((h, p_str)) = host_port.rsplit_once(':') {
         let p = p_str.parse::<u16>().unwrap_or(80);
         (h, p)
     } else {
-        (host_port, if trimmed.starts_with("https://") { 443 } else { 80 })
+        (
+            host_port,
+            if trimmed.starts_with("https://") {
+                443
+            } else {
+                80
+            },
+        )
     };
 
     if host.eq_ignore_ascii_case("localhost") {
@@ -79,6 +90,9 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
                 || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64) // CGNAT 100.64.0.0/10
         }
         IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(IpAddr::V4(v4));
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -88,7 +102,7 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
     }
 }
 
-#[cfg_attr(not(feature = "pro"), allow(dead_code))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 #[derive(Clone)]
 pub struct ServiceLimits {
     pub allow_local_paths: bool,
@@ -113,7 +127,7 @@ impl Default for ServiceLimits {
 }
 
 /// Validates scene limits and asset sources for untrusted API submissions.
-#[cfg_attr(not(feature = "pro"), allow(dead_code))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Result<()> {
     if scene.canvas.width == 0 || scene.canvas.height == 0 {
         bail!("Canvas dimensions must be > 0");
@@ -138,9 +152,15 @@ pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Resu
     if scene.canvas.fps == 0 || scene.canvas.fps > limits.max_fps {
         bail!("Canvas fps must be between 1 and {}", limits.max_fps);
     }
-    if scene.canvas.duration_secs <= 0.0 || scene.canvas.duration_secs > limits.max_duration_secs {
+    if scene.canvas.duration_secs <= 0.0 {
         bail!(
-            "Canvas duration_secs ({:.2}s) must be between 0 and {:.2}s",
+            "Canvas duration_secs ({:.2}s) must be > 0",
+            scene.canvas.duration_secs
+        );
+    }
+    if scene.canvas.duration_secs > limits.max_duration_secs {
+        bail!(
+            "Canvas duration_secs ({:.2}s) exceeds server/VPS limit ({:.2}s); run `rustren render` locally for longer videos",
             scene.canvas.duration_secs,
             limits.max_duration_secs
         );
@@ -152,20 +172,68 @@ pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Resu
     for audio in &scene.audio {
         validate_asset_ref(&audio.src, limits.allow_local_paths, false)?;
     }
-    validate_layers_assets(&scene.layers, limits.allow_local_paths)?;
+    let mut layer_count: usize = 0;
+    validate_layers_assets(&scene.layers, limits.allow_local_paths, 0, &mut layer_count)?;
     Ok(())
 }
 
-#[cfg_attr(not(feature = "pro"), allow(dead_code))]
-fn validate_layers_assets(layers: &[Layer], allow_local_paths: bool) -> Result<()> {
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+fn validate_layers_assets(
+    layers: &[Layer],
+    allow_local_paths: bool,
+    depth: usize,
+    layer_count: &mut usize,
+) -> Result<()> {
+    const MAX_DEPTH: usize = 16;
+    const MAX_LAYERS: usize = 512;
+    if depth > MAX_DEPTH {
+        bail!("Layer nesting depth exceeds maximum allowed ({MAX_DEPTH})");
+    }
     for layer in layers {
+        *layer_count += 1;
+        if *layer_count > MAX_LAYERS {
+            bail!("Total layer count exceeds maximum allowed ({MAX_LAYERS})");
+        }
+        if layer.blur > 200.0 || !layer.blur.is_finite() {
+            bail!(
+                "Layer blur ({}) exceeds maximum allowed (200.0)",
+                layer.blur
+            );
+        }
+        if let Some(ref w) = layer.wave_warp
+            && (!w.amplitude.is_finite() || w.amplitude.abs() > 500.0)
+        {
+            bail!(
+                "wave_warp.amplitude ({}) exceeds maximum allowed (500.0)",
+                w.amplitude
+            );
+        }
+        if let Some(ref e) = layer.echo
+            && e.count > 24
+        {
+            bail!("echo.count ({}) exceeds maximum allowed (24)", e.count);
+        }
+        if let Some(ref matte) = layer.matte_layer {
+            validate_layers_assets(
+                std::slice::from_ref(matte.as_ref()),
+                allow_local_paths,
+                depth + 1,
+                layer_count,
+            )?;
+        }
         match &layer.kind {
-            LayerKind::Image { src, .. } | LayerKind::Video { src, .. } => {
-                validate_asset_ref(src, allow_local_paths, false)?
+            LayerKind::Image { src, .. }
+            | LayerKind::Video { src, .. }
+            | LayerKind::Lottie { src, .. } => {
+                validate_asset_ref(src, allow_local_paths, false)?;
+            }
+            #[cfg(feature = "exp-3d")]
+            LayerKind::Mesh3d { src: Some(src), .. } => {
+                validate_asset_ref(src, allow_local_paths, false)?;
             }
             LayerKind::Svg { src, .. } => validate_asset_ref(src, allow_local_paths, true)?,
             LayerKind::Container { children, .. } => {
-                validate_layers_assets(children, allow_local_paths)?;
+                validate_layers_assets(children, allow_local_paths, depth + 1, layer_count)?;
             }
             _ => {}
         }
@@ -173,7 +241,7 @@ fn validate_layers_assets(layers: &[Layer], allow_local_paths: bool) -> Result<(
     Ok(())
 }
 
-#[cfg_attr(not(feature = "pro"), allow(dead_code))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 fn validate_asset_ref(src: &str, allow_local_paths: bool, allow_inline_svg: bool) -> Result<()> {
     let trimmed = src.trim();
     if allow_inline_svg && trimmed.starts_with("<svg") {

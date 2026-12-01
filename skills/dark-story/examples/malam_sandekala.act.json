@@ -1,0 +1,325 @@
+{
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "palette": "amber",
+  "step_frames": 1,
+  "poses": {
+    "idle": {
+      "torso": 2,
+      "head": 0,
+      "upper_arm_l": 14,
+      "lower_arm_l": -12,
+      "upper_arm_r": -18,
+      "lower_arm_r": -22,
+      "upper_leg_l": 6,
+      "lower_leg_l": 4,
+      "upper_leg_r": -6,
+      "lower_leg_r": 4,
+      "bob_y": 0
+    },
+    "crouch": {
+      "torso": 12,
+      "head": -8,
+      "upper_arm_l": 24,
+      "lower_arm_l": -32,
+      "upper_arm_r": -38,
+      "lower_arm_r": -24,
+      "upper_leg_l": -28,
+      "lower_leg_l": 36,
+      "upper_leg_r": 16,
+      "lower_leg_r": 20,
+      "bob_y": 24
+    },
+    "point_warning": {
+      "torso": -3,
+      "head": -6,
+      "upper_arm_l": 12,
+      "lower_arm_l": -10,
+      "upper_arm_r": -74,
+      "lower_arm_r": -14,
+      "upper_leg_l": 8,
+      "lower_leg_l": 4,
+      "upper_leg_r": -10,
+      "lower_leg_r": 6,
+      "bob_y": -2
+    },
+    "bust_listen": {
+      "torso": 0,
+      "head": -4
+    },
+    "bust_turn": {
+      "torso": 4,
+      "head": 10
+    }
+  },
+  "characters": [
+    {
+      "id": "raka",
+      "style": "silhouette",
+      "fill": "#140A05",
+      "shirt_color": "#D8CCB8",
+      "pants_color": "#1A0E08",
+      "silhouette": {
+        "torso_w": 62,
+        "torso_h": 116,
+        "limb_w": 17,
+        "headwear": "peci",
+        "headwear_color": "#140A05"
+      },
+      "hand_prop": {
+        "color": "#D98A3C",
+        "vertices": [
+          [
+            -7,
+            0
+          ],
+          [
+            7,
+            0
+          ],
+          [
+            10,
+            22
+          ],
+          [
+            -10,
+            22
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mbah",
+      "style": "silhouette",
+      "fill": "#130904",
+      "shirt_color": "#1A0E08",
+      "pants_color": "#130904",
+      "silhouette": {
+        "torso_w": 66,
+        "torso_h": 112,
+        "limb_w": 17,
+        "headwear": "konde"
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "beranda_maghrib",
+      "duration_secs": 4.2,
+      "transition": "cut",
+      "halo": {
+        "inner": "#E4B270",
+        "mid": "#A6733E",
+        "outer": "#1D1008"
+      },
+      "distant_blur": 5.0,
+      "distant_svg": "<svg viewBox='0 0 1920 1080'><path d='M0 720 Q360 580 760 690 T1520 640 T1920 700 L1920 1080 L0 1080 Z' fill='#4B2D17'/><g fill='#2B170B' opacity='0.85'><path d='M1620 710 Q1635 520 1650 380 L1665 380 Q1652 520 1642 710 Z'/><path d='M1656 385 Q1570 350 1510 390 Q1580 380 1656 400 Z'/><path d='M1656 385 Q1740 340 1810 385 Q1740 375 1656 400 Z'/><path d='M1656 385 Q1600 300 1540 315 Q1605 335 1656 392 Z'/><path d='M1656 385 Q1720 295 1785 320 Q1715 340 1656 392 Z'/></g></svg>",
+      "midground_svg": "<svg viewBox='0 0 1920 1080'><g><polygon points='130,455 590,310 1060,455' fill='#281409'/><path d='M165 445 L1025 445 M220 420 L970 420 M280 395 L910 395 M345 370 L845 370' stroke='#3F2211' stroke-width='4'/><rect x='200' y='455' width='780' height='365' fill='#381F10'/><path d='M260 455 V820 M320 455 V820 M380 455 V820 M440 455 V820 M500 455 V820 M560 455 V820 M620 455 V820 M680 455 V820 M740 455 V820 M800 455 V820 M860 455 V820 M920 455 V820' stroke='#261309' stroke-width='3' opacity='0.55'/><rect x='220' y='820' width='22' height='95' fill='#1B0D06'/><rect x='575' y='820' width='22' height='95' fill='#1B0D06'/><rect x='935' y='820' width='22' height='95' fill='#1B0D06'/><rect x='330' y='540' width='136' height='148' fill='#E4B270' opacity='0.78'/><path d='M398 540 V688 M330 614 H466' stroke='#281409' stroke-width='10'/><rect x='670' y='555' width='115' height='265' fill='#1B0D06'/><rect x='0' y='855' width='1920' height='225' fill='#130904'/><path d='M0 860 Q30 780 55 860 Q85 770 110 860 Q145 795 175 860 M1360 860 Q1395 760 1425 860 Q1465 750 1495 860 Q1530 775 1565 860 Q1610 740 1645 860 Q1690 770 1730 860 Q1775 745 1815 860 Q1865 775 1915 860' fill='#130904'/></g></svg>",
+      "characters": [
+        {
+          "id": "raka",
+          "scale": 1.25,
+          "keyframes": [
+            {
+              "t": 0.0,
+              "x": 660,
+              "y": 675,
+              "facing": "right",
+              "pose": "idle"
+            },
+            {
+              "t": 1.8,
+              "x": 850,
+              "y": 675,
+              "facing": "right",
+              "pose": "idle",
+              "mode": "walk"
+            },
+            {
+              "t": 3.0,
+              "x": 865,
+              "y": 675,
+              "facing": "right",
+              "pose": "crouch",
+              "tween_secs": 0.8
+            }
+          ]
+        },
+        {
+          "id": "mbah",
+          "scale": 1.22,
+          "keyframes": [
+            {
+              "t": 0.0,
+              "x": 1220,
+              "y": 680,
+              "facing": "left",
+              "pose": "idle"
+            },
+            {
+              "t": 2.4,
+              "x": 1200,
+              "y": 680,
+              "facing": "left",
+              "pose": "point_warning",
+              "tween_secs": 0.9
+            }
+          ]
+        }
+      ],
+      "lights": [
+        {
+          "x": 398,
+          "y": 614,
+          "r": 210,
+          "color": "#E4B270",
+          "opacity": 0.36
+        },
+        {
+          "x": 910,
+          "y": 670,
+          "r": 170,
+          "color": "#D98A3C",
+          "opacity": 0.42
+        }
+      ],
+      "foreground_blur": 9.0,
+      "foreground_svg": "<svg viewBox='0 0 1920 1080'><path d='M0 0 H110 Q75 540 120 1080 H0 Z M1920 0 H1810 Q1845 540 1800 1080 H1920 Z' fill='#0D0603'/></svg>",
+      "vignette": 0.42,
+      "camera": {
+        "mode": "ken_burns",
+        "scale_from": 1.0,
+        "scale_to": 1.04
+      }
+    },
+    {
+      "id": "profil_kelir",
+      "duration_secs": 4.2,
+      "transition": "crossfade",
+      "crossfade_secs": 0.4,
+      "halo": {
+        "inner": "#E6B676",
+        "mid": "#A8743E",
+        "outer": "#1D1008"
+      },
+      "distant_blur": 7.0,
+      "distant_svg": "<svg viewBox='0 0 1920 1080'><polygon points='720,410 960,250 1200,410' fill='#281409'/><rect x='770' y='410' width='380' height='360' fill='#331B0E'/><rect x='835' y='490' width='48' height='84' fill='#E6B676' opacity='0.85'/><rect x='935' y='490' width='48' height='84' fill='#E6B676' opacity='0.85'/><rect x='1035' y='490' width='48' height='84' fill='#E6B676' opacity='0.75'/><rect x='0' y='765' width='1920' height='315' fill='#1B0E07'/></svg>",
+      "characters": [
+        {
+          "id": "mbah",
+          "framing": "bust_profile",
+          "scale": 4.2,
+          "keyframes": [
+            {
+              "t": 0.0,
+              "x": 1240,
+              "y": 1060,
+              "facing": "left",
+              "pose": "bust_listen"
+            },
+            {
+              "t": 1.6,
+              "x": 1240,
+              "y": 1060,
+              "facing": "left",
+              "pose": "bust_turn",
+              "tween_secs": 0.7
+            },
+            {
+              "t": 3.2,
+              "x": 1240,
+              "y": 1060,
+              "facing": "left",
+              "pose": "bust_listen",
+              "tween_secs": 0.8
+            }
+          ]
+        },
+        {
+          "id": "raka",
+          "framing": "bust_profile",
+          "scale": 3.9,
+          "keyframes": [
+            {
+              "t": 0.0,
+              "x": 670,
+              "y": 1080,
+              "facing": "right",
+              "pose": "bust_listen"
+            },
+            {
+              "t": 2.2,
+              "x": 670,
+              "y": 1080,
+              "facing": "right",
+              "pose": "bust_turn",
+              "tween_secs": 0.8
+            }
+          ]
+        }
+      ],
+      "lights": [
+        {
+          "x": 960,
+          "y": 530,
+          "r": 280,
+          "color": "#E6B676",
+          "opacity": 0.3
+        }
+      ],
+      "vignette": 0.46,
+      "camera": {
+        "mode": "ken_burns",
+        "scale_from": 1.0,
+        "scale_to": 1.03,
+        "stinger_shake": {
+          "at": 1.6,
+          "amp": 10.0,
+          "frames": 4
+        }
+      }
+    },
+    {
+      "id": "tatapan_depan",
+      "duration_secs": 4.2,
+      "transition": "crossfade",
+      "crossfade_secs": 0.4,
+      "halo": {
+        "inner": "#E4B270",
+        "mid": "#8F5F30",
+        "outer": "#130904"
+      },
+      "distant_blur": 9.0,
+      "distant_svg": "<svg viewBox='0 0 1920 1080'><rect x='620' y='120' width='680' height='840' fill='#281409' opacity='0.55'/><rect x='740' y='210' width='440' height='640' fill='#4B2D17' opacity='0.35'/></svg>",
+      "characters": [
+        {
+          "id": "raka",
+          "framing": "front_closeup",
+          "face_mode": "human",
+          "emotion": "fear",
+          "scale": 4.2,
+          "x": 960,
+          "y": 560
+        }
+      ],
+      "lights": [
+        {
+          "x": 960,
+          "y": 540,
+          "r": 320,
+          "color": "#DFB47A",
+          "opacity": 0.25
+        }
+      ],
+      "vignette": 0.56,
+      "camera": {
+        "mode": "ken_burns",
+        "scale_from": 1.0,
+        "scale_to": 1.12
+      }
+    }
+  ]
+}

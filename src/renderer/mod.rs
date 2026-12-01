@@ -1,7 +1,10 @@
 mod cache;
+pub(crate) mod camera25d;
 mod fx;
 pub mod inspect;
 mod layout;
+mod living_raster;
+mod lottie;
 pub mod mesh3d;
 mod svg_draw;
 #[cfg(test)]
@@ -25,8 +28,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tiny_skia::{
-    Color, FillRule, FilterQuality, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
-    Transform,
+    Color, FillRule, FilterQuality, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Transform,
 };
 
 use self::cache::{
@@ -36,12 +38,10 @@ use self::cache::{
     THREAD_SVG_RASTER_CACHE, cache_disabled, return_fx_scratch_pixmap, take_fx_scratch_pixmap,
     take_pooled_pixmap, with_thread_font_system,
 };
-#[cfg(feature = "pro")]
 use self::cache::{
     FRAME_DEDUP_HITS, FRAME_DEDUP_MISSES, GLOBAL_FRAME_DEDUP_CACHE, MAX_FRAME_DEDUP_CACHE_ENTRIES,
     take_pooled_yuv_buffer,
 };
-#[cfg(feature = "pro")]
 use self::yuv::rgba_to_yuv420p_into;
 
 use crate::animation::{eval_color_property, eval_property};
@@ -54,11 +54,11 @@ use crate::schema::{
 };
 
 use self::fx::{
-    apply_surface_effects_cropped, build_shadow_pixmap_cropped, can_use_blur_cache,
-    combine_shadow_and_foreground, crop_pixmap_padded, fast_blur_rgba, find_alpha_bounds,
-    finished_cursor_blink_signature, hash_silhouette_alpha, is_extrinsic_pose_prop,
-    layer_base_opacity, layer_pose_offset_and_scale, map_blend_mode, set_layer_base_scale,
-    set_layer_opacity, splitmix64, warp_perspective_3d_cropped,
+    apply_surface_effects_cropped, apply_wave_warp, build_shadow_pixmap_cropped,
+    can_use_blur_cache, combine_shadow_and_foreground, crop_pixmap_padded, fast_blur_rgba,
+    find_alpha_bounds, finished_cursor_blink_signature, hash_silhouette_alpha,
+    is_extrinsic_pose_prop, layer_base_opacity, layer_pose_offset_and_scale, map_blend_mode,
+    set_layer_base_scale, set_layer_opacity, splitmix64, warp_perspective_3d_cropped,
 };
 use self::layout::{
     LayoutBox, apply_anchor, build_pivot_transform_with_skew, compute_flex_layout,
@@ -156,6 +156,10 @@ fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
         || layer.grain > 0.0
         || layer.z_index != 0.0
         || !layer.animations.is_empty()
+        || layer
+            .wave_warp
+            .as_ref()
+            .is_some_and(|w| w.speed.abs() > 1e-6)
     {
         return false;
     }
@@ -172,6 +176,10 @@ fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
         | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
         | LayerKind::Particles { .. } => false,
+        LayerKind::Text {
+            text_animator: Some(_),
+            ..
+        } => false,
         LayerKind::Container { children, .. } => children
             .iter()
             .all(|c| is_layer_fully_static(c, scene_duration)),
@@ -185,6 +193,9 @@ pub fn build_static_prefix_pixmap(
     scene: &Scene,
     assets: &AssetStore,
 ) -> Result<(usize, Option<Pixmap>)> {
+    if scene.world.is_some() {
+        return Ok((0, None));
+    }
     let prefix_len = scene
         .layers
         .iter()
@@ -252,7 +263,14 @@ fn fnv1a_feed(h: &mut u64, bytes: &[u8]) {
 }
 
 fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mut u64) -> bool {
-    if layer.grain > 0.0 || layer.echo.is_some() || layer.track_matte != TrackMatteMode::None {
+    if layer.grain > 0.0
+        || layer.echo.is_some()
+        || layer.track_matte != TrackMatteMode::None
+        || layer
+            .wave_warp
+            .as_ref()
+            .is_some_and(|w| w.speed.abs() > 1e-6)
+    {
         return false;
     }
 
@@ -274,6 +292,12 @@ fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mu
             return false;
         }
         LayerKind::Particles { count, .. } if *count > 0 => {
+            return false;
+        }
+        LayerKind::Text {
+            text_animator: Some(_),
+            ..
+        } => {
             return false;
         }
         LayerKind::Text {
@@ -374,7 +398,6 @@ pub fn render_frame_with_base(
     Ok(bytes)
 }
 
-#[cfg(feature = "pro")]
 pub fn render_frame_arc_with_base_profiled(
     scene: &Scene,
     assets: &AssetStore,
@@ -433,27 +456,6 @@ pub fn render_frame_arc_with_base_profiled(
         }
     }
     Ok((arc, layer_ns))
-}
-
-#[cfg(not(feature = "pro"))]
-pub fn render_frame_arc_with_base_profiled(
-    scene: &Scene,
-    assets: &AssetStore,
-    frame_idx: u32,
-    static_prefix_len: usize,
-    static_base: Option<&Pixmap>,
-    collect_profile: bool,
-) -> Result<(Arc<Vec<u8>>, Vec<u64>)> {
-    let time_sec = frame_idx as f32 / scene.canvas.fps as f32;
-    let (bytes, layer_ns) = render_frame_at_time_with_base_profile(
-        scene,
-        assets,
-        time_sec,
-        static_prefix_len,
-        static_base,
-        collect_profile,
-    )?;
-    Ok((Arc::new(bytes), layer_ns))
 }
 
 pub fn render_frame_at_time(scene: &Scene, assets: &AssetStore, time_sec: f32) -> Result<Vec<u8>> {
@@ -528,6 +530,18 @@ pub fn render_frame_at_time_with_base_profile(
             active_indices = ranked.into_iter().map(|(i, _)| i).collect();
         }
 
+        let world_cam = scene
+            .world
+            .as_ref()
+            .map(|w| w.eval_at(time_sec, scene.canvas.duration_secs));
+        let dt_frame = (1.0 / scene.canvas.fps.max(1) as f32).max(1e-4);
+        let t_prev = (time_sec - dt_frame).max(0.0);
+        let world_cam_prev = scene
+            .world
+            .as_ref()
+            .filter(|_| world_cam.is_some_and(|c| c.motion_blur > 0.01))
+            .map(|w| w.eval_at(t_prev, scene.canvas.duration_secs));
+
         for idx in active_indices {
             let layer = &slice[idx];
             let t0 = if collect_profile {
@@ -535,17 +549,121 @@ pub fn render_frame_at_time_with_base_profile(
             } else {
                 None
             };
-            render_layer(
-                layer,
-                scene.canvas.duration_secs,
-                time_sec,
-                assets,
-                font_system,
-                swash_cache,
-                &mut pixmap,
-                None,
-                1.0,
-            )?;
+            let needs_living_raster =
+                layer.uv_warp.is_some() || layer.relight.is_some() || layer.motion_blur > 0.01;
+            if (world_cam.is_some() && layer.space == crate::schema::LayerSpace::World)
+                || needs_living_raster
+            {
+                thread_local! {
+                    static WORLD_LAYER_SCRATCH: std::cell::RefCell<Option<Pixmap>> =
+                        const { std::cell::RefCell::new(None) };
+                }
+                WORLD_LAYER_SCRATCH.with(|cell| -> Result<()> {
+                    let mut slot = cell.borrow_mut();
+                    let needs_alloc = slot
+                        .as_ref()
+                        .is_none_or(|p| p.width() != width || p.height() != height);
+                    if needs_alloc {
+                        *slot = Some(Pixmap::new(width, height).ok_or_else(|| {
+                            anyhow!("Failed to allocate world layer pixmap {}x{}", width, height)
+                        })?);
+                    }
+                    let layer_pm = slot.as_mut().unwrap();
+                    layer_pm.data_mut().fill(0);
+                    render_layer(
+                        layer,
+                        scene.canvas.duration_secs,
+                        time_sec,
+                        assets,
+                        font_system,
+                        swash_cache,
+                        layer_pm,
+                        None,
+                        1.0,
+                    )?;
+                    if let Some(ref warp) = layer.uv_warp {
+                        let mask = warp.mask_src.as_deref().and_then(|s| assets.images.get(s));
+                        living_raster::apply_rigidity_uv_warp(layer_pm, warp, mask, time_sec);
+                    }
+                    if let Some(ref relight) = layer.relight {
+                        let normal = relight
+                            .normal_src
+                            .as_deref()
+                            .and_then(|s| assets.images.get(s));
+                        let emission = relight
+                            .emission_src
+                            .as_deref()
+                            .and_then(|s| assets.images.get(s));
+                        living_raster::apply_2d_normal_relight(
+                            layer_pm, relight, normal, emission, time_sec,
+                        );
+                    }
+                    let mut mb_rx = 0.0f32;
+                    let mut mb_ry = 0.0f32;
+                    if layer.motion_blur > 0.01 {
+                        let x_now =
+                            eval_property(&layer.animations, AnimProperty::X, time_sec, 0.0);
+                        let y_now =
+                            eval_property(&layer.animations, AnimProperty::Y, time_sec, 0.0);
+                        let x_prev = eval_property(&layer.animations, AnimProperty::X, t_prev, 0.0);
+                        let y_prev = eval_property(&layer.animations, AnimProperty::Y, t_prev, 0.0);
+                        mb_rx +=
+                            ((x_now - x_prev).abs() * layer.motion_blur * 0.5).clamp(0.0, 96.0);
+                        mb_ry +=
+                            ((y_now - y_prev).abs() * layer.motion_blur * 0.5).clamp(0.0, 96.0);
+                    }
+                    if let (Some(cam), Some(prev_cam)) = (world_cam, world_cam_prev)
+                        && layer.space == crate::schema::LayerSpace::World
+                        && cam.motion_blur > 0.01
+                    {
+                        mb_rx +=
+                            ((cam.x - prev_cam.x).abs() * cam.motion_blur * 0.5).clamp(0.0, 96.0);
+                        mb_ry +=
+                            ((cam.y - prev_cam.y).abs() * cam.motion_blur * 0.5).clamp(0.0, 96.0);
+                    }
+                    if mb_rx >= 1.0 || mb_ry >= 1.0 {
+                        fx::fast_blur_1d_rgba(
+                            layer_pm.data_mut(),
+                            width,
+                            height,
+                            mb_rx.min(96.0),
+                            mb_ry.min(96.0),
+                        );
+                    }
+                    if let Some(cam) = world_cam
+                        && layer.space == crate::schema::LayerSpace::World
+                    {
+                        camera25d::composite_world_layer(&mut pixmap, layer, layer_pm, cam)?;
+                    } else {
+                        let paint = PixmapPaint {
+                            opacity: 1.0,
+                            quality: FilterQuality::Nearest,
+                            ..PixmapPaint::default()
+                        };
+                        pixmap.draw_pixmap(
+                            0,
+                            0,
+                            layer_pm.as_ref(),
+                            &paint,
+                            Transform::identity(),
+                            None,
+                        );
+                    }
+                    Ok(())
+                })?;
+            } else {
+                render_layer(
+                    layer,
+                    scene.canvas.duration_secs,
+                    time_sec,
+                    assets,
+                    font_system,
+                    swash_cache,
+                    &mut pixmap,
+                    None,
+                    1.0,
+                )?;
+            }
             if let Some(start) = t0 {
                 layer_ns[static_prefix_len + idx] += start.elapsed().as_nanos() as u64;
             }
@@ -554,6 +672,126 @@ pub fn render_frame_at_time_with_base_profile(
     })?;
 
     Ok((pixmap.take(), layer_ns))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn video_frame_index_at(
+    local_t: f32,
+    trim_start_sec: f32,
+    trim_end_sec: Option<f32>,
+    playback_rate: f32,
+    loop_video: bool,
+    fps: f32,
+    frame_count: usize,
+) -> usize {
+    if frame_count == 0 {
+        return 0;
+    }
+    let fps = if fps > 1e-6 { fps } else { 30.0 };
+    let duration = frame_count as f32 / fps;
+    let lo = trim_start_sec.clamp(0.0, duration);
+    let hi = trim_end_sec.unwrap_or(duration).clamp(lo, duration);
+    let span = (hi - lo).max(1.0 / fps);
+    let rate = if playback_rate.abs() < 1e-6 {
+        1.0
+    } else {
+        playback_rate
+    };
+    let mut pos = if rate >= 0.0 {
+        lo + local_t * rate
+    } else {
+        hi + local_t * rate
+    };
+    if loop_video {
+        let wrapped = (pos - lo).rem_euclid(span);
+        // A reverse loop starts on the last frame of the segment, not the first.
+        pos = if rate < 0.0 && wrapped < 1e-6 {
+            hi
+        } else {
+            lo + wrapped
+        };
+    } else {
+        pos = pos.clamp(lo, hi);
+    }
+    let max_idx = frame_count.saturating_sub(1) as isize;
+    ((pos * fps).floor() as isize).clamp(0, max_idx) as usize
+}
+
+/// Convert a straight-alpha frame into premultiplied RGBA, using luminance as
+/// the alpha key so black (or darker-than-threshold) pixels become transparent.
+fn apply_luma_key(raw: &[u8], key: f32) -> Vec<u8> {
+    let key = key.clamp(0.0, 1.0);
+    let inv = (1.0 - key).max(1e-6);
+    let mut out = Vec::with_capacity(raw.len());
+    for px in raw.as_chunks::<4>().0 {
+        let r = px[0] as f32 / 255.0;
+        let g = px[1] as f32 / 255.0;
+        let b = px[2] as f32 / 255.0;
+        let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        let a = (px[3] as f32 / 255.0) * ((luma - key) / inv).clamp(0.0, 1.0);
+        out.push((r * a * 255.0).round() as u8);
+        out.push((g * a * 255.0).round() as u8);
+        out.push((b * a * 255.0).round() as u8);
+        out.push((a * 255.0).round() as u8);
+    }
+    out
+}
+
+/// Soften the edge of a container clip mask so it fades out over `radius`
+/// pixels instead of a hard cut (rack-focus / vignette / scrim looks).
+/// Samples outside the mask count as transparent, so the outer boundary fades.
+fn feather_mask_alpha(mask: &mut Mask, radius: f32) {
+    let w = mask.width() as i32;
+    let h = mask.height() as i32;
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let r = radius.round().clamp(1.0, 64.0) as i32;
+    let cnt = (2 * r + 1) as u32;
+    let data = mask.data_mut();
+    let mut tmp = vec![0u8; data.len()];
+
+    for y in 0..h {
+        let row = (y * w) as usize;
+        let mut sum: u32 = 0;
+        for dx in -r..=r {
+            if dx >= 0 && dx < w {
+                sum += data[row + dx as usize] as u32;
+            }
+        }
+        for x in 0..w {
+            tmp[row + x as usize] = (sum / cnt) as u8;
+            let out_x = x - r;
+            if out_x >= 0 && out_x < w {
+                sum -= data[row + out_x as usize] as u32;
+            }
+            let in_x = x + r + 1;
+            if in_x >= 0 && in_x < w {
+                sum += data[row + in_x as usize] as u32;
+            }
+        }
+    }
+
+    for x in 0..w {
+        let mut sum: u32 = 0;
+        for dy in 0..=2 * r {
+            let sy = dy - r;
+            if sy >= 0 && sy < h {
+                sum += tmp[(sy * w + x) as usize] as u32;
+            }
+        }
+        for y in 0..h {
+            data[(y * w + x) as usize] = (sum / cnt) as u8;
+            let out_y = y - r;
+            if out_y >= 0 && out_y < h {
+                sum -= tmp[(out_y * w + x) as usize] as u32;
+            }
+            let in_y = y + r + 1;
+            if in_y >= 0 && in_y < h {
+                sum += tmp[(in_y * w + x) as usize] as u32;
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -571,6 +809,8 @@ fn draw_rgba_frame(
     rotation: f32,
     scale: f32,
     fit: FitSpec,
+    focal_x: f32,
+    focal_y: f32,
     src_w: u32,
     src_h: u32,
     raw_rgba: &[u8],
@@ -609,7 +849,20 @@ fn draw_rgba_frame(
     );
     let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, scale);
 
-    if w <= 0.0 || h <= 0.0 || op <= 0.0 || s <= 0.0 {
+    let eff_sx = s * eval_property(
+        &layer.animations,
+        AnimProperty::ScaleX,
+        time_sec,
+        layer.scale_x,
+    );
+    let eff_sy = s * eval_property(
+        &layer.animations,
+        AnimProperty::ScaleY,
+        time_sec,
+        layer.scale_y,
+    );
+
+    if w <= 0.0 || h <= 0.0 || op <= 0.0 || eff_sx <= 0.0 || eff_sy <= 0.0 {
         return Ok(());
     }
 
@@ -622,10 +875,29 @@ fn draw_rgba_frame(
         quality: FilterQuality::Bilinear,
         ..PixmapPaint::default()
     };
-    let pivot_xf = build_pivot_transform_with_skew(x, y, w, h, s, rot, sk_x, sk_y);
+    let pivot_xf = build_pivot_transform_with_skew(
+        x,
+        y,
+        w,
+        h,
+        eff_sx,
+        eff_sy,
+        rot,
+        sk_x,
+        sk_y,
+        layer.pivot_x,
+        layer.pivot_y,
+    );
 
     // Axis-aligned SIMD fast-path (AVX2/SSE4.1/NEON via `fast_image_resize`) for Fill, Contain & Cover.
-    if rot.abs() < 1e-4 && sk_x.abs() < 1e-4 && sk_y.abs() < 1e-4 {
+    if rot.abs() < 1e-4
+        && sk_x.abs() < 1e-4
+        && sk_y.abs() < 1e-4
+        && (eff_sx - eff_sy).abs() < 1e-6
+        && (layer.pivot_x - 0.5).abs() < 1e-6
+        && (layer.pivot_y - 0.5).abs() < 1e-6
+    {
+        let s = eff_sx;
         let cx = x + w * 0.5;
         let cy = y + h * 0.5;
         let (eff_sx, eff_sy, img_x0, img_y0, box_x0, box_y0, box_x1, box_y1) = match fit {
@@ -660,15 +932,15 @@ fn draw_rgba_frame(
             }
             FitSpec::Cover => {
                 let u = (w / src_w as f32).max(h / src_h as f32);
-                let half_dw = src_w as f32 * u * 0.5 * s;
-                let half_dh = src_h as f32 * u * 0.5 * s;
                 let half_w = w * 0.5 * s;
                 let half_h = h * 0.5 * s;
+                let crop_x = (src_w as f32 * u - w) * s * focal_x;
+                let crop_y = (src_h as f32 * u - h) * s * focal_y;
                 (
                     u * s,
                     u * s,
-                    cx - half_dw,
-                    cy - half_dh,
+                    cx - half_w - crop_x,
+                    cy - half_h - crop_y,
                     cx - half_w,
                     cy - half_h,
                     cx + half_w,
@@ -696,6 +968,30 @@ fn draw_rgba_frame(
         let src_crop_h = ((dst_h as f32) / eff_sy)
             .max(1e-3)
             .min(src_h as f32 - src_crop_y);
+
+        // 1:1 exact-size fast path: skip SIMD Bilinear convolution when no scaling/cropping is needed.
+        if (eff_sx - 1.0).abs() < 1e-4
+            && (eff_sy - 1.0).abs() < 1e-4
+            && dst_w == src_w
+            && dst_h == src_h
+            && src_crop_x.abs() < 1e-3
+            && src_crop_y.abs() < 1e-3
+        {
+            let blit_paint = PixmapPaint {
+                opacity: op.clamp(0.0, 1.0),
+                quality: FilterQuality::Nearest,
+                ..PixmapPaint::default()
+            };
+            pixmap.draw_pixmap(
+                dst_x0,
+                dst_y0,
+                src_pixmap,
+                &blit_paint,
+                Transform::identity(),
+                None,
+            );
+            return Ok(());
+        }
 
         if src_crop_w > 0.0 && src_crop_h > 0.0 {
             use fast_image_resize::images::{Image, ImageRef};
@@ -778,8 +1074,8 @@ fn draw_rgba_frame(
             let u = (w / src_w as f32).max(h / src_h as f32);
             let draw_w = src_w as f32 * u;
             let draw_h = src_h as f32 * u;
-            let ox = (w - draw_w) * 0.5;
-            let oy = (h - draw_h) * 0.5;
+            let ox = -(draw_w - w) * focal_x;
+            let oy = -(draw_h - h) * focal_y;
             let direct_xf = Transform::from_scale(u, u)
                 .post_translate(x + ox, y + oy)
                 .post_concat(pivot_xf);
@@ -810,7 +1106,34 @@ fn render_layer(
     layout_override: Option<LayoutBox>,
     parent_opacity: f32,
 ) -> Result<()> {
-    if let Some(echo) = layer.echo
+    render_layer_with_transform(
+        layer,
+        scene_duration,
+        time_sec,
+        assets,
+        font_system,
+        swash_cache,
+        pixmap,
+        layout_override,
+        parent_opacity,
+        Transform::identity(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_layer_with_transform(
+    layer: &Layer,
+    scene_duration: f32,
+    time_sec: f32,
+    assets: &AssetStore,
+    font_system: &mut FontSystem,
+    swash_cache: &mut SwashCache,
+    pixmap: &mut Pixmap,
+    layout_override: Option<LayoutBox>,
+    parent_opacity: f32,
+    parent_transform: Transform,
+) -> Result<()> {
+    if let Some(ref echo) = layer.echo
         && echo.count > 0
     {
         let mut echo_layer = layer.clone();
@@ -818,6 +1141,18 @@ fn render_layer(
         for i in (1..=echo.count).rev() {
             let echo_t = (time_sec - (i as f32 * echo.step_sec)).max(0.0);
             let echo_opacity = parent_opacity * echo.decay.powi(i as i32);
+            if !echo.tint_colors.is_empty() {
+                let tint = &echo.tint_colors[(i as usize - 1) % echo.tint_colors.len()];
+                match &mut echo_layer.kind {
+                    LayerKind::Text { color, .. }
+                    | LayerKind::Rect { color, .. }
+                    | LayerKind::Circle { color, .. }
+                    | LayerKind::Waveform { color, .. } => {
+                        *color = tint.clone();
+                    }
+                    _ => {}
+                }
+            }
             render_layer_scoped(
                 &echo_layer,
                 scene_duration,
@@ -829,6 +1164,7 @@ fn render_layer(
                 layout_override,
                 echo_opacity,
                 false,
+                parent_transform,
             )?;
         }
     }
@@ -854,6 +1190,7 @@ fn render_layer(
             layout_override,
             parent_opacity,
             false,
+            Transform::identity(),
         )?;
         render_layer_scoped(
             matte,
@@ -863,9 +1200,10 @@ fn render_layer(
             font_system,
             swash_cache,
             &mut matte_pm,
-            None,
+            layout_override,
             1.0,
             false,
+            Transform::identity(),
         )?;
 
         let layer_data = layer_pm.data_mut();
@@ -900,8 +1238,15 @@ fn render_layer(
             0,
             0,
             layer_pm.as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
+            &PixmapPaint {
+                quality: if parent_transform.is_identity() {
+                    FilterQuality::Nearest
+                } else {
+                    FilterQuality::Bilinear
+                },
+                ..PixmapPaint::default()
+            },
+            parent_transform,
             None,
         );
         return Ok(());
@@ -918,6 +1263,7 @@ fn render_layer(
         layout_override,
         parent_opacity,
         false,
+        parent_transform,
     )
 }
 
@@ -946,6 +1292,7 @@ fn render_layer_scoped(
     layout_override: Option<LayoutBox>,
     parent_opacity: f32,
     skip_window_check: bool,
+    parent_transform: Transform,
 ) -> Result<()> {
     if !skip_window_check {
         let end_sec = effective_end_sec(layer, scene_duration);
@@ -984,9 +1331,40 @@ fn render_layer_scoped(
     let needs_fx = layer.shadow.is_some()
         || layer.blur > 0.0
         || layer.blend_mode != BlendModeSpec::Normal
+        || layer.wave_warp.is_some()
         || has_surface_fx
         || has_3d;
     if !needs_fx {
+        let is_vector_transform_native = matches!(
+            layer.kind,
+            LayerKind::Rect { .. }
+                | LayerKind::Circle { .. }
+                | LayerKind::Container { .. }
+                | LayerKind::Lottie { .. }
+        );
+        if !parent_transform.is_identity() && !is_vector_transform_native {
+            let mut leaf_pm = cache::ScratchPixmap::new(pixmap.width(), pixmap.height())
+                .ok_or_else(|| anyhow!("Failed to allocate transformed leaf pixmap"))?;
+            render_layer_inner(
+                layer,
+                scene_duration,
+                time_sec,
+                assets,
+                font_system,
+                swash_cache,
+                &mut leaf_pm,
+                layout_override,
+                parent_opacity,
+                Transform::identity(),
+            )?;
+            let paint = PixmapPaint {
+                opacity: 1.0,
+                quality: FilterQuality::Bilinear,
+                ..PixmapPaint::default()
+            };
+            pixmap.draw_pixmap(0, 0, leaf_pm.as_ref(), &paint, parent_transform, None);
+            return Ok(());
+        }
         return render_layer_inner(
             layer,
             scene_duration,
@@ -997,6 +1375,7 @@ fn render_layer_scoped(
             pixmap,
             layout_override,
             parent_opacity,
+            parent_transform,
         );
     }
 
@@ -1088,6 +1467,7 @@ fn render_layer_scoped(
                 &mut layer_pixmap,
                 layout_override,
                 1.0,
+                Transform::identity(),
             )?;
             let bounds = find_alpha_bounds(&layer_pixmap);
             let built = if let Some((x0, y0, x1, y1)) = bounds {
@@ -1125,6 +1505,7 @@ fn render_layer_scoped(
                         fx,
                         fy,
                         0.0,
+                        layer.grain_mode,
                         layer.vignette,
                         layer.halftone,
                         0.0,
@@ -1247,6 +1628,7 @@ fn render_layer_scoped(
         &mut layer_pixmap,
         layout_override,
         parent_opacity,
+        Transform::identity(),
     )?;
 
     let bounds = find_alpha_bounds(&layer_pixmap);
@@ -1351,14 +1733,19 @@ fn render_layer_scoped(
         None
     };
 
+    let wave_pad = layer
+        .wave_warp
+        .as_ref()
+        .map(|w| w.amplitude.abs().ceil() as u32 + 1)
+        .unwrap_or(0);
     let (mut fg_pm, fg_x, fg_y) = if layer.blur > 0.0 {
-        let pad = (layer.blur * 1.6).ceil() as u32 + 2;
+        let pad = (layer.blur * 1.6).ceil() as u32 + 2 + wave_pad;
         let (mut blur_pm, bx, by) = crop_pixmap_padded(&layer_pixmap, x0, y0, x1, y1, pad)?;
         let (bw, bh) = (blur_pm.width(), blur_pm.height());
         fast_blur_rgba(blur_pm.data_mut(), bw, bh, layer.blur);
         (blur_pm, bx, by)
     } else {
-        crop_pixmap_padded(&layer_pixmap, x0, y0, x1, y1, 0)?
+        crop_pixmap_padded(&layer_pixmap, x0, y0, x1, y1, wave_pad)?
     };
     return_fx_scratch_pixmap(layer_pixmap, bounds);
 
@@ -1368,10 +1755,15 @@ fn render_layer_scoped(
             fg_x,
             fg_y,
             layer.grain,
+            layer.grain_mode,
             layer.vignette,
             layer.halftone,
             time_sec,
         );
+    }
+
+    if let Some(spec) = layer.wave_warp.as_ref() {
+        apply_wave_warp(&mut fg_pm, fg_x, fg_y, spec, time_sec);
     }
 
     let paint = PixmapPaint {
@@ -1398,27 +1790,19 @@ fn render_layer_scoped(
             pw,
             ph,
         )? {
-            pixmap.draw_pixmap(wx, wy, w_fg.as_ref(), &paint, Transform::identity(), None);
+            let xform =
+                Transform::from_translate(wx as f32, wy as f32).post_concat(parent_transform);
+            pixmap.draw_pixmap(0, 0, w_fg.as_ref(), &paint, xform, None);
         }
     } else {
         if let Some((sh_arc, sx, sy)) = sh_entry {
-            pixmap.draw_pixmap(
-                sx.round() as i32,
-                sy.round() as i32,
-                sh_arc.as_ref().as_ref(),
-                &paint,
-                Transform::identity(),
-                None,
-            );
+            let sh_xform =
+                Transform::from_translate(sx.round(), sy.round()).post_concat(parent_transform);
+            pixmap.draw_pixmap(0, 0, sh_arc.as_ref().as_ref(), &paint, sh_xform, None);
         }
-        pixmap.draw_pixmap(
-            fg_x,
-            fg_y,
-            fg_pm.as_ref(),
-            &paint,
-            Transform::identity(),
-            None,
-        );
+        let fg_xform =
+            Transform::from_translate(fg_x as f32, fg_y as f32).post_concat(parent_transform);
+        pixmap.draw_pixmap(0, 0, fg_pm.as_ref(), &paint, fg_xform, None);
     }
     Ok(())
 }
@@ -1434,6 +1818,7 @@ fn render_layer_inner(
     pixmap: &mut Pixmap,
     layout_override: Option<LayoutBox>,
     parent_opacity: f32,
+    parent_transform: Transform,
 ) -> Result<()> {
     match &layer.kind {
         LayerKind::Rect {
@@ -1461,6 +1846,18 @@ fn render_layer_inner(
             let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
                 * parent_opacity;
             let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+            let eff_sx = s * eval_property(
+                &layer.animations,
+                AnimProperty::ScaleX,
+                time_sec,
+                layer.scale_x,
+            );
+            let eff_sy = s * eval_property(
+                &layer.animations,
+                AnimProperty::ScaleY,
+                time_sec,
+                layer.scale_y,
+            );
             let rot = eval_property(
                 &layer.animations,
                 AnimProperty::Rotation,
@@ -1502,7 +1899,7 @@ fn render_layer_inner(
                 None
             };
 
-            if w <= 0.0 || h <= 0.0 || op <= 0.0 || s <= 0.0 {
+            if w <= 0.0 || h <= 0.0 || op <= 0.0 || eff_sx <= 0.0 || eff_sy <= 0.0 {
                 return Ok(());
             }
 
@@ -1522,7 +1919,19 @@ fn render_layer_inner(
                 layer.skew_y,
             );
             if let Some(path) = build_rounded_rect(x, y, w, h, eff_radius) {
-                let xform = build_pivot_transform_with_skew(x, y, w, h, s, rot, sk_x, sk_y);
+                let xform = build_pivot_transform_with_skew(
+                    x,
+                    y,
+                    w,
+                    h,
+                    eff_sx,
+                    eff_sy,
+                    rot,
+                    sk_x,
+                    sk_y,
+                    layer.pivot_x,
+                    layer.pivot_y,
+                );
                 let perimeter = 2.0 * (w + h);
                 let stroke_dash = build_progress_stroke_dash(perimeter, prog, dash_offset, None);
                 draw_styled_path(
@@ -1538,7 +1947,7 @@ fn render_layer_inner(
                     *border_width,
                     stroke_dash,
                     op,
-                    xform,
+                    xform.post_concat(parent_transform),
                 )?;
             }
         }
@@ -1547,6 +1956,7 @@ fn render_layer_inner(
             cy,
             r,
             color,
+            gradient,
             border_color,
             border_width,
             path_progress,
@@ -1568,6 +1978,18 @@ fn render_layer_inner(
                 + eval_property(&layer.animations, AnimProperty::Cy, time_sec, *cy)
                 + eval_property(&layer.animations, AnimProperty::Y, time_sec, 0.0);
             let scale_val = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+            let scale_x = eval_property(
+                &layer.animations,
+                AnimProperty::ScaleX,
+                time_sec,
+                layer.scale_x,
+            );
+            let scale_y = eval_property(
+                &layer.animations,
+                AnimProperty::ScaleY,
+                time_sec,
+                layer.scale_y,
+            );
             let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
                 * parent_opacity;
             let r = eval_property(&layer.animations, AnimProperty::R, time_sec, *r) * scale_val;
@@ -1606,36 +2028,43 @@ fn render_layer_inner(
                 None
             };
 
-            if r <= 0.0 || op <= 0.0 {
+            if r <= 0.0 || op <= 0.0 || scale_x <= 0.0 || scale_y <= 0.0 {
                 return Ok(());
             }
 
-            if let Some(path) = PathBuilder::from_circle(cx, cy, r) {
-                let mut paint = Paint::default();
-                paint.set_color(parse_hex_color(&eff_color, op)?);
-                paint.anti_alias = true;
-                pixmap.fill_path(
-                    &path,
-                    &paint,
-                    FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
+            let xform = build_pivot_transform_with_skew(
+                cx - r,
+                cy - r,
+                r * 2.0,
+                r * 2.0,
+                scale_x,
+                scale_y,
+                0.0,
+                0.0,
+                0.0,
+                layer.pivot_x,
+                layer.pivot_y,
+            );
 
-                if let Some(b_hex) = eff_border_color.as_deref()
-                    && *border_width > 0.0
-                {
-                    let mut b_paint = Paint::default();
-                    b_paint.set_color(parse_hex_color(b_hex, op)?);
-                    b_paint.anti_alias = true;
-                    let circumference = 2.0 * std::f32::consts::PI * r;
-                    let stroke = Stroke {
-                        width: *border_width,
-                        dash: build_progress_stroke_dash(circumference, prog, dash_offset, None),
-                        ..Stroke::default()
-                    };
-                    pixmap.stroke_path(&path, &b_paint, &stroke, Transform::identity(), None);
-                }
+            if let Some(path) = PathBuilder::from_circle(cx, cy, r) {
+                let circumference = 2.0 * std::f32::consts::PI * r;
+                let stroke_dash =
+                    build_progress_stroke_dash(circumference, prog, dash_offset, None);
+                draw_styled_path(
+                    pixmap,
+                    &path,
+                    cx - r,
+                    cy - r,
+                    r * 2.0,
+                    r * 2.0,
+                    Some(&eff_color),
+                    gradient.as_ref(),
+                    eff_border_color.as_deref(),
+                    *border_width,
+                    stroke_dash,
+                    op,
+                    xform.post_concat(parent_transform),
+                )?;
             }
         }
         LayerKind::Text { .. } => {
@@ -1679,6 +2108,8 @@ fn render_layer_inner(
                 *rotation,
                 *scale,
                 *fit,
+                0.5,
+                0.5,
                 img.width(),
                 img.height(),
                 img.as_raw(),
@@ -1719,7 +2150,14 @@ fn render_layer_inner(
             let total_gap = gap * (num_bars.saturating_sub(1) as f32);
             let bar_w = ((w - total_gap) / (num_bars as f32)).max(1.0);
 
-            let col = parse_hex_color(color, op)?;
+            let eff_color = eval_color_property(
+                &layer.animations,
+                AnimProperty::Color,
+                time_sec,
+                Some(color),
+            )
+            .unwrap_or_else(|| color.clone());
+            let col = parse_hex_color(&eff_color, op)?;
             let mut paint = Paint::default();
             paint.set_color(col);
             paint.anti_alias = true;
@@ -1747,9 +2185,11 @@ fn render_layer_inner(
             y,
             width,
             height,
-            src: _,
-            loop_animation: _,
-            speed: _,
+            src,
+            loop_animation,
+            speed,
+            progress,
+            color_overrides,
             opacity,
             rotation,
             scale,
@@ -1758,8 +2198,21 @@ fn render_layer_inner(
             let target_w = layout_override.map(|b| b.w).or(*width).unwrap_or(200.0);
             let target_h = layout_override.map(|b| b.h).or(*height).unwrap_or(200.0);
             let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+            let eff_sx = eval_property(
+                &layer.animations,
+                AnimProperty::ScaleX,
+                time_sec,
+                layer.scale_x,
+            );
+            let eff_sy = eval_property(
+                &layer.animations,
+                AnimProperty::ScaleY,
+                time_sec,
+                layer.scale_y,
+            );
             let w = eval_property(&layer.animations, AnimProperty::Width, time_sec, target_w) * s;
             let h = eval_property(&layer.animations, AnimProperty::Height, time_sec, target_h) * s;
+            let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
             let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
                 * parent_opacity;
             let rot = eval_property(
@@ -1768,17 +2221,83 @@ fn render_layer_inner(
                 time_sec,
                 *rotation,
             );
+            let sk_x = eval_property(
+                &layer.animations,
+                AnimProperty::SkewX,
+                time_sec,
+                layer.skew_x,
+            );
+            let sk_y = eval_property(
+                &layer.animations,
+                AnimProperty::SkewY,
+                time_sec,
+                layer.skew_y,
+            );
+            let has_progress_anim = layer
+                .animations
+                .iter()
+                .any(|a| a.property == AnimProperty::Progress);
+            let progress_override = if progress.is_some() || has_progress_anim {
+                Some(
+                    eval_property(
+                        &layer.animations,
+                        AnimProperty::Progress,
+                        time_sec,
+                        progress.unwrap_or(0.0),
+                    )
+                    .clamp(0.0, 1.0),
+                )
+            } else {
+                None
+            };
 
-            if op > 0.0 && w > 0.0 && h > 0.0 {
-                let mut paint = Paint::default();
-                paint.set_color_rgba8(70, 130, 180, (140.0 * op) as u8);
-                paint.anti_alias = true;
-                let tf = Transform::from_rotate_at(rot, rx + w * 0.5, ry + h * 0.5);
-                if let Some(rect) = Rect::from_xywh(rx, ry, w, h) {
-                    let mut pb = PathBuilder::new();
-                    pb.push_rect(rect);
-                    if let Some(path) = pb.finish() {
-                        pixmap.fill_path(&path, &paint, FillRule::Winding, tf, None);
+            if op > 0.0 && w > 0.0 && h > 0.0 && eff_sx > 0.0 && eff_sy > 0.0 {
+                let xform = build_pivot_transform_with_skew(
+                    rx,
+                    ry,
+                    w,
+                    h,
+                    eff_sx,
+                    eff_sy,
+                    rot,
+                    sk_x,
+                    sk_y,
+                    layer.pivot_x,
+                    layer.pivot_y,
+                );
+                let dst_tf = Transform::from_translate(rx, ry)
+                    .post_concat(xform)
+                    .post_concat(parent_transform);
+                let rendered = assets
+                    .lotties
+                    .get(src)
+                    .map(|doc| {
+                        lottie::render_lottie_doc_ex(
+                            pixmap,
+                            doc,
+                            time_sec,
+                            *loop_animation,
+                            *speed,
+                            progress_override,
+                            color_overrides.as_ref(),
+                            w,
+                            h,
+                            dst_tf,
+                            op,
+                        )
+                    })
+                    .unwrap_or(false);
+                if !rendered {
+                    let mut paint = Paint::default();
+                    paint.set_color_rgba8(70, 130, 180, (140.0 * op) as u8);
+                    paint.anti_alias = true;
+                    let tf = xform.post_concat(parent_transform);
+                    if let Some(rect) = Rect::from_xywh(rx, ry, w, h) {
+                        let mut pb = PathBuilder::new();
+                        pb.push_rect(rect);
+                        if let Some(path) = pb.finish() {
+                            pixmap.fill_path(&path, &paint, FillRule::Winding, tf, None);
+                        }
                     }
                 }
             }
@@ -1793,6 +2312,10 @@ fn render_layer_inner(
             trim_start_sec,
             trim_end_sec,
             playback_rate,
+            loop_video,
+            focal_x,
+            focal_y,
+            luma_key,
             opacity,
             rotation,
             scale,
@@ -1803,12 +2326,26 @@ fn render_layer_inner(
                 .get(src)
                 .ok_or_else(|| anyhow!("Video not preloaded: {}", src))?;
             let local_t = (time_sec - layer.start_sec).max(0.0);
-            let mut video_t = *trim_start_sec + local_t * playback_rate.max(0.1);
-            if let Some(te) = trim_end_sec {
-                video_t = video_t.min(*te);
-            }
-            let frame_idx =
-                ((video_t * video.fps).floor() as usize).min(video.frames.len().saturating_sub(1));
+            let frame_idx = video_frame_index_at(
+                local_t,
+                *trim_start_sec,
+                *trim_end_sec,
+                *playback_rate,
+                *loop_video,
+                video.fps,
+                video.frame_count,
+            );
+            let eff_focal_x =
+                eval_property(&layer.animations, AnimProperty::FocalX, time_sec, *focal_x)
+                    .clamp(0.0, 1.0);
+            let eff_focal_y =
+                eval_property(&layer.animations, AnimProperty::FocalY, time_sec, *focal_y)
+                    .clamp(0.0, 1.0);
+            let frame = video.frame(frame_idx)?;
+            let keyed_frame = luma_key
+                .as_ref()
+                .map(|k| apply_luma_key(frame.as_slice(), *k));
+            let frame_data: &[u8] = keyed_frame.as_deref().unwrap_or(frame.as_slice());
             draw_rgba_frame(
                 pixmap,
                 layer,
@@ -1823,9 +2360,11 @@ fn render_layer_inner(
                 *rotation,
                 *scale,
                 *fit,
+                eff_focal_x,
+                eff_focal_y,
                 video.width,
                 video.height,
-                &video.frames[frame_idx],
+                frame_data,
             )?;
         }
         LayerKind::Svg {
@@ -1917,6 +2456,18 @@ fn render_layer_inner(
                     time_sec,
                     layer.skew_y,
                 );
+                let scale_x = eval_property(
+                    &layer.animations,
+                    AnimProperty::ScaleX,
+                    time_sec,
+                    layer.scale_x,
+                );
+                let scale_y = eval_property(
+                    &layer.animations,
+                    AnimProperty::ScaleY,
+                    time_sec,
+                    layer.scale_y,
+                );
                 let sx = w / svg_size.width().max(1.0);
                 let sy = h / svg_size.height().max(1.0);
                 let animated_stroke =
@@ -1949,8 +2500,19 @@ fn render_layer_inner(
                             quality: FilterQuality::Bilinear,
                             ..PixmapPaint::default()
                         };
-                        let pivot_xf =
-                            build_pivot_transform_with_skew(x, y, w, h, 1.0, rot, sk_x, sk_y);
+                        let pivot_xf = build_pivot_transform_with_skew(
+                            x,
+                            y,
+                            w,
+                            h,
+                            scale_x,
+                            scale_y,
+                            rot,
+                            sk_x,
+                            sk_y,
+                            layer.pivot_x,
+                            layer.pivot_y,
+                        );
                         let xform = Transform::from_translate(x, y).post_concat(pivot_xf);
                         pixmap.draw_pixmap(0, 0, cached.as_ref(), &paint, xform, None);
                         Ok(())
@@ -1974,11 +2536,20 @@ fn render_layer_inner(
                     quality: FilterQuality::Bilinear,
                     ..PixmapPaint::default()
                 };
-                let xform = if rot != 0.0 {
-                    Transform::from_translate(x, y).post_rotate_at(rot, x + w * 0.5, y + h * 0.5)
-                } else {
-                    Transform::from_translate(x, y)
-                };
+                let pivot_xf = build_pivot_transform_with_skew(
+                    x,
+                    y,
+                    w,
+                    h,
+                    scale_x,
+                    scale_y,
+                    rot,
+                    sk_x,
+                    sk_y,
+                    layer.pivot_x,
+                    layer.pivot_y,
+                );
+                let xform = Transform::from_translate(x, y).post_concat(pivot_xf);
                 pixmap.draw_pixmap(0, 0, svg_pixmap.as_ref(), &paint, xform, None);
                 Ok(())
             })?;
@@ -2117,6 +2688,7 @@ fn render_layer_inner(
             scale,
             rotation,
             clip,
+            clip_feather,
             cascade_opacity,
             timeline,
             stagger_secs,
@@ -2152,6 +2724,18 @@ fn render_layer_inner(
             let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
                 * parent_opacity;
             let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+            let eff_sx = s * eval_property(
+                &layer.animations,
+                AnimProperty::ScaleX,
+                time_sec,
+                layer.scale_x,
+            );
+            let eff_sy = s * eval_property(
+                &layer.animations,
+                AnimProperty::ScaleY,
+                time_sec,
+                layer.scale_y,
+            );
             let rot = eval_property(
                 &layer.animations,
                 AnimProperty::Rotation,
@@ -2159,7 +2743,7 @@ fn render_layer_inner(
                 *rotation,
             );
 
-            if op <= 0.0 || s <= 0.0 {
+            if op <= 0.0 || eff_sx <= 0.0 || eff_sy <= 0.0 {
                 return Ok(());
             }
 
@@ -2183,7 +2767,19 @@ fn render_layer_inner(
                 time_sec,
                 layer.skew_y,
             );
-            let xform = build_pivot_transform_with_skew(cx, cy, cw, ch, s, rot, sk_x, sk_y);
+            let xform = build_pivot_transform_with_skew(
+                cx,
+                cy,
+                cw,
+                ch,
+                eff_sx,
+                eff_sy,
+                rot,
+                sk_x,
+                sk_y,
+                layer.pivot_x,
+                layer.pivot_y,
+            );
 
             let eff_bg = eval_color_property(
                 &layer.animations,
@@ -2216,7 +2812,7 @@ fn render_layer_inner(
                     *border_width,
                     None,
                     op,
-                    xform,
+                    xform.post_concat(parent_transform),
                 )?;
             }
 
@@ -2250,9 +2846,7 @@ fn render_layer_inner(
                 active_children.sort_by(|a, b| a.4.total_cmp(&b.4));
             }
 
-            let needs_offscreen =
-                *clip || rot != 0.0 || sk_x != 0.0 || sk_y != 0.0 || (s - 1.0).abs() > 1e-6;
-            if needs_offscreen {
+            if *clip {
                 let pw = (cw.ceil() as u32).max(1);
                 let ph = (ch.ceil() as u32).max(1);
                 let mut child_pixmap = cache::ScratchPixmap::new(pw, ph)
@@ -2266,7 +2860,7 @@ fn render_layer_inner(
                         parent_x: 0.0,
                         parent_y: 0.0,
                     };
-                    render_layer(
+                    render_layer_with_transform(
                         child,
                         cdur,
                         ct,
@@ -2276,13 +2870,16 @@ fn render_layer_inner(
                         &mut child_pixmap,
                         Some(local_box),
                         if *cascade_opacity { op } else { 1.0 },
+                        Transform::identity(),
                     )?;
                 }
-                if *clip
-                    && let Some(mask_path) = build_rounded_rect(0.0, 0.0, cw, ch, eff_radius)
+                if let Some(mask_path) = build_rounded_rect(0.0, 0.0, cw, ch, eff_radius)
                     && let Some(mut mask) = Mask::new(pw, ph)
                 {
                     mask.fill_path(&mask_path, FillRule::Winding, true, Transform::identity());
+                    if *clip_feather > 0.0 {
+                        feather_mask_alpha(&mut mask, *clip_feather);
+                    }
                     child_pixmap.apply_mask(&mask);
                 }
                 let paint = PixmapPaint {
@@ -2290,9 +2887,12 @@ fn render_layer_inner(
                     quality: FilterQuality::Bilinear,
                     ..PixmapPaint::default()
                 };
-                let composite_xform = Transform::from_translate(cx, cy).post_concat(xform);
+                let composite_xform = Transform::from_translate(cx, cy)
+                    .post_concat(xform)
+                    .post_concat(parent_transform);
                 pixmap.draw_pixmap(0, 0, child_pixmap.as_ref(), &paint, composite_xform, None);
             } else {
+                let child_parent_xform = xform.post_concat(parent_transform);
                 for (child, cbox, ct, cdur, _) in active_children {
                     let abs_box = LayoutBox {
                         x: cx + cbox.x,
@@ -2302,7 +2902,7 @@ fn render_layer_inner(
                         parent_x: cx,
                         parent_y: cy,
                     };
-                    render_layer(
+                    render_layer_with_transform(
                         child,
                         cdur,
                         ct,
@@ -2312,6 +2912,7 @@ fn render_layer_inner(
                         pixmap,
                         Some(abs_box),
                         if *cascade_opacity { op } else { 1.0 },
+                        child_parent_xform,
                     )?;
                 }
             }

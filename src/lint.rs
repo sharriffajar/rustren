@@ -1,4 +1,6 @@
-use crate::schema::{AnimProperty, AnimValue, Layer, LayerKind, Scene};
+use crate::schema::{
+    AnchorSpec, AnimProperty, AnimValue, Layer, LayerKind, PositionSpec, Scene, TextAlignSpec,
+};
 use std::collections::BTreeMap;
 
 /// A machine-readable lint warning: a stable `code`, the path to the offending
@@ -58,6 +60,19 @@ pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
         &mut groups,
     );
 
+    for (i, track) in scene.audio.iter().enumerate() {
+        if track.trim_end_sec.is_none() {
+            let path = format!("audio[{i}]");
+            groups.entry("AUDIO_MISSING_TRIM_END").or_default().push((
+                path.clone(),
+                format!(
+                    "{path} ({}) has no trim_end_sec; muxed container duration may extend past canvas.duration_secs ({:.2}s)",
+                    track.src, scene.canvas.duration_secs
+                ),
+            ));
+        }
+    }
+
     let mut out = Vec::new();
     for (category, items) in groups {
         if items.len() <= 3 {
@@ -98,6 +113,26 @@ pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
                     "{} text layers have low color contrast (e.g.: {preview})",
                     items.len()
                 ),
+                "CIRCLE_XY_ANIMATION" => format!(
+                    "{} circle layers animate `x`/`y` instead of `cx`/`cy` (e.g.: {preview})",
+                    items.len()
+                ),
+                "FLEX_CHILD_XY_IGNORED" => format!(
+                    "{} relative container children specify static x/y (or cx/cy) ignored by flex layout (e.g.: {preview})",
+                    items.len()
+                ),
+                "AUDIO_MISSING_TRIM_END" => format!(
+                    "{} audio tracks are missing trim_end_sec (e.g.: {preview})",
+                    items.len()
+                ),
+                "TEXT_ANCHOR_VS_ALIGN" => format!(
+                    "{} centered-anchor text layers with max_width use text_align=\"left\" (e.g.: {preview})",
+                    items.len()
+                ),
+                "SVG_MISSING_VIEWBOX" => format!(
+                    "{} inline <svg> layers declare width/height without a viewBox attribute (e.g.: {preview})",
+                    items.len()
+                ),
                 _ => format!("{} {category} warnings (e.g.: {preview})", items.len()),
             };
             out.push(LintWarning {
@@ -109,7 +144,113 @@ pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
             });
         }
     }
+
+    // Phase 1 pre-flight 2.5D QA: EDGE_REVEAL & PACING_STAGNATION
+    collect_25d_preflight_qa(scene, &mut out);
+
     out
+}
+
+fn collect_25d_preflight_qa(scene: &Scene, out: &mut Vec<LintWarning>) {
+    let cw = scene.canvas.width as f32;
+    let ch = scene.canvas.height as f32;
+    let dur = scene.canvas.duration_secs;
+
+    if let Some(world) = &scene.world {
+        for (i, layer) in scene.layers.iter().enumerate() {
+            if layer.space != crate::schema::LayerSpace::World {
+                continue;
+            }
+            if layer.depth_slot != Some(crate::schema::DepthSlot::Backdrop) {
+                continue;
+            }
+            let Some((lx, ly, lw, lh)) = static_layer_bounds(layer) else {
+                continue;
+            };
+            let layer_z = layer.effective_depth_z();
+            for &sample_t in &[0.0, dur * 0.5, dur] {
+                let cam = world.eval_at(sample_t, dur);
+                let tf = crate::renderer::camera25d::compute_plane_camera_transform(
+                    cam, layer_z, cw, ch,
+                );
+                let x0 = lx * tf.sx + tf.tx;
+                let y0 = ly * tf.sy + tf.ty;
+                let x1 = (lx + lw) * tf.sx + tf.tx;
+                let y1 = (ly + lh) * tf.sy + tf.ty;
+                if x0 > 1.0 || y0 > 1.0 || x1 < cw - 1.0 || y1 < ch - 1.0 {
+                    out.push(LintWarning {
+                        code: "EDGE_REVEAL",
+                        path: format!("layers[{i}]"),
+                        message: format!(
+                            "layers[{i}] (backdrop) exposes canvas void at t={sample_t:.2}s under world camera (projected [{x0:.0}..{x1:.0}, {y0:.0}..{y1:.0}] vs {cw:.0}x{ch:.0})"
+                        ),
+                        fix: Some("overscale the backdrop plane (e.g. 1.15x) or reduce camera truck/zoom amplitude".to_string()),
+                        affected_paths: Vec::new(),
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    // PACING_STAGNATION: warn when a >8s contiguous window has zero layer cues and zero animations
+    if dur > 8.0 && !scene.layers.is_empty() {
+        let mut events: Vec<f32> = vec![0.0, dur];
+        let mut has_any_anim = scene
+            .world
+            .as_ref()
+            .map(|w| w.preset.is_some() || !w.animations.is_empty())
+            .unwrap_or(false);
+        for l in &scene.layers {
+            events.push(l.start_sec.clamp(0.0, dur));
+            if let Some(e) = l.end_sec {
+                events.push(e.clamp(0.0, dur));
+            }
+            if !l.animations.is_empty() {
+                has_any_anim = true;
+            }
+        }
+        if !has_any_anim {
+            events.sort_by(|a, b| a.total_cmp(b));
+            for win in events.windows(2) {
+                let gap = win[1] - win[0];
+                if gap > 8.0 {
+                    out.push(LintWarning {
+                        code: "PACING_STAGNATION",
+                        path: "canvas".to_string(),
+                        message: format!(
+                            "Static hold of {gap:.1}s ({:.1}s..{:.1}s) with zero layer transitions or animations (>8s retention risk)",
+                            win[0], win[1]
+                        ),
+                        fix: Some("add a camera preset, layer transition, or secondary motion every 3-6 seconds".to_string()),
+                        affected_paths: Vec::new(),
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    // 9:16 Safe-Zone HUD check (TikTok / Reels / Shorts top 15% and bottom 22% UI danger zones)
+    if ch > cw {
+        let top_safe = ch * 0.15;
+        let bot_safe = ch * 0.78;
+        for (i, layer) in scene.layers.iter().enumerate() {
+            if let LayerKind::Text { y, .. } = &layer.kind
+                && (*y < top_safe || *y > bot_safe)
+            {
+                out.push(LintWarning {
+                    code: "SAFE_ZONE_9_16",
+                    path: format!("layers[{i}]"),
+                    message: format!(
+                        "layers[{i}] text at y={y:.0} is outside 9:16 safe band [{top_safe:.0}..{bot_safe:.0}] (risks TikTok/Reels HUD occlusion)"
+                    ),
+                    fix: Some("place 9:16 readable text within the 15%-78% vertical safe band (avoid the top 15% and bottom 22% HUD zones); prefer the 25%-70% center band for hero copy and keep decorative shapes in the outer bands".to_string()),
+                    affected_paths: Vec::new(),
+                });
+            }
+        }
+    }
 }
 
 /// Suggested remediation for a warning category, or `None` when there is no
@@ -121,6 +262,30 @@ fn fix_for(code: &str) -> Option<String> {
         "missing_max_width" => Some("add max_width to the text layer".to_string()),
         "out_of_canvas" => Some("move or resize the layer so it intersects the canvas".to_string()),
         "low_contrast" => Some("change the text color or the background behind it".to_string()),
+        "static_monolithic_svg" => Some(
+            "split into modular Container/Include rigs with pivot_x/pivot_y or use a curated Lottie layer with progress/color_overrides"
+                .to_string(),
+        ),
+        "CIRCLE_XY_ANIMATION" => Some(
+            "animate `cx`/`cy` instead of `x`/`y` for absolute Circle center motion, or wrap the circle in a <container> if animating relative offsets"
+                .to_string(),
+        ),
+        "FLEX_CHILD_XY_IGNORED" => Some(
+            "set position=\"absolute\" on the child to honor static x/y (or cx/cy), or remove static coordinates and use flex alignment/gap/padding"
+                .to_string(),
+        ),
+        "AUDIO_MISSING_TRIM_END" => Some(
+            "set trim_end_sec <= canvas.duration_secs (or trim-end in HTML) on each audio track"
+                .to_string(),
+        ),
+        "TEXT_ANCHOR_VS_ALIGN" => Some(
+            "add text_align=\"center\" (or text-align=\"center\" in HTML) to center-align wrapped text lines"
+                .to_string(),
+        ),
+        "SVG_MISSING_VIEWBOX" => Some(
+            "add viewBox=\"0 0 W H\" (exact camelCase) on the <svg> opening tag so width/height scaling works"
+                .to_string(),
+        ),
         _ => None,
     }
 }
@@ -158,6 +323,19 @@ fn lint_layers(
             ));
         }
 
+        if in_container
+            && layer.position == PositionSpec::Relative
+            && let Some((sx, sy)) = static_layer_xy(layer)
+            && (sx.abs() > 1e-3 || sy.abs() > 1e-3)
+        {
+            groups.entry("FLEX_CHILD_XY_IGNORED").or_default().push((
+                path.clone(),
+                format!(
+                    "{path} is a relative child inside a container with static coordinates ({sx:.0}, {sy:.0}), which flex layout ignores"
+                ),
+            ));
+        }
+
         match &layer.kind {
             LayerKind::Text {
                 x,
@@ -165,9 +343,24 @@ fn lint_layers(
                 font_size,
                 color,
                 max_width,
+                text_align,
                 opacity,
                 ..
             } => {
+                if max_width.is_some()
+                    && matches!(
+                        layer.anchor,
+                        AnchorSpec::Center | AnchorSpec::TopCenter | AnchorSpec::BottomCenter
+                    )
+                    && *text_align == TextAlignSpec::Left
+                {
+                    groups.entry("TEXT_ANCHOR_VS_ALIGN").or_default().push((
+                        path.clone(),
+                        format!(
+                            "{path} text has centered anchor with max_width but text_align=\"left\"; text lines will stay left-aligned inside the box"
+                        ),
+                    ));
+                }
                 if *font_size < min_font_px {
                     groups.entry("font_size").or_default().push((
                         path.clone(),
@@ -183,8 +376,12 @@ fn lint_layers(
                 if *opacity >= 0.2
                     && let Some(fg) = parse_rgb(color)
                 {
-                    let t_check = (layer.start_sec + 0.05)
-                        .min(layer.end_sec.unwrap_or(duration_secs).max(layer.start_sec));
+                    let end_sec = layer
+                        .end_sec
+                        .or_else(|| layer.duration_secs.map(|d| layer.start_sec + d))
+                        .unwrap_or(duration_secs);
+                    let dur = (end_sec - layer.start_sec).max(0.0);
+                    let t_check = layer.start_sec + (dur * 0.5).min(0.45);
                     let bg = find_effective_bg_at(layers, i, *x, *y, t_check, default_bg);
                     let ratio = contrast_ratio(fg, bg);
                     if ratio < 2.2 {
@@ -195,7 +392,26 @@ fn lint_layers(
                     }
                 }
             }
-            LayerKind::Container { children, .. } => {
+            LayerKind::Container {
+                children,
+                background,
+                opacity,
+                ..
+            } => {
+                let child_bg = if let Some(bg_hex) = background.as_deref()
+                    && let Some((r, g, b, a)) = parse_rgb(bg_hex)
+                {
+                    let alpha = (a * (*opacity)).clamp(0.0, 1.0);
+                    let inv = 1.0 - alpha;
+                    (
+                        r * alpha + default_bg.0 * inv,
+                        g * alpha + default_bg.1 * inv,
+                        b * alpha + default_bg.2 * inv,
+                        1.0,
+                    )
+                } else {
+                    default_bg
+                };
                 lint_layers(
                     children,
                     canvas_w,
@@ -204,9 +420,56 @@ fn lint_layers(
                     min_font_px,
                     true,
                     &format!("{path}.children"),
-                    default_bg,
+                    child_bg,
                     groups,
                 );
+            }
+            LayerKind::Circle { .. } => {
+                if layer
+                    .animations
+                    .iter()
+                    .any(|a| matches!(a.property, AnimProperty::X | AnimProperty::Y))
+                {
+                    groups.entry("CIRCLE_XY_ANIMATION").or_default().push((
+                        path.clone(),
+                        format!(
+                            "{path} (Circle) animates `x`/`y`, which acts as an additive offset on `cx`/`cy` rather than setting the absolute circle center"
+                        ),
+                    ));
+                }
+            }
+            LayerKind::Svg {
+                src, width, height, ..
+            } => {
+                if (width.is_some() || height.is_some()) && inline_svg_missing_viewbox(src) {
+                    groups.entry("SVG_MISSING_VIEWBOX").or_default().push((
+                        path.clone(),
+                        format!(
+                            "{path} inline <svg> declares width/height without a case-sensitive viewBox=\"...\" attribute; SVG will render 1:1 instead of scaling"
+                        ),
+                    ));
+                }
+                let trimmed = src.trim_start();
+                if trimmed.starts_with('<')
+                    && layer.animations.is_empty()
+                    && layer.wave_warp.is_none()
+                    && layer.uv_warp.is_none()
+                {
+                    let shape_count = trimmed.matches("<path").count()
+                        + trimmed.matches("<circle").count()
+                        + trimmed.matches("<rect").count()
+                        + trimmed.matches("<polygon").count()
+                        + trimmed.matches("<ellipse").count();
+                    if trimmed.len() > 2048 || shape_count >= 12 {
+                        groups.entry("static_monolithic_svg").or_default().push((
+                            path.clone(),
+                            format!(
+                                "{path} is a complex static monolithic SVG ({shape_count} shapes, {} bytes); split into modular Container/Include rigs or use a curated Lottie layer with progress/color_overrides",
+                                trimmed.len()
+                            ),
+                        ));
+                    }
+                }
             }
             _ => {}
         }
@@ -220,6 +483,48 @@ fn has_xy_animation(layer: &Layer) -> bool {
             AnimProperty::X | AnimProperty::Y | AnimProperty::Cx | AnimProperty::Cy
         )
     })
+}
+
+fn static_layer_xy(layer: &Layer) -> Option<(f32, f32)> {
+    match &layer.kind {
+        LayerKind::Rect { x, y, .. }
+        | LayerKind::Text { x, y, .. }
+        | LayerKind::Image { x, y, .. }
+        | LayerKind::Svg { x, y, .. }
+        | LayerKind::Video { x, y, .. }
+        | LayerKind::Waveform { x, y, .. }
+        | LayerKind::Particles { x, y, .. }
+        | LayerKind::Lottie { x, y, .. }
+        | LayerKind::Container { x, y, .. } => Some((*x, *y)),
+        LayerKind::Circle { cx, cy, .. } => Some((*cx, *cy)),
+        #[cfg(feature = "exp-3d")]
+        LayerKind::Mesh3d { x, y, .. } => Some((*x, *y)),
+    }
+}
+
+fn inline_svg_missing_viewbox(src: &str) -> bool {
+    let mut s = src.trim_start();
+    if s.len() >= 5 && s[..5].eq_ignore_ascii_case("<?xml") {
+        let Some(end_prolog) = s.find("?>") else {
+            return false;
+        };
+        s = s[end_prolog + 2..].trim_start();
+    }
+    if s.len() < 4 || !s[..4].eq_ignore_ascii_case("<svg") {
+        return false;
+    }
+    let next_ch = s.as_bytes().get(4).copied();
+    if !matches!(next_ch, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
+        return false;
+    }
+    let Some(tag_end) = s.find('>') else {
+        return false;
+    };
+    let open_tag = &s[..=tag_end];
+    let has_viewbox = open_tag
+        .match_indices("viewBox=")
+        .any(|(idx, _)| idx > 0 && open_tag.as_bytes()[idx - 1].is_ascii_whitespace());
+    !has_viewbox
 }
 
 fn static_layer_bounds(layer: &Layer) -> Option<(f32, f32, f32, f32)> {
@@ -308,6 +613,28 @@ fn is_active_at(layer: &Layer, t: f32, duration_secs: f32) -> bool {
     t >= layer.start_sec && t <= end
 }
 
+fn eval_lint_number(layer: &Layer, prop: AnimProperty, base: f32, t: f32) -> f32 {
+    let mut val = base;
+    for a in &layer.animations {
+        if a.property != prop {
+            continue;
+        }
+        let (AnimValue::Number(from), AnimValue::Number(to)) = (&a.from, &a.to) else {
+            continue;
+        };
+        if t < a.start_sec {
+            val = *from;
+        } else if t >= a.end_sec {
+            val = *to;
+        } else {
+            let span = (a.end_sec - a.start_sec).max(1e-6);
+            let frac = ((t - a.start_sec) / span).clamp(0.0, 1.0);
+            val = *from + (*to - *from) * frac;
+        }
+    }
+    val
+}
+
 fn find_effective_bg_at(
     siblings: &[Layer],
     before_idx: usize,
@@ -330,11 +657,22 @@ fn find_effective_bg_at(
                 opacity,
                 ..
             } => {
-                if *opacity >= 0.85
-                    && px >= *x
-                    && px <= *x + *width
-                    && py >= *y
-                    && py <= *y + *height
+                let eff_op = eval_lint_number(layer, AnimProperty::Opacity, *opacity, t);
+                let eff_x = eval_lint_number(layer, AnimProperty::X, *x, t);
+                let eff_y = eval_lint_number(layer, AnimProperty::Y, *y, t);
+                let eff_scale = eval_lint_number(layer, AnimProperty::Scale, 1.0, t);
+                let eff_sx = eval_lint_number(layer, AnimProperty::ScaleX, eff_scale, t);
+                let eff_sy = eval_lint_number(layer, AnimProperty::ScaleY, eff_scale, t);
+                let eff_w = eval_lint_number(layer, AnimProperty::Width, *width, t) * eff_sx;
+                let eff_h = eval_lint_number(layer, AnimProperty::Height, *height, t) * eff_sy;
+                let (ax, ay) = layer.anchor.factors();
+                let x0 = eff_x - ax * eff_w;
+                let y0 = eff_y - ay * eff_h;
+                if eff_op >= 0.85
+                    && px >= x0
+                    && px <= x0 + eff_w
+                    && py >= y0
+                    && py <= y0 + eff_h
                     && let Some(c) = parse_rgb(color)
                     && c.3 >= 0.85
                 {
@@ -349,18 +687,14 @@ fn find_effective_bg_at(
                 opacity,
                 ..
             } => {
-                let eff_r = layer
-                    .animations
-                    .iter()
-                    .find(|a| a.property == AnimProperty::R && t >= a.end_sec)
-                    .and_then(|a| match a.to {
-                        AnimValue::Number(v) => Some(v),
-                        AnimValue::Color(_) => None,
-                    })
-                    .unwrap_or(*r);
-                let dx = px - *cx;
-                let dy = py - *cy;
-                if *opacity >= 0.85
+                let eff_op = eval_lint_number(layer, AnimProperty::Opacity, *opacity, t);
+                let eff_cx = eval_lint_number(layer, AnimProperty::Cx, *cx, t);
+                let eff_cy = eval_lint_number(layer, AnimProperty::Cy, *cy, t);
+                let eff_scale = eval_lint_number(layer, AnimProperty::Scale, 1.0, t);
+                let eff_r = eval_lint_number(layer, AnimProperty::R, *r, t) * eff_scale;
+                let dx = px - eff_cx;
+                let dy = py - eff_cy;
+                if eff_op >= 0.85
                     && (dx * dx + dy * dy) <= eff_r * eff_r
                     && let Some(c) = parse_rgb(color)
                     && c.3 >= 0.85
@@ -371,14 +705,42 @@ fn find_effective_bg_at(
             LayerKind::Container {
                 x,
                 y,
+                width,
+                height,
+                background,
                 children,
                 opacity,
                 ..
-            } if *opacity >= 0.85 => {
-                let inner =
-                    find_effective_bg_at(children, children.len(), px - *x, py - *y, t, default_bg);
+            } => {
+                let eff_op = eval_lint_number(layer, AnimProperty::Opacity, *opacity, t);
+                if eff_op < 0.85 {
+                    continue;
+                }
+                let eff_x = eval_lint_number(layer, AnimProperty::X, *x, t);
+                let eff_y = eval_lint_number(layer, AnimProperty::Y, *y, t);
+                let inner = find_effective_bg_at(
+                    children,
+                    children.len(),
+                    px - eff_x,
+                    py - eff_y,
+                    t,
+                    default_bg,
+                );
                 if inner != default_bg {
                     return inner;
+                }
+                if let Some(bg_hex) = background.as_deref()
+                    && let Some(c) = parse_rgb(bg_hex)
+                    && c.3 >= 0.85
+                {
+                    let (ax, ay) = layer.anchor.factors();
+                    let w = width.unwrap_or(0.0);
+                    let h = height.unwrap_or(0.0);
+                    let x0 = eff_x - ax * w;
+                    let y0 = eff_y - ay * h;
+                    if w > 0.0 && h > 0.0 && px >= x0 && px <= x0 + w && py >= y0 && py <= y0 + h {
+                        return c;
+                    }
                 }
             }
             #[cfg(feature = "exp-3d")]
@@ -442,12 +804,30 @@ pub fn validate_no_unknown_fields(raw: &str) -> anyhow::Result<()> {
             "schema_version",
             "min_renderer_version",
             "canvas",
+            "world",
             "profiles",
             "fonts",
             "audio",
             "layers",
         ],
     )?;
+    if let Some(world) = root.get("world").and_then(|v| v.as_object()) {
+        check_allowed_keys(
+            world,
+            "world",
+            &[
+                "x",
+                "y",
+                "z",
+                "roll",
+                "focus_z",
+                "dof_strength",
+                "motion_blur",
+                "preset",
+                "animations",
+            ],
+        )?;
+    }
     if let Some(profiles) = root.get("profiles").and_then(|v| v.as_object()) {
         for (name, prof) in profiles {
             if let Some(po) = prof.as_object() {
@@ -523,8 +903,13 @@ pub(crate) const COMMON_LAYER_FIELDS: &[&str] = &[
     "margin_left",
     "blend_mode",
     "blur",
+    "motion_blur",
     "shadow",
     "anchor",
+    "scale_x",
+    "scale_y",
+    "pivot_x",
+    "pivot_y",
     "skew_x",
     "skew_y",
     "rotate_x",
@@ -534,10 +919,17 @@ pub(crate) const COMMON_LAYER_FIELDS: &[&str] = &[
     "z_index",
     "z",
     "grain",
+    "grain_mode",
     "vignette",
     "halftone",
+    "wave_warp",
     "track_matte",
     "matte_layer",
+    "space",
+    "depth_slot",
+    "depth_z",
+    "uv_warp",
+    "relight",
     "echo",
     "animations",
 ];
@@ -571,6 +963,7 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
             "cy",
             "r",
             "color",
+            "gradient",
             "border_color",
             "border_width",
             "path_progress",
@@ -600,6 +993,7 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
             "opacity",
             "max_width",
             "scale",
+            "text_animator",
         ],
     ),
     (
@@ -635,6 +1029,11 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
             "trim_start_sec",
             "trim_end_sec",
             "playback_rate",
+            "loop_video",
+            "loop",
+            "focal_x",
+            "focal_y",
+            "luma_key",
             "volume",
             "muted",
             "opacity",
@@ -659,6 +1058,8 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
             "src",
             "loop_animation",
             "speed",
+            "progress",
+            "color_overrides",
             "opacity",
             "rotation",
             "scale",
@@ -711,6 +1112,7 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
             "scale",
             "rotation",
             "clip",
+            "clip_feather",
             "cascade_opacity",
             "timeline",
             "stagger_secs",
@@ -748,7 +1150,9 @@ fn check_layers_unknown_fields(layers: &[serde_json::Value], prefix: &str) -> an
             check_allowed_keys(
                 grad,
                 &format!("{path}.gradient"),
-                &["type", "from", "to", "stops", "angle"],
+                &[
+                    "type", "from", "to", "stops", "angle", "cx", "cy", "r", "fx", "fy",
+                ],
             )?;
             if let Some(stops) = grad.get("stops").and_then(|v| v.as_array()) {
                 for (si, st) in stops.iter().enumerate() {
@@ -941,14 +1345,7 @@ fn collect_layer_determinism(
 /// by [`collect_determinism_warnings_structured`].
 pub fn check_local_assets(scene: &Scene, base_dir: Option<&std::path::Path>) -> Vec<LintWarning> {
     fn resolve(src: &str, base_dir: Option<&std::path::Path>) -> std::path::PathBuf {
-        let p = std::path::PathBuf::from(src);
-        if p.is_absolute() {
-            return p;
-        }
-        match base_dir {
-            Some(dir) => dir.join(p),
-            None => p,
-        }
+        crate::assets::resolve_local_asset(src, base_dir)
     }
     fn is_remote(src: &str) -> bool {
         src.starts_with("http://") || src.starts_with("https://")
@@ -989,14 +1386,7 @@ fn check_layer_assets(
     out: &mut Vec<LintWarning>,
 ) {
     fn resolve(src: &str, base_dir: Option<&std::path::Path>) -> std::path::PathBuf {
-        let p = std::path::PathBuf::from(src);
-        if p.is_absolute() {
-            return p;
-        }
-        match base_dir {
-            Some(dir) => dir.join(p),
-            None => p,
-        }
+        crate::assets::resolve_local_asset(src, base_dir)
     }
     fn is_remote(src: &str) -> bool {
         src.starts_with("http://") || src.starts_with("https://")
@@ -1056,5 +1446,366 @@ fn check_layer_assets(
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::Scene;
+
+    fn parse_scene(json: &str) -> Scene {
+        serde_json::from_str(json).expect("valid test scene json")
+    }
+
+    #[test]
+    fn test_circle_xy_animation_warning_and_clean() {
+        let bad = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "circle",
+                "cx": 200, "cy": 200, "r": 40, "color": "#FFFFFF",
+                "animations": [{ "property": "x", "from": 0, "to": 300, "start_sec": 0, "end_sec": 2 }]
+            }]
+        }"##,
+        );
+        let ws = collect_lint_warnings_structured(&bad);
+        let w = ws
+            .iter()
+            .find(|w| w.code == "CIRCLE_XY_ANIMATION")
+            .expect("expected CIRCLE_XY_ANIMATION");
+        assert!(w.message.contains("additive offset"));
+        assert!(w.fix.as_deref().unwrap_or("").contains("cx"));
+
+        let clean = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "circle",
+                "cx": 200, "cy": 200, "r": 40, "color": "#FFFFFF",
+                "animations": [{ "property": "cx", "from": 200, "to": 500, "start_sec": 0, "end_sec": 2 }]
+            }]
+        }"##,
+        );
+        let ws_clean = collect_lint_warnings_structured(&clean);
+        assert!(!ws_clean.iter().any(|w| w.code == "CIRCLE_XY_ANIMATION"));
+    }
+
+    #[test]
+    fn test_flex_child_xy_ignored_warning_and_clean() {
+        // Relative rect child with static x/y -> warn
+        let bad_rect = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "container", "x": 0, "y": 0, "width": 800, "height": 400,
+                "children": [{
+                    "type": "rect", "x": 120, "y": 40, "width": 100, "height": 100, "color": "#FFFFFF"
+                }]
+            }]
+        }"##,
+        );
+        let ws = collect_lint_warnings_structured(&bad_rect);
+        assert!(
+            ws.iter()
+                .any(|w| w.code == "FLEX_CHILD_XY_IGNORED" && w.fix.is_some())
+        );
+
+        // Relative circle child with static cx/cy -> warn
+        let bad_circle = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "container", "x": 0, "y": 0, "width": 800, "height": 400,
+                "children": [{
+                    "type": "circle", "cx": 150, "cy": 80, "r": 30, "color": "#FFFFFF"
+                }]
+            }]
+        }"##,
+        );
+        assert!(
+            collect_lint_warnings_structured(&bad_circle)
+                .iter()
+                .any(|w| w.code == "FLEX_CHILD_XY_IGNORED")
+        );
+
+        // Absolute child with static x/y -> clean
+        let clean_abs = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "container", "x": 0, "y": 0, "width": 800, "height": 400,
+                "children": [{
+                    "type": "rect", "position": "absolute", "x": 120, "y": 40, "width": 100, "height": 100, "color": "#FFFFFF"
+                }]
+            }]
+        }"##,
+        );
+        assert!(
+            !collect_lint_warnings_structured(&clean_abs)
+                .iter()
+                .any(|w| w.code == "FLEX_CHILD_XY_IGNORED")
+        );
+
+        // Relative child with x=0, y=0 and AnimProperty::X (e.g., transition="pan-left") -> clean
+        let clean_anim = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "container", "x": 0, "y": 0, "width": 800, "height": 400,
+                "children": [{
+                    "type": "rect", "x": 0, "y": 0, "width": 100, "height": 100, "color": "#FFFFFF",
+                    "animations": [{ "property": "x", "from": -40, "to": 0, "start_sec": 0, "end_sec": 0.5 }]
+                }]
+            }]
+        }"##,
+        );
+        assert!(
+            !collect_lint_warnings_structured(&clean_anim)
+                .iter()
+                .any(|w| w.code == "FLEX_CHILD_XY_IGNORED")
+        );
+    }
+
+    #[test]
+    fn test_audio_missing_trim_end_warning_and_clean() {
+        let bad = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 10.0 },
+            "audio": [{ "src": "voiceover.mp3" }],
+            "layers": []
+        }"##,
+        );
+        let ws = collect_lint_warnings_structured(&bad);
+        let w = ws
+            .iter()
+            .find(|w| w.code == "AUDIO_MISSING_TRIM_END")
+            .expect("expected AUDIO_MISSING_TRIM_END");
+        assert_eq!(w.path, "audio[0]");
+        assert!(w.fix.is_some());
+
+        let clean = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 10.0 },
+            "audio": [{ "src": "voiceover.mp3", "trim_end_sec": 10.0 }],
+            "layers": []
+        }"##,
+        );
+        assert!(
+            !collect_lint_warnings_structured(&clean)
+                .iter()
+                .any(|w| w.code == "AUDIO_MISSING_TRIM_END")
+        );
+    }
+
+    #[test]
+    fn test_text_anchor_vs_align_warning_and_clean() {
+        let bad = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "text", "content": "Subtitle line", "x": 640, "y": 600,
+                "font_size": 36, "color": "#FFFFFF", "max_width": 900, "anchor": "bottom_center"
+            }]
+        }"##,
+        );
+        let ws = collect_lint_warnings_structured(&bad);
+        assert!(
+            ws.iter()
+                .any(|w| w.code == "TEXT_ANCHOR_VS_ALIGN" && w.fix.is_some())
+        );
+
+        let clean_aligned = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "text", "content": "Subtitle line", "x": 640, "y": 600,
+                "font_size": 36, "color": "#FFFFFF", "max_width": 900,
+                "anchor": "center", "text_align": "center"
+            }]
+        }"##,
+        );
+        assert!(
+            !collect_lint_warnings_structured(&clean_aligned)
+                .iter()
+                .any(|w| w.code == "TEXT_ANCHOR_VS_ALIGN")
+        );
+
+        let clean_no_max_width = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "text", "content": "Short title", "x": 640, "y": 360,
+                "font_size": 36, "color": "#FFFFFF", "anchor": "center"
+            }]
+        }"##,
+        );
+        assert!(
+            !collect_lint_warnings_structured(&clean_no_max_width)
+                .iter()
+                .any(|w| w.code == "TEXT_ANCHOR_VS_ALIGN")
+        );
+    }
+
+    #[test]
+    fn test_svg_missing_viewbox_warning_and_clean() {
+        // Inline SVG with width/height and no viewBox -> warn
+        let bad = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "svg", "x": 0, "y": 0, "width": 400, "height": 400,
+                "src": "  <?xml version=\"1.0\"?>\n<svg width=\"100\" height=\"100\"><rect width=\"100\" height=\"100\"/></svg>"
+            }]
+        }"##,
+        );
+        assert!(
+            collect_lint_warnings_structured(&bad)
+                .iter()
+                .any(|w| w.code == "SVG_MISSING_VIEWBOX" && w.fix.is_some())
+        );
+
+        // Lowercase viewbox= on opening tag -> still warn (case-sensitive)
+        let bad_case = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "svg", "x": 0, "y": 0, "width": 400,
+                "src": "<svg viewbox=\"0 0 100 100\"><rect width=\"100\" height=\"100\"/></svg>"
+            }]
+        }"##,
+        );
+        assert!(
+            collect_lint_warnings_structured(&bad_case)
+                .iter()
+                .any(|w| w.code == "SVG_MISSING_VIEWBOX")
+        );
+
+        // viewBox only on a child element, not opening <svg> tag -> still warn
+        let bad_child_vb = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "svg", "x": 0, "y": 0, "width": 400, "height": 400,
+                "src": "<svg><symbol viewBox=\"0 0 10 10\"/></svg>"
+            }]
+        }"##,
+        );
+        assert!(
+            collect_lint_warnings_structured(&bad_child_vb)
+                .iter()
+                .any(|w| w.code == "SVG_MISSING_VIEWBOX")
+        );
+
+        // Proper camelCase viewBox on opening <svg> tag -> clean
+        let clean = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "svg", "x": 0, "y": 0, "width": 400, "height": 400,
+                "src": "<svg viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\"/></svg>"
+            }]
+        }"##,
+        );
+        assert!(
+            !collect_lint_warnings_structured(&clean)
+                .iter()
+                .any(|w| w.code == "SVG_MISSING_VIEWBOX")
+        );
+
+        // File path SVG (not inline) -> clean
+        let clean_file = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "svg", "x": 0, "y": 0, "width": 400, "height": 400,
+                "src": "assets/logo.svg"
+            }]
+        }"##,
+        );
+        assert!(
+            !collect_lint_warnings_structured(&clean_file)
+                .iter()
+                .any(|w| w.code == "SVG_MISSING_VIEWBOX")
+        );
+    }
+
+    #[test]
+    fn test_radial_gradient_cx_cy_r_fx_fy_passes_unknown_field_validation() {
+        let raw = r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 2.0 },
+            "layers": [{
+                "type": "rect", "x": 0, "y": 0, "width": 1280, "height": 720, "color": "#130904",
+                "gradient": {
+                    "type": "radial", "cx": 0.45, "cy": 0.52, "r": 0.68, "fx": 0.48, "fy": 0.50,
+                    "stops": [
+                        { "offset": 0.0, "color": "#CF9B59" },
+                        { "offset": 1.0, "color": "#130904" }
+                    ]
+                }
+            }]
+        }"##;
+        validate_no_unknown_fields(raw).expect("radial gradient cx/cy/r/fx/fy must be accepted");
+    }
+
+    #[test]
+    fn test_low_contrast_respects_centered_dark_rect_and_entrance_animation() {
+        let scene = parse_scene(
+            r##"{
+            "canvas": { "width": 1080, "height": 1920, "fps": 30, "duration_secs": 4.0, "background": "#F3F0E6" },
+            "layers": [
+                {
+                    "type": "rect",
+                    "x": 540, "y": 960, "width": 800, "height": 400,
+                    "anchor": "center",
+                    "color": "#1E293B",
+                    "opacity": 1.0,
+                    "animations": [
+                        { "property": "scale", "from": 0.2, "to": 1.0, "start_sec": 0.0, "end_sec": 0.3 }
+                    ]
+                },
+                {
+                    "type": "text",
+                    "content": "DARK CARD HEADLINE",
+                    "x": 540, "y": 960,
+                    "anchor": "center",
+                    "text_align": "center",
+                    "font_size": 48,
+                    "color": "#FFFFFF",
+                    "max_width": 700
+                }
+            ]
+        }"##,
+        );
+        let warnings = collect_lint_warnings_structured(&scene);
+        assert!(
+            !warnings.iter().any(|w| w.code == "low_contrast"),
+            "white text on centered dark rect must not trigger LOW_CONTRAST, got: {warnings:?}"
+        );
+
+        let bad_scene = parse_scene(
+            r##"{
+            "canvas": { "width": 1080, "height": 1920, "fps": 30, "duration_secs": 4.0, "background": "#F3F0E6" },
+            "layers": [
+                {
+                    "type": "text",
+                    "content": "UNREADABLE TEXT",
+                    "x": 540, "y": 960,
+                    "anchor": "center",
+                    "text_align": "center",
+                    "font_size": 48,
+                    "color": "#FFFFFF",
+                    "max_width": 700
+                }
+            ]
+        }"##,
+        );
+        assert!(
+            collect_lint_warnings_structured(&bad_scene)
+                .iter()
+                .any(|w| w.code == "low_contrast"),
+            "white text directly on cream canvas must still trigger LOW_CONTRAST"
+        );
     }
 }

@@ -1,11 +1,11 @@
 ---
 name: rustren
-description: Render MP4 videos from declarative HTML or JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics from still images, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> render loop. Don't use for 3D, live streaming, or editing existing video timelines frame-by-frame in a GUI.
+description: Render MP4 videos from declarative HTML or JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics from still images, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> render loop. Don't use for full 3D game engines (experimental CPU `mesh3d` is opt-in via `--features exp-3d`), live streaming, or editing existing video timelines frame-by-frame in a GUI.
 metadata:
-  skill_version: "1.2.0"
-  rustren_version: "0.4.0"
-  schema_version: "1.1"
-  renderer_version: "1.1"
+  skill_version: "1.6.0"
+  rustren_version: "0.6.0"
+  schema_version: "1.2"
+  renderer_version: "1.2"
 ---
 
 # rustren — AI Agent Skill
@@ -18,7 +18,19 @@ Typed scene shapes: [sdk/typescript/rustren.d.ts](sdk/typescript/rustren.d.ts) a
 [sdk/python/rustren_types.py](sdk/python/rustren_types.py) (both generated from `schema.json`; use
 them in an editor to catch a misspelled field before running `validate`).
 
-## 1. Prerequisites (check first)
+## 1. Prerequisites & Guardrails (read first)
+
+> **CRITICAL GUARDRAIL — Always check the latest schema first:** Do NOT guess field names from memory. Before authoring a scene, check [schema.json](schema.json) / [SCHEMA.md](SCHEMA.md) or run `rustren capabilities` (for remote API, fetch `https://nvm.web.id/rustren/llms.txt`).
+>
+> **Top 6 Schema Gotchas:**
+> 1. `line_height` is a **multiplier** (e.g., `1.35`), NOT pixels.
+> 2. Inside a `container`, any child using explicit `x`/`y` MUST set `"position": "absolute"` (otherwise Taffy flexbox ignores `x`/`y`).
+> 3. `container` fill uses `background` (not `color`).
+> 4. `wave_warp` uses `wavelength` (not `frequency`).
+> 5. `text_animator` uses `mode: "char" | "word"` (not `unit`).
+> 6. `matte_layer` is an **inline Layer object** (not a string ID).
+
+> **Key capabilities in current engine:** `scale_x`/`scale_y` + custom `pivot_x`/`pivot_y`, `text_animator` (per-char/word stagger), multiline `line_height` & `anchor: "center"` without `max_width`, `clip_feather`, `wave_warp`, windowed anti-OOM `video` decoder (`playback_rate`, `loop`, `focal_x`/`focal_y`, `luma_key`), `rustren qa` automated MP4 audit, and HTTP API `POST /snapshot` + `POST /layout`.
 
 ```bash
 rustren --version          # binary present?
@@ -62,8 +74,14 @@ rustren snapshot scene.html --t 0.5,3,6 --sheet -o sheet.png
 # 3. If something looks wrong, get exact geometry instead of guessing
 rustren layout scene.html --t 3 --diagnose
 
-# 4. Only now render
+# 4. Fast motion/cadence preview (480p / <=12fps / CRF 28 / ultrafast — ~5-12x faster)
+rustren render scene.html -o preview.mp4 --draft
+
+# 5. Only now render full quality
 rustren render scene.html -o out.mp4 --profile
+
+# 6. Audit final MP4 (black frames, frozen frames, EBU R128 loudness & clipping)
+rustren qa out.mp4 --json
 ```
 
 Rules for the loop:
@@ -79,13 +97,25 @@ Rules for the loop:
 | `validate <file>` | Lint without rendering | `--strict-determinism`, `--composition <name>`, `--error-format json`, `--fix` (+`--in-place`), `--ignore-unknown`, `--check-assets` |
 | `snapshot <file>` | PNG of one or more timestamps | `--t 1.5,5` (required), `--sheet`, `--cols N`, `-o` |
 | `layout <file>` | Computed boxes + text sizes as JSON | `--t <sec>`, `--diagnose` (overlap/clip/overflow) |
-| `render <file>` | Produce MP4 | `-o`, `--crf` (default 18), `--preset` (default medium), `--profile`, `--composition` |
+| `render <file>` | Produce MP4 | `-o`, `--draft` (480p / <=12fps / crf=28 / ultrafast), `--crf` (default 18, overrides `--draft`), `--preset` (default medium, overrides `--draft`), `--profile`, `--composition` |
 | `capabilities` | Supported features as JSON | none |
 | `examples` | List built-in copy-ready scenes, or print one | `<name>`, `--tag <tag>`, `--error-format json` |
 | `watch <file>` | Re-render the active frame to PNG on every save | |
 | `diff <a> <b>` | Visual regression between two scenes at time `t` | |
+| `qa <video>` | Audit rendered MP4 (black/frozen frames, EBU R128 loudness & peak) | `--json` |
 | `beats <audio>` | Detect beat timestamps in seconds | use to sync cuts to music |
 | `serve` / `mcp` / `studio` / `preview` | HTTP API, MCP stdio server, browser studio | see README |
+
+### Public 44-Asset Visual & CC0 Audio Catalog (Zero Local Files Needed)
+Fetch `https://nvm.web.id/rustren/studio/assets/catalog/catalog.json` to discover 44 ready-to-use URLs (`https://nvm.web.id/rustren/studio/assets/catalog/media/...` & `audio/...`) that `rustren` downloads and caches automatically:
+- **8 Neutral 3D/Glass Backdrops** (`bg-*`) — tintable behind typography via `blend_mode`.
+- **6 Animated 720p Video Loops** (`vid-*`, 2.5s H.264) — use as `video` layer with `loop: true` + `blend_mode: "screen"` (`vid-light-leak`, `vid-bokeh-drift`, `vid-film-burn`) or `track_matte: "luma"` (`vid-ink-wipe`, `vid-smoke-reveal`, `vid-diagonal-blinds`).
+- **20 CC0 1.0 Audio Assets** (`16 SFX + 4 Music Beds`, MP3) — add to `audio[]` synced to transition timestamps for instant broadcast polish.
+
+### Modular Rig Kit & Curated Lottie Authoring Rules
+- **Modular Rigs (`IncludeLayer` + `ContainerLayer`)**: Avoid stuffing an entire character or diagram into one static `<svg>`. Split moving parts (head, eyes, arms, wave nodes) into nested unclipped `<container>`s with `pivot_x`/`pivot_y` and `expr` (`sin`/`cos`) — unclipped containers propagate `parent_transform` directly without clipping or bilinear blur. See reusable templates in `examples/components/rig_*.html`.
+- **Curated Lottie Policy (Read-Only)**: Never hand-author or edit raw Bodymovin Lottie JSON. Reference curated `.json` assets (or export via **LottieFiles Creator MCP** `https://creator.mcp.lottiefiles.com/mcp`) and customize them via `progress` (animatable `0.0..1.0` to scrub/sync to beats) and `color_overrides` (`{ "sid_or_nm_or_#rrggbb": "#38BDF8" }`).
+- **Radial Gradients & Series Transitions**: Use `radial-gradient(circle at X% Y%, ...)` (or `cx`/`cy`/`fx`/`fy`/`r`) on `Circle`/`Rect`/`Container`, and `<container timeline="series" transition="fade|pan-up|pan-left|iris" transition-duration="0.6">` for one-line inter-scene transitions.
 
 Responsive output: define `<profiles>` in the scene (e.g. `portrait` 1080x1920, `square` 720x720) and pass `--composition portrait` to `validate`, `snapshot`, `layout`, `render`.
 
@@ -137,7 +167,15 @@ copying one is cheaper than guessing and cheaper than recovering from a schema e
 7. **Fade whole groups**: container `opacity` does not cascade by default. Set `cascade-opacity="true"` (HTML) / `"cascade_opacity": true` (JSON) on the container (and nested containers) to fade a whole scene together.
 8. **Missing assets fail the render** with a non-zero exit code (`image`, `video`, `svg`, `audio`, `fonts`). Prefer local paths. Remote URLs are fetched with SSRF protection and are flagged by `validate --strict-determinism`.
 9. **Cache-friendly authoring** (faster renders): see the "Cache-aware authoring" section below for the full checklist. Short version: static backgrounds first, animate `opacity`/`x`/`y`/`rotation`, reuse identical `src` strings, and check `render --profile`.
-10. **Safe sizes for 9:16 (1080x1920)**: keep body text >= 28px and keep key content inside the safe area. `validate` warns on font_size < 14.
+10. **Safe sizes for 9:16 (1080x1920)**: keep body text >= 28px and keep raw `y` inside the 15%–78% vertical safe band (`SAFE_ZONE_9_16`). `validate` warns on `font_size < 14` (landscape) or `< 26` (9:16).
+11. **Avoid the 6 silent DSL traps (caught by `validate` & HTML compiler)**:
+    - `Circle`: animate `cx`/`cy` for absolute center motion (`x`/`y` on `Circle` is an additive offset; triggers `CIRCLE_XY_ANIMATION`).
+    - `Container` flex children: set `position: "absolute"` if using static `x`/`y` (`cx`/`cy`), or flex layout ignores them (`FLEX_CHILD_XY_IGNORED`).
+    - `audio[]`: always set `trim_end_sec <= canvas.duration_secs` (`trim-end` in HTML) or muxed container duration can extend past the canvas (`AUDIO_MISSING_TRIM_END`).
+    - Centered `Text` with `max_width`: pair centered `anchor` (`center` / `top_center` / `bottom_center`) with `text_align: "center"` (`TEXT_ANCHOR_VS_ALIGN`).
+    - Inline `<svg>` with `width`/`height`: always include exact camelCase `viewBox="0 0 W H"` (`SVG_MISSING_VIEWBOX`); external `.svg` files must also include `xmlns="http://www.w3.org/2000/svg"`.
+    - HTML `<path>`: always place `<path>` inside an `<svg viewBox="...">` element (orphan `<path>` outside `<svg>` is a compile error).
+12. **`Lottie` timing**: `Lottie` layers evaluate against the **global scene clock (`time_sec`)**, not `t - start_sec`. For multi-shot scenes starting after `t=0`, offset Lottie keyframes by `start_sec * fps` or drive `progress` / `AnimProperty::Progress`.
 
 ## 6. Reading `validate` output
 
@@ -150,6 +188,11 @@ Typical warnings and the fix:
 | low contrast | Change text/background colors. |
 | out-of-canvas bounds | Run `layout --diagnose`, then move or resize. |
 | remote URL / empty `fonts` / `repeat=infinite` (only with `--strict-determinism`) | Use local assets, bundle fonts, use finite repeats. |
+| `CIRCLE_XY_ANIMATION` | Animate `cx`/`cy` instead of `x`/`y` for absolute `Circle` center motion (or wrap in a `<container>` for relative offsets). |
+| `FLEX_CHILD_XY_IGNORED` | Add `position="absolute"` on the container child to honor static `x`/`y` (`cx`/`cy`), or remove static coords and use flex alignment/gap. |
+| `AUDIO_MISSING_TRIM_END` | Set `trim_end_sec <= canvas.duration_secs` (`trim-end` in HTML) on every audio track. |
+| `TEXT_ANCHOR_VS_ALIGN` | Add `text_align: "center"` (`text-align="center"` in HTML) when using a centered `anchor` with `max_width`. |
+| `SVG_MISSING_VIEWBOX` | Add exact camelCase `viewBox="0 0 W H"` on the opening `<svg>` tag so `width`/`height` scaling works. |
 
 ## 7. Recipe: dramatize existing still images (motion comic / slideshow / Ken Burns)
 
@@ -177,7 +220,17 @@ Copyright: only animate images the user owns or is licensed to use. Ask the user
 ## 8. Recipe: explainer / promo / captions
 
 - Sequence scenes with a parent `container timeline="series"` and give each child a `duration`; no manual start math.
-- Reuse components with `include` (see "Component Reuse" in [SCHEMA.md](SCHEMA.md)).
+- Reuse components with `include` (supports `{{var}}` and `{{var|default}}`, max depth 8):
+  - HTML: `<include src="card.html" bg="#1E293B" label="Metric A" />`
+  - JSON: `{ "type": "include", "src": "card.json", "vars": { "bg": "#1E293B", "label": "Metric A" } }`
+- Particles & experimental 3D:
+  - `particles` is built-in (`shape: "circle" | "rect" | "confetti"`, `count`, `seed`, `speed`, `gravity`, `colors`).
+  - `mesh3d` (CPU software 3D primitives & `.glb`/`.gltf`) is **opt-in** via `cargo build --features exp-3d`; check `rustren capabilities` for `"mesh3d": true` before using it.
+- **`echo` trail effect**: adds motion smear echoes behind animated layers:
+  - HTML: `echo-count="4" echo-step="0.1" echo-decay="0.5" echo-threshold="3.0"`
+  - JSON: `"echo": { "count": 4, "step_sec": 0.1, "decay": 0.5, "threshold": 3.0 }`
+- **Per-side margins/padding/gaps**: use `margin_top`, `margin_right`, `margin_bottom`, `margin_left` on layers; `padding_top`, `padding_right`, `padding_bottom`, `padding_left`, `row_gap`, `column_gap`, `flex_wrap` on containers.
+- **Extra blend modes**: `blend_mode` supports `color_dodge`, `color_burn`, `hard_light`, `soft_light`, `exclusion` (plus `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `difference`).
 - Staggered lists: `stagger` (HTML) / `stagger_secs` (JSON) on the container.
 - Rich text: `spans` with per-span color, `letter_spacing`, color emoji. Typewriter and glow effects exist; see `examples/glow_and_typewriter_demo.html`.
 - Data visuals: see `examples/charts_2d_showcase.html`, `examples/blocks_data_showcase.html`.
@@ -197,17 +250,7 @@ Look in [examples/](examples/) first and copy the closest file instead of writin
 
 ## 10. Cache-aware authoring (faster renders, same output)
 
-`rustren` caches aggressively. Write scenes that let the caches hit. Authoritative table: "Cache Engine" in [SCHEMA.md](SCHEMA.md).
-
-| Cache | Do this (hit) | Avoid this (miss) |
-|---|---|---|
-| Static background snapshot | Put 100% static layers (no animations, no `video`, active the whole duration) at the **start** of the layer list | An animated layer at index 0 stops the static prefix from being detected |
-| Blurred layer | `blur` without `shadow` on a root layer; animate only `opacity` | `shadow` with blur, blur inside a `container`, animating `x`/`y`/`width`/`height` |
-| SVG raster | Static `svg`; animating `x`, `y`, `rotation`, `opacity` still hits | Animating SVG `width`/`height`, `path_progress`, `stroke_dashoffset` |
-| SVG tree | Repeat the same inline SVG or `src` freely | n/a |
-| Asset store | Reuse the **exact same `src` string** so media is decoded once | Slightly different paths/URLs for the same file |
-| Text / glyph | Animate text `opacity`, `x`, `y` | Animating text `scale` (re-rasterizes glyphs every frame) |
-| Whole-frame dedup (Pro build) | Hold frames where nothing changes | Constant tiny motion everywhere |
+`rustren` caches aggressively (static background prefix, blurred layers, SVG raster/tree, asset store, glyph cache, and whole-frame dedup). See the single authoritative cache table in [SCHEMA.md — Cache Engine](SCHEMA.md#cache-engine-keys--how-to-write-cache-friendly-json).
 
 How to verify it worked:
 
@@ -227,8 +270,15 @@ Asset downloads are cached on disk (`--cache-dir`, default `.rustren_cache`). Re
 ## 11. Machine interfaces
 
 - **CLI**: every command above; use exit codes (`0` ok, non-zero failure).
-- **MCP**: `rustren mcp` starts a stdio JSON-RPC server (Model Context Protocol) so an agent can call tools without shelling out.
-- **HTTP**: `rustren serve --host 0.0.0.0 --port 8080` with `RUSTREN_API_KEY` set; queue-based render service.
+- **MCP**: `rustren mcp <scene>` starts a stdio JSON-RPC server (Model Context Protocol) so an agent can close the whole loop without shelling out. Actions (`add_layer`, `remove_layer`, `add_animation`) are written back to disk atomically, and sensor/execution tools (`validate_scene`, `snapshot_scene`, `inspect_layout`, `diff_scenes`, `render_video`) let the agent verify what it changed. Available in every build (no `pro` gate). Typical agent loop: `get_scene_summary` → `add_layer` / `add_animation` → `validate_scene` → `inspect_layout(diagnose: true)` → `snapshot_scene(sheet: true)` → `render_video`.
+- **HTTP API (`rustren serve`)**: Single-node async render server (`Authorization: Bearer <API_KEY>` or `x-api-key: <API_KEY>`). Supports zero-encode QA before queuing a full MP4:
+  ```bash
+  # Zero-encode layout diagnostics & PNG contact sheet
+  curl -sS -X POST "$BASE_URL/layout" -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d '{"scene": <Scene>, "time": 2.0}'
+  curl -sS -X POST "$BASE_URL/snapshot" -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d '{"scene": <Scene>, "times": [0.5, 2.0, 4.0], "sheet": true}' -o sheet.png
+  # Queue MP4 render -> poll GET /jobs/:id -> download GET /jobs/:id/video
+  curl -sS -X POST "$BASE_URL/jobs" -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d @scene.json
+  ```
 - **Discovery**: `rustren capabilities` (JSON), [schema.json](schema.json) (JSON Schema).
 
 ## 12. Output etiquette for agents
@@ -288,6 +338,17 @@ errors point at the offending tag (`line 2, column 3: <include> is missing a src
 
 ## Changelog
 
+- **1.6.0** (rustren 0.6.0, schema 1.2): added `rustren render --draft` (480p / <=12fps / CRF 28 / ultrafast preview via uniform scene-level scaling with `--crf`/`--preset` override precedence), documented the 6 silent-failure diagnostics (`CIRCLE_XY_ANIMATION`, `FLEX_CHILD_XY_IGNORED`, `AUDIO_MISSING_TRIM_END`, `TEXT_ANCHOR_VS_ALIGN`, `SVG_MISSING_VIEWBOX`, and HTML orphan `<path>` rejection), aligned JSON radial `gradient` (`cx`/`cy`/`r`/`fx`/`fy`) across `schema.json`/`lint.rs`/SDKs, documented global `Lottie` timing, and updated the Genre Skills Router for `stick-figure` and `dark-story` toolkits.
+- **1.5.0** (rustren 0.6.0, schema 1.2): documented the 2.5D `world` camera (presets incl. `whip_left` / `whip_right`, `space`, `depth_slot`), velocity-driven `motion_blur`, `uv_warp` / `relight` living raster, Lottie upgrades, `grain_mode`, echo `tint_colors`, and routed flat kinetic promo work to `skills/simple-motion/SKILL.md`.
+- **1.4.1** (rustren 0.5.1, schema 1.1): added longitudinal `wave_warp` axes (`stretch_x`, `stretch_y`) for rubber-band stretched typography and full `font_weight` support (`thin`..`black` and numeric `100`..`900`).
+- **1.4.0** (rustren 0.5.0, schema 1.1): added non-uniform `scale_x`/`scale_y` + custom `pivot_x`/`pivot_y`, per-character/word `text_animator`, multiline `line_height` & `anchor: "center"` without `max_width`, `clip_feather`, `wave_warp`, anti-OOM windowed `video` decoder (`playback_rate`, `loop`, `focal_x`/`focal_y`, `luma_key`), transparent PNG premultiply alpha, HTTP API `GET /` & `/llms.txt` discovery + `POST /snapshot` & `POST /layout`, and installer auto-setup of `~/.claude/skills/rustren/SKILL.md`.
+- **1.3.0** (rustren 0.4.0, schema 1.1): agent autonomy pass. MCP now actuates (scene actions are
+  written back to disk atomically) and senses (`validate_scene`, `snapshot_scene`, `inspect_layout`,
+  `diff_scenes`, `render_video`), and is available in every build (no `pro` gate). Asset paths
+  resolve identically in `validate --check-assets`, `snapshot`, `layout`, `diff` and `render` (scene
+  directory first, then cwd). `data-composition-variables` defaults are applied by the HTML compiler,
+  so files like `examples/cuboid_carousel.html` compile straight from the CLI. The HTML linter flags
+  silently-dropped snake_case attributes (e.g. `font_size`) and `--fix` renames them to kebab-case.
 - **1.2.0** (rustren 0.4.0, schema 1.1): v0.4.0 release — dual AGPL-3.0-only / Commercial license, full engine enabled by default (`default = ["pro"]`), `rustren fix`, source maps, structured JSON diagnostics, `rustren examples`, SDK parity generator, shorthand hex colors, and opt-in `--features exp-3d` (glTF/GLB + UV texture + Blinn-Phong).
 - **1.1.4** (rustren 0.3.1, schema 1.1, experimental): `exp-3d` Phase 2. `Mesh3d` layers can now
   load a local `.glb`/`.gltf` model via `src` (`Texture`/UV via `texture`), with `Mesh::from_gltf_bytes`
@@ -347,3 +408,43 @@ errors point at the offending tag (`line 2, column 3: <include> is missing a src
   `position` -> `anchor`); comments, doctypes and whitespace are preserved.
 - **1.0.1** (rustren 0.3.1, schema 1.1): updated hardware encoder guidance to reflect default safe 1-frame auto-probe (`RUSTREN_HW_ENCODER=off` to force CPU).
 - **1.0.0** (rustren 0.3.0, schema 1.1): first release. Golden loop, command cheat sheet, authoring rules, motion-comic and explainer recipes, cache-aware authoring, debugging playbook, version check.
+
+## Genre Skills Router (1 Task = Max 1 Genre Skill)
+
+Before authoring a scene, pick **at most one** genre skill matching the user's request (never load multiple genre skills at once):
+
+| Genre Skill | When to Load (Mutually Exclusive) |
+| :--- | :--- |
+| [skills/simple-motion/SKILL.md](skills/simple-motion/SKILL.md) | Flat 2D kinetic typography, social promos, Swiss grids, and blueprints (no photos or heavy texture) |
+| [skills/living-diorama/SKILL.md](skills/living-diorama/SKILL.md) | 2.5D motion comics, paper-cut lightboxes, and archive light-table photo parallax (`world`, DoF, `uv_warp`, `relight`) |
+| [skills/editorial-data/SKILL.md](skills/editorial-data/SKILL.md) | News reels, data/chart explainers, visual investigations, lower-thirds, and karaoke captions (`SAFE_ZONE_9_16`) |
+| [skills/product-showcase/SKILL.md](skills/product-showcase/SKILL.md) | SaaS/UI demos, dark tech keynotes, CRT terminals, and 2.5D app flythroughs (`whip_left`/`whip_right`) |
+| [skills/sketch-explainer/SKILL.md](skills/sketch-explainer/SKILL.md) | Whiteboard, chalkboard, sketchnote, and one-line hand-drawn explainers (`path_progress` / `stroke_dashoffset`) |
+| [skills/retro-print/SKILL.md](skills/retro-print/SKILL.md) | Risograph prints, halftone dossiers, silkscreen posters, and 1920s newsreels (`halftone`, `grain_mode: "film"`) |
+| [skills/dark-story/SKILL.md](skills/dark-story/SKILL.md) | Indonesian dark-story, horror folklore, shadow-puppet (wayang/kelir), and 2D cut-out rigging animations (smooth 30fps default, optional stepped stop-motion; includes zero-dep `rig_builder.py`, `subs_gen.py`, `qa_shot.py`) |
+| [skills/stick-figure/SKILL.md](skills/stick-figure/SKILL.md) | Native browserless stick-figure cartoon explainers (~25-line semantic spec -> Lottie + Schema 1.2 via `scripts/compile.py`) |
+| [skills/caption-clips/SKILL.md](skills/caption-clips/SKILL.md) | Vertical podcast/interview clips with word-level karaoke captions (`ingest.py` from a URL, measured-font 3-word cards, `--loudnorm`, pad/fill layouts) |
+| [skills/lyric-video/SKILL.md](skills/lyric-video/SKILL.md) | 9:16 lyric/karaoke videos from `.lrc`: `tap_lrc.py` for word stamps, `envelope.py` for a real RMS pulse, one-card-per-line wrapping and `--credit` attribution |
+
+## 9:16 Kinetic Flat Promo Grammar (Agency-Grade Pattern)
+
+> **Mandatory Skill**: Whenever authoring flat 2D kinetic motion-graphics videos, Reels/TikTok/Shorts promos, or kinetic typography openers, **read [skills/simple-motion/SKILL.md](skills/simple-motion/SKILL.md) first** — it defines the minimum quality floor (The 6 Laws, Anti-Slop Hard Reject List, exact primitive recipes, and pre-delivery visual QA gate).
+
+See [examples/kinetic_flat_promo_9x16.json](examples/kinetic_flat_promo_9x16.json) for a complete runnable template:
+- **6-Color Flat Tactile Palette**: Warm Cream (`#F3F0E6`) canvas + Charcoal (`#222933`) ink + high-saturation accents (Coral `#E35B54`, Mustard `#EEB843`, Cobalt `#4B67D1`, Mint `#A7DBD8`, Plum `#8A1C7C`) — no gradients or drop shadows needed.
+- **Chromatic Echo Text**: Add `"echo": { "count": 3, "step_sec": 0.035, "decay": 0.78, "tint_colors": ["#EEB843", "#E35B54", "#4B67D1"] }` on snappy `ease_out_back` text entries (HTML: `echo-colors="#EEB843,#E35B54,#4B67D1"`).
+- **Velocity-Driven 1D Motion Blur**: Set `"motion_blur": 1.2` (0.0–2.0; HTML: `motion-blur="1.2"`) on fast-moving `x`/`y` layers or on `scene.world` for automatic directional blur that collapses to `0px` at rest.
+- **Whip-Pan Camera Presets**: Use `"world": { "preset": "whip_left", "motion_blur": 1.4 }` or `"whip_right"` (alongside `push_in`, `pull_out`, `truck_left`, `truck_right`, `rack_focus`, `punch_cut`) for high-energy camera handoffs on `space: "world"` layers.
+- **Film Grain Mode**: Use `"grain_mode": "fine"` (default monochrome luma grain) or `"film"` (organic 35mm-style grain) alongside `"grain": 0.0..1.0` (HTML: `grain-mode="film"`).
+- **Shape-Driven Transitions**: Use full-bleed circle scale-throughs, inverted `track_matte` oval cutouts, and staggered tilted `rect` curtain wipes instead of hard cuts.
+- **9:16 Safe-Zone Discipline**: Text outside the **15%–78% vertical safe band** (top 15% and bottom 22% are TikTok/Reels/Shorts HUD danger zones) triggers `SAFE_ZONE_9_16` in `validate`. Aim for the **25%–70% center band** for hero copy and use the outer bands for drifting geometric accents.
+
+## 2.5D World Camera, Motion Blur & Living Raster (schema 1.2)
+
+Set `"schema_version": "1.2"` to use these features.
+
+- **World camera**: `"world": { "preset": "push_in" | "pull_out" | "truck_left" | "truck_right" | "rack_focus" | "punch_cut" | "whip_left" | "whip_right", "focus_z": 0.25, "dof_strength": 1.2, "motion_blur": 1.4 }` plus optional `x`, `y`, `z`, `roll`, `animations`. Layers opt in with `"space": "world"` and a `depth_slot` (e.g. `backdrop`, `subject`) or `depth_z`; `"space": "screen"` layers (default) ignore the camera. Overscale backdrops so `lint` does not warn `EDGE_REVEAL`.
+- **Motion blur**: `"motion_blur": 0.6..2.0` on a layer blurs along its animated `x` / `y` velocity; on `world` it blurs world-space layers during a camera pan. It is a no-op at rest, so enable it only on fast moves. Put it on moving text or wipes, not on the whole camera when vectors must stay crisp.
+- **Living raster**: `"uv_warp": { "amplitude_x", "amplitude_y", "freq", "wavelength", "mask_src" }` for rigid-masked procedural wobble, and `"relight": { "ambient", "lights": [{ "x", "y", "z", "color", "intensity", "radius", "flicker_amp", "flicker_freq" }], "normal_src", "emission_src" }` for 2D normal-mapped lighting.
+- **Lottie**: gradient fills / strokes, track mattes, blend modes, Gaussian blur, image and precomp layers, parent chains and bezier path morphing are supported; run `rustren validate` for unsupported features.
+- **Lints**: `EDGE_REVEAL` (camera reveals a backdrop edge), `PACING_STAGNATION` (long dead hold) and `SAFE_ZONE_9_16` (text outside the Reels/TikTok safe band).

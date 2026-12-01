@@ -1,10 +1,13 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use tiny_skia::{BlendMode as SkiaBlendMode, Pixmap};
 
 use crate::animation::eval_property;
-use crate::schema::{AnimProperty, BlendModeSpec, DynamicTextSpec, Layer, LayerKind, PositionSpec};
+use crate::schema::{
+    AnimProperty, BlendModeSpec, DynamicTextSpec, Layer, LayerKind, PositionSpec, WaveAxisSpec,
+    WaveWarpSpec,
+};
 
-use super::layout::{resolve_xy, LayoutBox};
+use super::layout::{LayoutBox, resolve_xy};
 use super::parse_hex_color;
 
 pub(super) fn map_blend_mode(mode: BlendModeSpec) -> SkiaBlendMode {
@@ -81,6 +84,27 @@ fn box_blur_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
 
 /// 3-pass separable box blur approximating a Gaussian blur on premultiplied RGBA.
 /// For large radii (>= 20.0), uses 2x downsampling + bilinear upsampling for ~4x speedup.
+/// Fast 1D directional sliding box blur (2 passes each for horizontal `rx` and vertical `ry`).
+/// Used by velocity-driven `motion_blur` so fast whips/slides smear smoothly with 0 stepping.
+pub(super) fn fast_blur_1d_rgba(data: &mut [u8], w: u32, h: u32, rx: f32, ry: f32) {
+    let w = w as usize;
+    let h = h as usize;
+    let rx_i = (rx.round() as usize).min(64);
+    let ry_i = (ry.round() as usize).min(64);
+    if w == 0 || h == 0 || (rx_i == 0 && ry_i == 0) {
+        return;
+    }
+    let mut tmp = vec![0u8; data.len()];
+    if rx_i > 0 {
+        box_blur_h(data, &mut tmp, w, h, rx_i);
+        box_blur_h(&tmp, data, w, h, rx_i);
+    }
+    if ry_i > 0 {
+        box_blur_v(data, &mut tmp, w, h, ry_i);
+        box_blur_v(&tmp, data, w, h, ry_i);
+    }
+}
+
 pub(super) fn fast_blur_rgba(data: &mut [u8], w: u32, h: u32, radius: f32) {
     if radius >= 8.0 && w >= 64 && h >= 64 {
         let dw = (w / 2).max(1) as usize;
@@ -174,9 +198,9 @@ pub(super) fn find_alpha_bounds(pixmap: &Pixmap) -> Option<(u32, u32, u32, u32)>
         let row_start = (y as usize) * wu * 4;
         let row = &data[row_start..row_start + wu * 4];
         let mut chunks = row.chunks_exact(8);
-        let has_nonzero_chunk = chunks.by_ref().any(|c| {
-            u64::from_ne_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]) != 0
-        });
+        let has_nonzero_chunk = chunks
+            .by_ref()
+            .any(|c| u64::from_ne_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]) != 0);
         let has_nonzero = has_nonzero_chunk || chunks.remainder().iter().any(|&b| b != 0);
         if !has_nonzero {
             continue;
@@ -324,7 +348,12 @@ pub(super) fn build_shadow_pixmap_cropped(
         let d_off = ((pad as usize + row) * dw + (pad as usize)) * 4;
         let s_row = &src_data[s_off..s_off + (content_w as usize) * 4];
         let d_row = &mut dst_data[d_off..d_off + (content_w as usize) * 4];
-        for (s, d) in s_row.as_chunks::<4>().0.iter().zip(d_row.chunks_exact_mut(4)) {
+        for (s, d) in s_row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(d_row.chunks_exact_mut(4))
+        {
             let a = (s[3] as f32 / 255.0) * sa;
             if a > 0.0 {
                 d[0] = (sr * a * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -409,6 +438,7 @@ pub(super) fn apply_surface_effects_cropped(
     bx: i32,
     by: i32,
     grain: f32,
+    grain_mode: crate::schema::GrainMode,
     vignette: f32,
     halftone: f32,
     time_sec: f32,
@@ -421,8 +451,13 @@ pub(super) fn apply_surface_effects_cropped(
     let vig = vignette.clamp(0.0, 1.0);
     let gr = grain.clamp(0.0, 1.0);
     let has_ht = halftone > 0.0;
+    let is_film_grain = grain_mode == crate::schema::GrainMode::Film;
 
-    let frame_seed = (time_sec * 30.0).round() as i64 as u64;
+    let frame_seed = if is_film_grain {
+        (time_sec * 12.0).floor() as i64 as u64
+    } else {
+        (time_sec * 30.0).round() as i64 as u64
+    };
     let frame_hash = splitmix64(frame_seed.wrapping_mul(83_492_791));
     let grain_ox = (frame_hash & 255) as i32;
     let grain_oy = ((frame_hash >> 8) & 255) as i32;
@@ -452,18 +487,73 @@ pub(super) fn apply_surface_effects_cropped(
         if vig <= 0.0 && !has_ht && gr > 0.0 {
             let scale_q8 = (gr * 48.0 * 65536.0 / (127.0 * 255.0)).round() as i32;
             for y in 0..h {
-                let ty = (((by + y as i32 + grain_oy) & 255) as usize) << 8;
+                let gy = if is_film_grain {
+                    (by + y as i32) >> 1
+                } else {
+                    by + y as i32
+                };
+                let ty = (((gy + grain_oy) & 255) as usize) << 8;
                 let row = &mut data[y * w * 4..(y + 1) * w * 4];
-                for (x, px) in row.chunks_exact_mut(4).enumerate() {
+                for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     let a = px[3];
                     if a == 0 {
                         continue;
                     }
-                    let delta = (lut[ty | txs[x]] as i32 * scale_q8 * (a as i32)) / 65536;
+                    let tx = if is_film_grain {
+                        (((bx + x as i32) >> 1) + grain_ox) as usize & 255
+                    } else {
+                        txs[x]
+                    };
+                    let delta = (lut[ty | tx] as i32 * scale_q8 * (a as i32)) / 65536;
                     let ai = a as i32;
                     px[0] = (px[0] as i32 + delta).clamp(0, ai) as u8;
                     px[1] = (px[1] as i32 + delta).clamp(0, ai) as u8;
                     px[2] = (px[2] as i32 + delta).clamp(0, ai) as u8;
+                }
+            }
+            return;
+        }
+
+        // Fast integer path for vignette (+ optional film grain) without halftone.
+        if vig > 0.0 && !has_ht {
+            let half_h = (h as f32 * 0.5).max(1.0);
+            let scale_q8 = if gr > 0.0 {
+                (gr * 48.0 * 65536.0 / (127.0 * 255.0)).round() as i32
+            } else {
+                0
+            };
+            let vig_k = vig * 0.375;
+            for y in 0..h {
+                let ny = (y as f32 + 0.5 - half_h) / half_h;
+                let ny_sq = ny * ny;
+                let gy = if is_film_grain {
+                    (by + y as i32) >> 1
+                } else {
+                    by + y as i32
+                };
+                let ty = (((gy + grain_oy) & 255) as usize) << 8;
+                let row = &mut data[y * w * 4..(y + 1) * w * 4];
+                for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let a = px[3];
+                    if a == 0 {
+                        continue;
+                    }
+                    let fac_q8 =
+                        ((1.0 - ((vx[x] + ny_sq) * vig_k).min(vig)).max(0.0) * 256.0) as i32;
+                    let delta = if scale_q8 != 0 {
+                        let tx = if is_film_grain {
+                            (((bx + x as i32) >> 1) + grain_ox) as usize & 255
+                        } else {
+                            txs[x]
+                        };
+                        (lut[ty | tx] as i32 * scale_q8 * (a as i32)) >> 16
+                    } else {
+                        0
+                    };
+                    let ai = a as i32;
+                    px[0] = (((px[0] as i32 * fac_q8) >> 8) + delta).clamp(0, ai) as u8;
+                    px[1] = (((px[1] as i32 * fac_q8) >> 8) + delta).clamp(0, ai) as u8;
+                    px[2] = (((px[2] as i32 * fac_q8) >> 8) + delta).clamp(0, ai) as u8;
                 }
             }
             return;
@@ -481,7 +571,7 @@ pub(super) fn apply_surface_effects_cropped(
             let v_row = (wyf - wx0) * step_uv;
             let ty = (((by + y as i32 + grain_oy) & 255) as usize) << 8;
             let row = &mut data[y * w * 4..(y + 1) * w * 4];
-            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let a = px[3];
                 if a == 0 {
                     continue;
@@ -528,6 +618,147 @@ pub(super) fn apply_surface_effects_cropped(
     });
 }
 
+/// Deterministic per-pixel sine displacement over the cropped foreground.
+/// `ox`/`oy` are the canvas-space origin of `pm`, so the wave stays stable
+/// when the crop window changes.
+pub(super) fn apply_wave_warp(
+    pm: &mut Pixmap,
+    ox: i32,
+    oy: i32,
+    spec: &WaveWarpSpec,
+    time_sec: f32,
+) {
+    if spec.amplitude.abs() < 1e-6 || spec.wavelength.abs() < 1e-6 {
+        return;
+    }
+    let w = pm.width() as usize;
+    let h = pm.height() as usize;
+    if w == 0 || h == 0 {
+        return;
+    }
+    let src = pm.data().to_vec();
+    let dst = pm.data_mut();
+    let k = std::f32::consts::TAU / spec.wavelength;
+    let phase = spec.phase + spec.speed * time_sec;
+    let row_bytes = w * 4;
+
+    #[inline(always)]
+    fn lerp_rgba(p0: &[u8], p1: &[u8], w0: u32, w1: u32, out: &mut [u8]) {
+        out[0] = ((p0[0] as u32 * w0 + p1[0] as u32 * w1 + 128) >> 8) as u8;
+        out[1] = ((p0[1] as u32 * w0 + p1[1] as u32 * w1 + 128) >> 8) as u8;
+        out[2] = ((p0[2] as u32 * w0 + p1[2] as u32 * w1 + 128) >> 8) as u8;
+        out[3] = ((p0[3] as u32 * w0 + p1[3] as u32 * w1 + 128) >> 8) as u8;
+    }
+
+    #[inline(always)]
+    fn sample_1d_params(f: f32, limit: usize) -> Option<(usize, usize, u32, u32)> {
+        if f < 0.0 || f >= limit as f32 {
+            return None;
+        }
+        let i0 = f as usize;
+        let i1 = (i0 + 1).min(limit - 1);
+        let w1 = ((f - i0 as f32) * 256.0).round() as u32;
+        let w0 = 256 - w1;
+        Some((i0, i1, w0, w1))
+    }
+
+    match spec.axis {
+        WaveAxisSpec::StretchX => {
+            let x_lut: Vec<Option<(usize, usize, u32, u32)>> = (0..w)
+                .map(|x| {
+                    let wave = (k * (ox + x as i32) as f32 + phase).sin();
+                    sample_1d_params(x as f32 - spec.amplitude * wave, w)
+                })
+                .collect();
+
+            for y in 0..h {
+                let row_off = y * row_bytes;
+                let src_row = &src[row_off..row_off + row_bytes];
+                let dst_row = &mut dst[row_off..row_off + row_bytes];
+                if src_row.iter().all(|&b| b == 0) {
+                    dst_row.fill(0);
+                    continue;
+                }
+                for (x, entry) in x_lut.iter().enumerate() {
+                    let d = &mut dst_row[x * 4..x * 4 + 4];
+                    if let Some(&(x0, x1, w0, w1)) = entry.as_ref() {
+                        lerp_rgba(&src_row[x0 * 4..], &src_row[x1 * 4..], w0, w1, d);
+                    } else {
+                        d.fill(0);
+                    }
+                }
+            }
+        }
+        WaveAxisSpec::X => {
+            for y in 0..h {
+                let row_off = y * row_bytes;
+                let src_row = &src[row_off..row_off + row_bytes];
+                let dst_row = &mut dst[row_off..row_off + row_bytes];
+                if src_row.iter().all(|&b| b == 0) {
+                    dst_row.fill(0);
+                    continue;
+                }
+                let shift = spec.amplitude * (k * (oy + y as i32) as f32 + phase).sin();
+                for x in 0..w {
+                    let d = &mut dst_row[x * 4..x * 4 + 4];
+                    if let Some((x0, x1, w0, w1)) = sample_1d_params(x as f32 - shift, w) {
+                        lerp_rgba(&src_row[x0 * 4..], &src_row[x1 * 4..], w0, w1, d);
+                    } else {
+                        d.fill(0);
+                    }
+                }
+            }
+        }
+        WaveAxisSpec::StretchY => {
+            let y_lut: Vec<Option<(usize, usize, u32, u32)>> = (0..h)
+                .map(|y| {
+                    let wave = (k * (oy + y as i32) as f32 + phase).sin();
+                    sample_1d_params(y as f32 - spec.amplitude * wave, h)
+                })
+                .collect();
+
+            for (y, entry) in y_lut.iter().enumerate() {
+                let dst_row = &mut dst[y * row_bytes..(y + 1) * row_bytes];
+                if let Some(&(y0, y1, w0, w1)) = entry.as_ref() {
+                    let r0 = &src[y0 * row_bytes..(y0 + 1) * row_bytes];
+                    let r1 = &src[y1 * row_bytes..(y1 + 1) * row_bytes];
+                    for x in 0..w {
+                        let o = x * 4;
+                        lerp_rgba(&r0[o..], &r1[o..], w0, w1, &mut dst_row[o..o + 4]);
+                    }
+                } else {
+                    dst_row.fill(0);
+                }
+            }
+        }
+        WaveAxisSpec::Y => {
+            let shifts: Vec<f32> = (0..w)
+                .map(|x| spec.amplitude * (k * (ox + x as i32) as f32 + phase).sin())
+                .collect();
+
+            for y in 0..h {
+                let dst_row = &mut dst[y * row_bytes..(y + 1) * row_bytes];
+                let yf = y as f32;
+                for (x, &shift) in shifts.iter().enumerate() {
+                    let o = x * 4;
+                    let d = &mut dst_row[o..o + 4];
+                    if let Some((y0, y1, w0, w1)) = sample_1d_params(yf - shift, h) {
+                        lerp_rgba(
+                            &src[y0 * row_bytes + o..],
+                            &src[y1 * row_bytes + o..],
+                            w0,
+                            w1,
+                            d,
+                        );
+                    } else {
+                        d.fill(0);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Perform exact analytical ray-plane inverse homography warp for 2.5D `scale`, `rotate_x`,
 /// `rotate_y`, and `perspective`, operating strictly on the tight cropped `src` bounding box.
 /// Returns `Ok(None)` when culled (backface invisible or outside bounds).
@@ -551,7 +782,11 @@ pub(super) fn warp_perspective_3d_cropped(
     }
     let rx = rotate_x_deg.to_radians();
     let ry = rotate_y_deg.to_radians();
-    let d = if perspective > 1.0 { perspective } else { 800.0 };
+    let d = if perspective > 1.0 {
+        perspective
+    } else {
+        800.0
+    };
 
     let (srx, crx) = rx.sin_cos();
     let (sry, cry) = ry.sin_cos();
@@ -862,16 +1097,26 @@ fn layer_kind_fx_static(kind: &LayerKind, time_sec: f32) -> bool {
         | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
         | LayerKind::Particles { .. } => false,
-        LayerKind::Text { dynamic, .. } => match dynamic {
-            None => true,
-            Some(DynamicTextSpec::Typewriter {
-                end_sec: Some(e), ..
-            })
-            | Some(DynamicTextSpec::Counter {
-                end_sec: Some(e), ..
-            }) => time_sec >= *e,
-            _ => false,
-        },
+        LayerKind::Text {
+            dynamic,
+            text_animator,
+            ..
+        } => {
+            if text_animator.is_some() {
+                false
+            } else {
+                match dynamic {
+                    None => true,
+                    Some(DynamicTextSpec::Typewriter {
+                        end_sec: Some(e), ..
+                    })
+                    | Some(DynamicTextSpec::Counter {
+                        end_sec: Some(e), ..
+                    }) => time_sec >= *e,
+                    _ => false,
+                }
+            }
+        }
         LayerKind::Svg {
             path_progress,
             stroke_dashoffset,
@@ -900,10 +1145,7 @@ fn is_layer_fx_geometry_static(layer: &Layer, time_sec: f32) -> bool {
         return false;
     }
     if !layer.animations.iter().all(|a| {
-        a.expr.is_none()
-            && a.repeat.is_none()
-            && a.keyframes.is_empty()
-            && time_sec >= a.end_sec
+        a.expr.is_none() && a.repeat.is_none() && a.keyframes.is_empty() && time_sec >= a.end_sec
     }) {
         return false;
     }
@@ -953,6 +1195,9 @@ pub(super) fn can_use_blur_cache(
     _eff_op: f32,
     time_sec: f32,
 ) -> bool {
+    if layer.wave_warp.is_some() {
+        return false;
+    }
     let has_fx = layer.blur > 0.0
         || layer.shadow.is_some()
         || layer.vignette > 0.0

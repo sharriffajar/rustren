@@ -1,10 +1,10 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::Serialize;
 
 use crate::schema::Scene;
 
-pub const RENDERER_VERSION: &str = "1.1";
-pub const SCHEMA_VERSION: &str = "1.1";
+pub const RENDERER_VERSION: &str = "1.2";
+pub const SCHEMA_VERSION: &str = "1.2";
 pub const MIN_SCHEMA_VERSION: &str = "1.0";
 
 #[derive(Debug, Clone, Serialize)]
@@ -13,6 +13,16 @@ pub struct CapabilityRegistry {
     pub schema_version: &'static str,
     pub min_schema_version: &'static str,
     pub capabilities: Capabilities,
+    pub http_api: HttpApiCapabilities,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HttpApiCapabilities {
+    pub snapshot: &'static str,
+    pub layout: &'static str,
+    pub validate: &'static str,
+    pub jobs: &'static str,
+    pub discovery: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -61,6 +71,7 @@ pub struct StyleCapabilities {
     pub opacity: bool,
     pub cascade_opacity: bool,
     pub clip: bool,
+    pub clip_feather: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,8 +99,12 @@ pub struct AnimationCapabilities {
 #[derive(Debug, Clone, Serialize)]
 pub struct EffectCapabilities {
     pub blur: bool,
+    pub motion_blur: bool,
     pub box_shadow: bool,
     pub blend_mode: bool,
+    pub wave_warp: bool,
+    pub grain_mode: bool,
+    pub echo_tint_colors: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -99,12 +114,19 @@ pub struct TypographyCapabilities {
     pub rich_text: bool,
     pub letter_spacing: bool,
     pub rtl_direction: bool,
+    pub text_animator: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaCapabilities {
     pub audio: bool,
     pub video: bool,
+    pub video_playback_rate: bool,
+    pub video_reverse: bool,
+    pub video_loop: bool,
+    pub video_focal_point: bool,
+    pub video_luma_key: bool,
+    pub video_windowed_decode: bool,
 }
 
 impl CapabilityRegistry {
@@ -136,6 +158,7 @@ impl CapabilityRegistry {
                     opacity: true,
                     cascade_opacity: true,
                     clip: true,
+                    clip_feather: true,
                 },
                 layout: LayoutCapabilities {
                     flexbox: true,
@@ -151,6 +174,10 @@ impl CapabilityRegistry {
                         "height",
                         "opacity",
                         "scale",
+                        "scale_x",
+                        "scale_y",
+                        "focal_x",
+                        "focal_y",
                         "rotation",
                         "skew_x",
                         "skew_y",
@@ -167,6 +194,7 @@ impl CapabilityRegistry {
                         "color",
                         "border_color",
                         "path_progress",
+                        "progress",
                         "stroke_dashoffset",
                     ],
                     easings: &[
@@ -205,8 +233,12 @@ impl CapabilityRegistry {
                 },
                 effects: EffectCapabilities {
                     blur: true,
+                    motion_blur: true,
                     box_shadow: true,
                     blend_mode: true,
+                    wave_warp: true,
+                    grain_mode: true,
+                    echo_tint_colors: true,
                 },
                 typography: TypographyCapabilities {
                     custom_fonts: true,
@@ -214,11 +246,25 @@ impl CapabilityRegistry {
                     rich_text: true,
                     letter_spacing: true,
                     rtl_direction: true,
+                    text_animator: true,
                 },
                 media: MediaCapabilities {
                     audio: true,
                     video: true,
+                    video_playback_rate: true,
+                    video_reverse: true,
+                    video_loop: true,
+                    video_focal_point: true,
+                    video_luma_key: true,
+                    video_windowed_decode: true,
                 },
+            },
+            http_api: HttpApiCapabilities {
+                snapshot: "POST /snapshot — JSON {\"scene\", \"time\"?, \"times\"?, \"sheet\"?, \"cols\"?} -> image/png (max 16 timestamps)",
+                layout: "POST /layout — JSON {\"scene\", \"time\"?} -> JSON {\"time\", \"layers\", \"diagnostics\"}",
+                validate: "POST /validate — Scene JSON -> JSON {\"valid\", \"warnings\"}",
+                jobs: "POST /jobs -> 202 {\"job_id\"}, GET /jobs/:id -> status, GET /jobs/:id/video -> video/mp4",
+                discovery: "GET / and GET /llms.txt -> Markdown API guide",
             },
         }
     }
@@ -226,14 +272,12 @@ impl CapabilityRegistry {
 
 fn parse_major_minor(v: &str) -> Result<(u32, u32)> {
     let mut parts = v.trim().split('.');
-    let major: u32 = parts
-        .next()
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| anyhow::anyhow!("Invalid schema_version format '{v}' (expected 'major.minor', e.g. '1.1')"))?;
-    let minor: u32 = parts
-        .next()
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| anyhow::anyhow!("Invalid schema_version format '{v}' (expected 'major.minor', e.g. '1.1')"))?;
+    let major: u32 = parts.next().and_then(|s| s.parse().ok()).ok_or_else(|| {
+        anyhow::anyhow!("Invalid schema_version format '{v}' (expected 'major.minor', e.g. '1.1')")
+    })?;
+    let minor: u32 = parts.next().and_then(|s| s.parse().ok()).ok_or_else(|| {
+        anyhow::anyhow!("Invalid schema_version format '{v}' (expected 'major.minor', e.g. '1.1')")
+    })?;
     if parts.next().is_some() {
         bail!("Invalid schema_version format '{v}' (expected 'major.minor', e.g. '1.1')");
     }
@@ -265,7 +309,8 @@ mod tests {
     fn test_schema_version_compatibility() {
         assert!(check_schema_version("1.0").is_ok());
         assert!(check_schema_version("1.1").is_ok());
-        assert!(check_schema_version("1.2").is_err());
+        assert!(check_schema_version("1.2").is_ok());
+        assert!(check_schema_version("1.3").is_err());
         assert!(check_schema_version("2.0").is_err());
         assert!(check_schema_version("0.9").is_err());
         assert!(check_schema_version("invalid").is_err());

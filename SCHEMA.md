@@ -3,6 +3,10 @@
 `rustren` is a browserless 2D video render engine. Scenes can be authored in declarative **JSON** (`.json`) or declarative **HTML** (`.html`).
 
 > Run `rustren capabilities` to inspect supported features and versions (`renderer_version: "1.1"`, `schema_version: "1.1"`, `min_schema_version: "1.0"`) before generating scenes.
+>
+> **Machine-readable & source references:** [schema.json](schema.json) (JSON Schema) · [src/schema.rs](src/schema.rs) (Rust structs) · [src/conformance_tests.rs](src/conformance_tests.rs) (parity & example guards) · [CHANGELOG.md](CHANGELOG.md) (release history).
+>
+> **Quick Navigation:** [Declarative HTML](#declarative-html-syntax-sprint-6) · [Root Structure](#root-structure) · [Common Props](#common-layer-properties) · [Layer Types](#layer-types) · [Animations](#animations) · [Recipes](#copy-paste-recipes) · [Cache Engine](#cache-engine-keys--how-to-write-cache-friendly-json) · [Track Mattes & Include](#track-mattes--component-reuse)
 
 ---
 
@@ -143,6 +147,8 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 - `type` (required): `"container"` | `"rect"` | `"circle"` | `"text"` | `"svg"` | `"image"` | `"video"` | `"waveform"` | `"lottie"` | `"particles"`
 - `position` (optional, default `"relative"`): `"relative"` | `"absolute"`
 - `anchor` (optional, default `"top_left"`): `"top_left"` | `"top_center"` | `"top_right"` | `"center_left"` | `"center"` | `"center_right"` | `"bottom_left"` | `"bottom_center"` | `"bottom_right"`
+- `scale_x`, `scale_y` (optional, default `1.0`): f32 (per-axis scale composed with the layer's `scale`)
+- `pivot_x`, `pivot_y` (optional, default `0.5`): f32 (normalized transform pivot; `0.0` = left/top, `1.0` = right/bottom)
 - `skew_x`, `skew_y` (optional, default `0.0`): f32 (degrees)
 - `rotate_x`, `rotate_y` (optional, default `0.0`): f32 (2.5D perspective tilt in degrees)
 - `perspective` (optional, default `800.0`): f32 (focal distance in px for 2.5D ray-plane homography)
@@ -151,6 +157,7 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 - `grain` (optional, default `0.0`): f32 (`0.0..1.0` deterministic film grain intensity)
 - `vignette` (optional, default `0.0`): f32 (`0.0..1.0` radial edge darkening)
 - `halftone` (optional, default `0.0`): f32 (`> 0.0` rotated 45-deg halftone dot screen)
+- `wave_warp` (optional): `{ "amplitude": 8.0, "wavelength": 120.0, "speed": 1.0, "phase": 0.0, "axis": "x" }` — deterministic sine pixel displacement (stretched/liquid/elastic looks)
 - `start_sec` (optional, default `0.0`): f32
 - `end_sec` (optional, default `canvas.duration_secs`): f32
 - `duration_secs` (optional): f32 (alternative `end_sec = start_sec + duration_secs`, useful for `series` sequencing)
@@ -168,7 +175,7 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 - `x`, `y` (default `0.0`), `width`, `height` (optional, auto-sizes to content if omitted)
 - `radius` (default `0.0`), `background` (optional hex `#RGB` / `#RRGGBB` / `#RRGGBBAA`)
 - `gradient` (optional): `{ "from": "#22D3EE", "to": "#818CF8", "angle": 90 }`
-- `border_color` (optional), `border_width` (default `0.0`), `opacity` (default `1.0`), `scale` (default `1.0`), `rotation` (default `0.0`, degrees), `clip` (default `false`), `cascade_opacity` (default `false`)
+- `border_color` (optional), `border_width` (default `0.0`), `opacity` (default `1.0`), `scale` (default `1.0`), `rotation` (default `0.0`, degrees), `clip` (default `false`), `clip_feather` (default `0.0`, px — softens the clip mask edge when `clip` is true), `cascade_opacity` (default `false`)
 - `timeline` (optional, default `"global"`): `"global"` | `"local"` (child animation times relative to container `start_sec`) | `"series"` (children sequenced automatically via `duration_secs` & `overlap_secs`)
 - `stagger_secs` (optional, default `0.0`): f32 (progressive delay `i * stagger_secs` applied to each child)
 - `layout`:
@@ -197,6 +204,7 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 - `font_size` (default `48.0`), `line_height` (optional, default `1.25 × font_size`), `letter_spacing` (default `0.0`, px), `font_family` (optional), `font_weight`: `"normal"` | `"bold"`
 - `text_align`: `"left"` | `"center"` | `"right"`
 - `color` (default `"#FFFFFF"`), `gradient` (optional, overrides `color` fill), `outline` (optional: `{ "color": "#000000", "width": 2.0 }`), `opacity` (default `1.0`), `scale` (default `1.0`), `max_width` (optional, recommended)
+- `text_animator` (optional): `{ "mode": "char" | "word", "start_sec": 0.0, "stagger_secs": 0.05, "duration_secs": 0.4, "y_offset": 0.0, "x_offset": 0.0, "opacity_from": 1.0, "scale_from": 1.0, "easing": "ease_out" }` — deterministic per-character/word stagger of offset, opacity and scale
 
 ### 5. `svg`
 - `x`, `y` (default `0.0`), `width`, `height` (optional), `src` (required: file path, URL, or inline `<svg ...>...</svg>`), `path_progress` (default `1.0`), `stroke_dashoffset` (optional), `stroke_dasharray` (optional array of f32), `opacity` (default `1.0`), `rotation` (default `0.0`, degrees)
@@ -206,7 +214,11 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 
 ### 7. `video`
 - `x`, `y` (default `0.0`), `width`, `height` (optional, defaults to source video dimensions), `src` (required: file path or URL for MP4/MOV/WEBM), `fit` (default `"fill"`: `"fill"` | `"cover"` | `"contain"`)
-- `trim_start_sec` (default `0.0`), `trim_end_sec` (optional), `playback_rate` (default `1.0`, affects both video & audio), `volume` (default `1.0`), `muted` (default `false`)
+- `trim_start_sec` (default `0.0`), `trim_end_sec` (optional), `playback_rate` (default `1.0`; negative values play the video in reverse)
+- `loop_video` *(alias: `loop`)* (default `false`): bool (loop the trimmed segment)
+- `focal_x`, `focal_y` (default `0.5`): f32 (`0.0..1.0` focal point used for `fit: "cover"` cropping; animatable)
+- `luma_key` (optional): f32 (`0.0..1.0`; pixels darker than the threshold become transparent with premultiplied alpha)
+- `volume` (default `1.0`), `muted` (default `false`)
 - `opacity` (default `1.0`), `rotation` (default `0.0`), `scale` (default `1.0`)
 
 ## `animations[]`
@@ -220,7 +232,7 @@ Use these primitives to keep AI-generated JSON compact and expressive:
   "easing": "spring"
 }
 ```
-- `property`: `"x"` | `"y"` | `"width"` | `"height"` | `"opacity"` | `"scale"` | `"rotation"` | `"skew_x"` | `"skew_y"` | `"rotate_x"` | `"rotate_y"` | `"perspective"` | `"z_index"` | `"cx"` | `"cy"` | `"r"` | `"radius"` | `"color"` *(alias: `"background"`)* | `"border_color"` | `"path_progress"` | `"stroke_dashoffset"` | `"volume"`
+- `property`: `"x"` | `"y"` | `"width"` | `"height"` | `"opacity"` | `"scale"` | `"scale_x"` | `"scale_y"` | `"focal_x"` | `"focal_y"` | `"rotation"` | `"skew_x"` | `"skew_y"` | `"rotate_x"` | `"rotate_y"` | `"perspective"` | `"z_index"` | `"cx"` | `"cy"` | `"r"` | `"radius"` | `"color"` *(alias: `"background"`)* | `"border_color"` | `"path_progress"` | `"stroke_dashoffset"` | `"volume"`
 - `from`, `to`: number (`f32`) or hex color (`"#RRGGBB"` / `"#RRGGBBAA"`) for `color` / `background` / `border_color`
 - `keyframes` *(optional alternative to `from`/`to`/`start_sec`/`end_sec`)*: array of `{ "time": 0.0, "value": 0.0, "easing": "ease_out" }` for multi-stop timelines in one block (e.g., fade-in → hold → fade-out)
 - `easing`: `"linear"` | `"ease_in"` | `"ease_out"` | `"ease_in_out"` | `"ease_in_quad"` | `"ease_out_quad"` | `"ease_in_out_quad"` | `"ease_in_expo"` | `"ease_out_expo"` | `"ease_in_out_expo"` | `"ease_in_back"` | `"ease_out_back"` | `"ease_in_out_back"` | `"ease_out_bounce"` | `"cubic_bezier"` | `"spring"`
@@ -237,9 +249,13 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 - **Container Inheritance**:
   - Container `opacity` does **not** cascade to `children` by default (`cascade_opacity: false`), though if `opacity <= 0` children are skipped. Set `"cascade_opacity": true` to fade an entire scene/container together (enable `cascade_opacity: true` on nested containers as well if they should inherit).
   - `start_sec` / `end_sec` on `children` are evaluated according to the container's `timeline` mode (`"global"`, `"local"`, or `"series"`), and when the parent container is outside its active window, all `children` are skipped.
-  - `cx`, `cy`, `r` apply to `circle` (enabling pulse & ripple animations).
+  - `cx`, `cy`, `r` set the absolute center/radius of `circle` (enabling pulse & ripple animations). Animating `x`/`y` on `circle` applies an **additive offset** on top of `cx`/`cy` rather than setting the absolute center (`rustren validate` warns with `CIRCLE_XY_ANIMATION`).
+  - Inside a `container`, children with `position: "relative"` (the default) have static `x`/`y` (or `cx`/`cy` on `circle`) ignored by Taffy flex layout (`FLEX_CHILD_XY_IGNORED`), while `x`/`y` **animations** still apply as additive offsets (used by `pan-*`/`slide-*` transitions). Set `"position": "absolute"` to honor static coordinates.
+  - **`lottie` timing**: `lottie` layers evaluate against the **global scene clock (`time_sec`)**, not `t - start_sec`. For multi-shot scenes where a Lottie layer starts after `t = 0`, offset its internal keyframes by `start_sec * fps` (with `loop_animation: false`) or animate `progress` (`0.0..1.0`).
+  - **`audio[]` duration**: always set `trim_end_sec <= canvas.duration_secs` (`trim-end` in HTML) on every audio track so muxed container duration does not extend past the video canvas (`AUDIO_MISSING_TRIM_END`).
   - `rotation` applies to `container`, `rect`, `image`, `video`, and `svg`.
   - `scale` applies to `container`, `rect`, `text`, `image`, `video`, and `circle`.
+  - `scale_x` / `scale_y` multiply the layer `scale` per axis for transform-capable layers; `focal_x` / `focal_y` drive video `cover` cropping.
 - **Spring Overshoot, Clamping & Error Handling**:
   - `spring` can slightly overshoot `to` before settling. Animated `opacity` is clamped to `[0.0, 1.0]`, and layers with `width <= 0`, `height <= 0`, `r <= 0`, `scale <= 0`, or `opacity <= 0` are not drawn. If two animations on the same property overlap in time, the later one in the array wins.
   - Missing or unreadable `src` (`image`, `video`, `svg`, `audio`, `fonts`) fails immediately with a non-zero exit code. Unknown `font_family` falls back to system sans-serif.
@@ -250,8 +266,11 @@ Use these primitives to keep AI-generated JSON compact and expressive:
   - When `fonts: []`, the engine automatically falls back to system sans-serif.
   - `font_family` matches the font's internal family name. `font_weight: "bold"` requests bold weight from `cosmic-text`.
   - `text_align` aligns text within `max_width` (or canvas width if omitted). Supports `\n` newlines and system color emojis.
+  - When a `text` layer sets `max_width` and uses a horizontally centered `anchor` (`"center"`, `"top_center"`, `"bottom_center"`), also set `"text_align": "center"` (`text-align="center"` in HTML) so wrapped lines center inside the box (`TEXT_ANCHOR_VS_ALIGN`).
 - **Gradients & Colors**: Colors use hex strings (`#RGB`, `#RRGGBB`, `#RRGGBBAA`). `gradient` supports `"type": "linear" | "radial"` and multi-stop `"stops": [{ "offset": 0.0, "color": "#..." }, ...]` (or 2-stop `"from"` / `"to"`). `angle` is measured clockwise in degrees from the positive X-axis (`0°` = left-to-right, `90°` = top-to-bottom).
-- **SVG**: Rendered via `resvg`/`usvg` (supports `<path>`, `<rect>`, `<circle>`, `<pattern>`, `<radialGradient>`, `<linearGradient>`, etc.).
+  - **Radial gradients in JSON**: `gradient` (`"type": "radial"`) accepts optional normalized `cx`, `cy`, `r`, `fx`, `fy` (`0.0..1.0`, `r` relative to `max(width, height)`) alongside `stops` in strict JSON validation.
+  - **Radial gradients in HTML**: CSS `radial-gradient(circle|ellipse|at X% Y%, ...)` parses `cx`/`cy` (mirroring `fx = cx`, `fy = cy`, default `r`).
+- **SVG & HTML `<path>`**: Rendered via `resvg`/`usvg` (supports `<path>`, `<rect>`, `<circle>`, `<pattern>`, `<radialGradient>`, `<linearGradient>`, etc.). Inline `<svg>` layers with `width`/`height` must declare exact camelCase `viewBox="0 0 W H"` (`SVG_MISSING_VIEWBOX`); external `.svg` files must also include `xmlns="http://www.w3.org/2000/svg"`. In HTML scenes, every `<path>` element must have an `<svg>` ancestor (orphan `<path>` outside `<svg>` fails compilation).
 
 ## Output Specs & Performance
 - **Format**: MP4 (H.264 High Profile, `yuv420p`, `30fps` default).
@@ -271,7 +290,7 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 
 ## Coordinate System & Anchor
 - **Origin**: `(0, 0)` at **top-left**, `+x` right, `+y` down, units in **px**.
-- **Anchor & Pivot**: Default `anchor` is `"top_left"` (use `"center"` to position by center). `circle` is centered at `(cx, cy)`. `rect`, `container`, `image`, `svg`, and `text` apply `rotation`/`skew_x`/`skew_y` around the center of their bounding box.
+- **Anchor & Pivot**: Default `anchor` is `"top_left"` (use `"center"` to position by center). `circle` is centered at `(cx, cy)`. `rect`, `container`, `image`, `svg`, and `text` apply `rotation`/`skew_x`/`skew_y`/`scale_x`/`scale_y` around the normalized pivot `(pivot_x, pivot_y)` (default `0.5, 0.5` = bounding-box center).
 
 ## Complete Scene Example (1 Scene + Progress Bar)
 ```json
@@ -654,186 +673,12 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 ## Cache Engine: Keys & How to Write Cache-Friendly JSON
 
 | Cache | Scope & Key | How to Hit (and What Causes Misses) |
-| :### 7. `keyframes[]`, `dynamic` Text, `stagger_secs`, `outline`/`gradient` & `fit`
-Use these primitives to keep AI-generated JSON compact and expressive:
-```json
-{
-  "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 4.0, "background": "#0F172A" },
-  "layers": [
-    {
-      "type": "rect",
-      "x": 640,
-      "y": 360,
-      "width": 600,
-      "height": 260,
-      "radius": 28,
-      "color": "#000000",
-      "anchor": "center",
-      "skew_x": -10,
-      "gradient": {
-        "type": "radial",
-        "stops": [
-          { "offset": 0.0, "color": "#2D4AF2" },
-          { "offset": 1.0, "color": "#0F172A" }
-        ]
-      },
-      "animations": [
-        {
-          "property": "opacity",
-          "keyframes": [
-            { "time": 0.0, "value": 0.0 },
-            { "time": 0.4, "value": 1.0, "easing": "ease_out" },
-            { "time": 3.5, "value": 1.0 },
-            { "time": 4.0, "value": 0.0, "easing": "ease_in" }
-          ]
-        }
-      ]
-    },
-    {
-      "type": "text",
-      "x": 640,
-      "y": 340,
-      "font_size": 56,
-      "font_weight": "bold",
-      "anchor": "center",
-      "gradient": { "from": "#22D3EE", "to": "#FFFFFF", "angle": 0 },
-      "outline": { "color": "#000000", "width": 3.0 },
-      "dynamic": { "mode": "typewriter", "text": "JSON in -> MP4 out", "start_sec": 0.2, "end_sec": 1.2 }
-    },
-    {
-      "type": "text",
-      "x": 1220,
-      "y": 680,
-      "font_size": 18,
-      "color": "#94A3B8",
-      "anchor": "bottom_right",
-      "dynamic": { "mode": "timecode", "format": "mm:ss.cc" }
-    }
-  ]
-}
-```
-
---- | :### 7. `keyframes[]`, `dynamic` Text, `stagger_secs`, `outline`/`gradient` & `fit`
-Use these primitives to keep AI-generated JSON compact and expressive:
-```json
-{
-  "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 4.0, "background": "#0F172A" },
-  "layers": [
-    {
-      "type": "rect",
-      "x": 640,
-      "y": 360,
-      "width": 600,
-      "height": 260,
-      "radius": 28,
-      "color": "#000000",
-      "anchor": "center",
-      "skew_x": -10,
-      "gradient": {
-        "type": "radial",
-        "stops": [
-          { "offset": 0.0, "color": "#2D4AF2" },
-          { "offset": 1.0, "color": "#0F172A" }
-        ]
-      },
-      "animations": [
-        {
-          "property": "opacity",
-          "keyframes": [
-            { "time": 0.0, "value": 0.0 },
-            { "time": 0.4, "value": 1.0, "easing": "ease_out" },
-            { "time": 3.5, "value": 1.0 },
-            { "time": 4.0, "value": 0.0, "easing": "ease_in" }
-          ]
-        }
-      ]
-    },
-    {
-      "type": "text",
-      "x": 640,
-      "y": 340,
-      "font_size": 56,
-      "font_weight": "bold",
-      "anchor": "center",
-      "gradient": { "from": "#22D3EE", "to": "#FFFFFF", "angle": 0 },
-      "outline": { "color": "#000000", "width": 3.0 },
-      "dynamic": { "mode": "typewriter", "text": "JSON in -> MP4 out", "start_sec": 0.2, "end_sec": 1.2 }
-    },
-    {
-      "type": "text",
-      "x": 1220,
-      "y": 680,
-      "font_size": 18,
-      "color": "#94A3B8",
-      "anchor": "bottom_right",
-      "dynamic": { "mode": "timecode", "format": "mm:ss.cc" }
-    }
-  ]
-}
-```
-
---- | :### 7. `keyframes[]`, `dynamic` Text, `stagger_secs`, `outline`/`gradient` & `fit`
-Use these primitives to keep AI-generated JSON compact and expressive:
-```json
-{
-  "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 4.0, "background": "#0F172A" },
-  "layers": [
-    {
-      "type": "rect",
-      "x": 640,
-      "y": 360,
-      "width": 600,
-      "height": 260,
-      "radius": 28,
-      "color": "#000000",
-      "anchor": "center",
-      "skew_x": -10,
-      "gradient": {
-        "type": "radial",
-        "stops": [
-          { "offset": 0.0, "color": "#2D4AF2" },
-          { "offset": 1.0, "color": "#0F172A" }
-        ]
-      },
-      "animations": [
-        {
-          "property": "opacity",
-          "keyframes": [
-            { "time": 0.0, "value": 0.0 },
-            { "time": 0.4, "value": 1.0, "easing": "ease_out" },
-            { "time": 3.5, "value": 1.0 },
-            { "time": 4.0, "value": 0.0, "easing": "ease_in" }
-          ]
-        }
-      ]
-    },
-    {
-      "type": "text",
-      "x": 640,
-      "y": 340,
-      "font_size": 56,
-      "font_weight": "bold",
-      "anchor": "center",
-      "gradient": { "from": "#22D3EE", "to": "#FFFFFF", "angle": 0 },
-      "outline": { "color": "#000000", "width": 3.0 },
-      "dynamic": { "mode": "typewriter", "text": "JSON in -> MP4 out", "start_sec": 0.2, "end_sec": 1.2 }
-    },
-    {
-      "type": "text",
-      "x": 1220,
-      "y": 680,
-      "font_size": 18,
-      "color": "#94A3B8",
-      "anchor": "bottom_right",
-      "dynamic": { "mode": "timecode", "format": "mm:ss.cc" }
-    }
-  ]
-}
-```
-
---- |
+| :--- | :--- | :--- |
 | **Static Background Snapshot** | Prefix `layers[0..k]` per scene | **Hit**: Place all 100% static background layers (`start_sec: 0`, `end_sec` omitted or `>= duration_secs`, `animations: []`, non-`video`) at the **start of `layers[]`**. **Miss**: Putting an animated layer at index `0` stops the prefix scan for later static layers. |
-| **Blurred-Layer Cache** (`THREAD_BLUR_CACHE`) | `(fnv1a(kind_without_opacity, blur), canvas_w, canvas_h)` per thread | **Hit**: Use `blur > 0` without `shadow` on a root non-`container`/non-`video` layer, and animate only `opacity` (or keep static). **Miss**: Adding `shadow`, placing inside a `container`, or animating `x`/`y`/`r`/`width`/`height`. |
+| **Blurred-Layer Cache** (`GLOBAL_BLUR_CACHE`) | `(u64 hash, canvas_w, canvas_h)` | **Hit**: Use `blur > 0` without `shadow` on a root non-`container`/non-`video` layer, and animate only `opacity` (or keep static). **Miss**: Adding `shadow`, placing inside a `container`, or animating `x`/`y`/`r`/`width`/`height`. |
+| **Warp Cache** (`GLOBAL_WARP_CACHE`) | `(u64 hash, w, h, canvas_w, canvas_h)` | **Hit**: Static or opacity-only 2.5D perspective-warped layers reuse the warped pixmap across frames. |
+| **Shadow Cache** (`GLOBAL_SHADOW_CACHE`) | `(w, h, radius, blur_bits, color, spread_bits)` | **Hit**: Repeated rounded-rect drop shadows with identical dimensions/blur/color reuse the blurred shadow mask. |
+| **Frame Dedup Cache** (`GLOBAL_FRAME_DEDUP_CACHE`) | `u64` scene frame hash (Pro / default build) | **Hit**: Consecutive identical frames skip rasterization and reuse the previous encoded frame buffer. |
 | **SVG Raster Cache** (`THREAD_SVG_RASTER_CACHE`) | `(fnv1a(svg_bytes), byte_len, pw, ph)` per thread | **Hit**: Use `svg` without `path_progress`/`stroke_dashoffset`/`stroke_dasharray`, and do not animate `width`/`height`. Animating `x`, `y`, `rotation`, and `opacity` **still hits**! |
 | **SVG Tree Cache** (`THREAD_SVG_CACHE`) | `(fnv1a(svg_bytes), byte_len)` per thread | **Hit**: Repeated inline `<svg>` or `src` values are parsed once per thread (still helps when `path_progress` is animated). |
 | **AssetStore & Disk Cache** | Disk: `SHA-256(url)` · RAM: `src` string | **Hit**: Reuse the exact same `src` string across layers so images/SVGs/videos are decoded once. |
@@ -845,14 +690,43 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 
 ---
 
-## v0.3.0 Additions (Track Mattes & Component Reuse)
+## Track Mattes & Component Reuse
 
 ### Track Mattes (`track_matte` & `matte_layer`)
 Every `Layer` supports After Effects-style track mattes:
 - `track_matte`: `"none"` (default) | `"alpha"` | `"alpha_inverted"` | `"luma"` | `"luma_inverted"`
-- `matte_layer`: Nested `Layer` used as the alpha/luma mask.
+- `matte_layer`: Nested `Layer` used as the alpha/luma mask (inherits parent container `layout_override` when nested inside a container).
+- **JSON syntax**:
+```json
+{
+  "type": "text",
+  "content": "Masked Text",
+  "x": 640,
+  "y": 360,
+  "font_size": 72,
+  "color": "#FFFFFF",
+  "anchor": "center",
+  "track_matte": "alpha",
+  "matte_layer": {
+    "type": "rect",
+    "x": 440,
+    "y": 300,
+    "width": 400,
+    "height": 120,
+    "color": "#FFFFFF"
+  }
+}
+```
 - **HTML syntax**: `<text track-matte="alpha"><matte><rect ... /></matte>Masked Text</text>`
 
 ### Component Reuse (`include`)
-- **HTML**: `<include src="card.html" bg="#238636" label="Card A" />` (supports `{{var}}` and `{{var|default}}`, max depth `8`).
-- **JSON**: `{ "type": "include", "src": "card.json", "vars": { "bg": "#238636" } }`.
+- **HTML**: `<include src="card.html" bg="#238636" label="Card A" />`
+- **JSON**: `{ "type": "include", "src": "card.json", "vars": { "bg": "#238636" } }`
+- **Variable substitution**: Supports `{{var}}` and `{{var|default}}` placeholders inside included files; maximum nesting depth is `8` (exceeding depth or missing files raises a compile error).
+
+### Additional Effects, Layout & 3D Fields
+- **Motion Echo (`echo`)**: Optional on any layer — `{ "count": 4, "step_sec": 0.04, "decay": 0.6 }` renders fading motion-trail copies behind the layer.
+- **Additional Blend Modes**: Beyond `normal`/`multiply`/`screen`/`overlay`/`darken`/`lighten`/`difference`, `blend_mode` also supports `color_dodge`, `color_burn`, `hard_light`, `soft_light`, and `exclusion`.
+- **Per-Side Spacing & Wrap**: Layers support `margin_top`, `margin_right`, `margin_bottom`, `margin_left`; containers support `padding_top`, `padding_right`, `padding_bottom`, `padding_left`, `row_gap`, `column_gap`, and `flex_wrap`.
+- **Schema Version Default**: When `schema_version` is omitted from a scene, `rustren` defaults to `"1.0"` for backward compatibility; always specify `"schema_version": "1.1"` for new scenes.
+- **Experimental CPU 3D (`mesh3d`, `--features exp-3d`)**: Opt-in software 3D layer supporting primitives (`cube`, `sphere`, `pyramid`, `torus`) and `.glb`/`.gltf` models via `src` + `texture`. Check `rustren capabilities` for `"mesh3d": true`.

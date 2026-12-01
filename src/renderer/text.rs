@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use cosmic_text::{
     Align, Attrs, Buffer, Color as CosmicColor, Family, FontSystem, Metrics, Shaping, SwashCache,
     Weight,
@@ -13,11 +13,11 @@ use tiny_skia::{
 use crate::animation::{apply_easing, eval_color_property, eval_property};
 use crate::schema::{
     AnimProperty, DynamicTextSpec, FontWeightSpec, GradientTypeSpec, Layer, LayerKind,
-    TextAlignSpec, TextDirectionSpec, TextSpan,
+    TextAlignSpec, TextAnimatorModeSpec, TextDirectionSpec, TextSpan,
 };
 
 use super::layout::{
-    apply_anchor, build_pivot_transform_with_skew, effective_end_sec, resolve_xy, LayoutBox,
+    LayoutBox, apply_anchor, build_pivot_transform_with_skew, effective_end_sec, resolve_xy,
 };
 use super::parse_hex_color;
 use super::svg_draw::build_gradient_shader;
@@ -73,9 +73,10 @@ pub(super) fn resolve_dynamic_text<'a>(
             let take_n = ((total_chars as f32) * p).round() as usize;
             let mut out: String = text.chars().take(take_n).collect();
             if let Some(cur) = cursor
-                && (p < 1.0 || ((time_sec * 2.0) as u32).is_multiple_of(2)) {
-                    out.push_str(cur);
-                }
+                && (p < 1.0 || ((time_sec * 2.0) as u32).is_multiple_of(2))
+            {
+                out.push_str(cur);
+            }
             std::borrow::Cow::Owned(out)
         }
         DynamicTextSpec::Counter {
@@ -131,10 +132,15 @@ fn is_emoji_char(c: char) -> bool {
 }
 
 fn find_color_emoji_family(font_system: &FontSystem) -> Option<&'static str> {
-    ["Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji"].into_iter().find(|&candidate| font_system
-            .db()
-            .faces()
-            .any(|f| f.families.iter().any(|(name, _)| name == candidate))).map(|v| v as _)
+    ["Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji"]
+        .into_iter()
+        .find(|&candidate| {
+            font_system
+                .db()
+                .faces()
+                .any(|f| f.families.iter().any(|(name, _)| name == candidate))
+        })
+        .map(|v| v as _)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -162,10 +168,7 @@ pub(super) fn build_text_buffer(
         Some(name) => Family::Name(name),
         None => Family::SansSerif,
     };
-    let weight = match font_weight {
-        FontWeightSpec::Normal => Weight::NORMAL,
-        FontWeightSpec::Bold => Weight::BOLD,
-    };
+    let weight = Weight(font_weight.to_u16());
     let is_rtl = is_rtl_content(content, spans, direction);
     let align = match text_align {
         TextAlignSpec::Left => Align::Left,
@@ -186,7 +189,10 @@ pub(super) fn build_text_buffer(
             }
         }
     };
-    let default_attrs = Attrs::new().family(family).weight(weight).color(default_color);
+    let default_attrs = Attrs::new()
+        .family(family)
+        .weight(weight)
+        .color(default_color);
     if spans.is_empty() {
         let emoji_fam = if font_family.is_none() && content.chars().any(is_emoji_char) {
             find_color_emoji_family(font_system)
@@ -234,10 +240,7 @@ pub(super) fn build_text_buffer(
                 a = a.family(Family::Name(fam));
             }
             if let Some(w) = sp.font_weight {
-                a = a.weight(match w {
-                    FontWeightSpec::Normal => Weight::NORMAL,
-                    FontWeightSpec::Bold => Weight::BOLD,
-                });
+                a = a.weight(Weight(w.to_u16()));
             }
             if let Some(fs) = sp.font_size {
                 let sfs = fs * scale;
@@ -277,7 +280,10 @@ static GLOBAL_TEXT_RASTER_CACHE: LazyLock<
 > = LazyLock::new(|| RwLock::new(HashMap::new()));
 
 pub(super) fn clear_text_raster_cache() {
-    GLOBAL_TEXT_RASTER_CACHE.write().unwrap_or_else(|e| e.into_inner()).clear();
+    GLOBAL_TEXT_RASTER_CACHE
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 pub(super) fn reset_text_cache_stats() {
@@ -375,10 +381,7 @@ pub(super) fn measure_text_size_and_lines(
             feed(sp.text.as_bytes());
             feed(&[0xfe]);
             if let Some(fw) = sp.font_weight {
-                feed(&[match fw {
-                    FontWeightSpec::Normal => 1,
-                    FontWeightSpec::Bold => 2,
-                }]);
+                feed(&fw.to_u16().to_le_bytes());
             }
             if let Some(ref ff) = sp.font_family {
                 feed(ff.as_bytes());
@@ -392,11 +395,13 @@ pub(super) fn measure_text_size_and_lines(
         if let Some(ff) = font_family {
             feed(ff.as_bytes());
         }
-        feed(&[match font_weight {
-            FontWeightSpec::Normal => 1,
-            FontWeightSpec::Bold => 2,
-        }]);
-        feed(&max_width.map(f32::to_bits).unwrap_or(u32::MAX).to_le_bytes());
+        feed(&font_weight.to_u16().to_le_bytes());
+        feed(
+            &max_width
+                .map(f32::to_bits)
+                .unwrap_or(u32::MAX)
+                .to_le_bytes(),
+        );
         feed(&scale.to_bits().to_le_bytes());
         h
     };
@@ -594,10 +599,7 @@ fn compute_text_raster_key(
         }
         feed(&[0xfd]);
         if let Some(fw) = sp.font_weight {
-            feed(&[match fw {
-                FontWeightSpec::Normal => 1,
-                FontWeightSpec::Bold => 2,
-            }]);
+            feed(&fw.to_u16().to_le_bytes());
         }
         if let Some(ref ff) = sp.font_family {
             feed(ff.as_bytes());
@@ -611,10 +613,7 @@ fn compute_text_raster_key(
     if let Some(ff) = font_family {
         feed(ff.as_bytes());
     }
-    feed(&[match font_weight {
-        FontWeightSpec::Normal => 1,
-        FontWeightSpec::Bold => 2,
-    }]);
+    feed(&font_weight.to_u16().to_le_bytes());
     feed(&[match text_align {
         TextAlignSpec::Left => 1,
         TextAlignSpec::Center => 2,
@@ -658,6 +657,75 @@ fn compute_text_raster_key(
     (h, content.len(), bw.to_bits(), mh.to_bits())
 }
 
+struct TextAnimatorUnit {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn word_ordinal(line: &str, byte_start: usize) -> usize {
+    let upto = &line[..byte_start.min(line.len())];
+    let mut idx = 0usize;
+    let mut prev_ws = true;
+    for ch in upto.chars() {
+        if ch.is_whitespace() {
+            prev_ws = true;
+        } else {
+            if prev_ws {
+                idx += 1;
+            }
+            prev_ws = false;
+        }
+    }
+    if prev_ws { idx } else { idx.saturating_sub(1) }
+}
+
+fn collect_text_units(
+    buffer: &Buffer,
+    mode: TextAnimatorModeSpec,
+    font_size: f32,
+) -> Vec<TextAnimatorUnit> {
+    let mut units: Vec<TextAnimatorUnit> = Vec::new();
+    let mut index_of: HashMap<(usize, usize), usize> = HashMap::new();
+    for run in buffer.layout_runs() {
+        let line_top = run.line_top;
+        let line_bottom = run.line_top + run.line_height.max(font_size);
+        for glyph in run.glyphs.iter() {
+            let key = match mode {
+                TextAnimatorModeSpec::Char => (run.line_i, glyph.start),
+                TextAnimatorModeSpec::Word => (run.line_i, word_ordinal(run.text, glyph.start)),
+            };
+            let pg = glyph.physical((0.0, 0.0), 1.0);
+            let gx0 = pg.x as f32 - 2.0;
+            let gx1 = pg.x as f32 + glyph.w.max(1.0) + 2.0;
+            match index_of.get(&key) {
+                Some(&i) => {
+                    let u = &mut units[i];
+                    u.x0 = u.x0.min(gx0);
+                    u.y0 = u.y0.min(line_top);
+                    u.x1 = u.x1.max(gx1);
+                    u.y1 = u.y1.max(line_bottom);
+                }
+                None => {
+                    index_of.insert(key, units.len());
+                    units.push(TextAnimatorUnit {
+                        x0: gx0,
+                        y0: line_top,
+                        x1: gx1,
+                        y1: line_bottom,
+                    });
+                }
+            }
+        }
+    }
+    units
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_text_layer(
     layer: &Layer,
@@ -688,6 +756,7 @@ pub(super) fn render_text_layer(
         opacity,
         max_width,
         scale,
+        text_animator,
     } = &layer.kind
     else {
         return Ok(());
@@ -699,13 +768,30 @@ pub(super) fn render_text_layer(
     let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
         * parent_opacity;
     let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+    let scale_x = eval_property(
+        &layer.animations,
+        AnimProperty::ScaleX,
+        time_sec,
+        layer.scale_x,
+    );
+    let scale_y = eval_property(
+        &layer.animations,
+        AnimProperty::ScaleY,
+        time_sec,
+        layer.scale_y,
+    );
 
-    if op <= 0.0 || s <= 0.0 {
+    if op <= 0.0 || s <= 0.0 || scale_x <= 0.0 || scale_y <= 0.0 {
         return Ok(());
     }
 
-    let eff_color = eval_color_property(&layer.animations, AnimProperty::Color, time_sec, Some(color))
-        .unwrap_or_else(|| color.clone());
+    let eff_color = eval_color_property(
+        &layer.animations,
+        AnimProperty::Color,
+        time_sec,
+        Some(color),
+    )
+    .unwrap_or_else(|| color.clone());
     let resolved_content =
         resolve_dynamic_text(layer, content, dynamic.as_ref(), time_sec, scene_duration);
     let effective_spans: &[TextSpan] = if dynamic.is_some() { &[] } else { spans };
@@ -723,17 +809,48 @@ pub(super) fn render_text_layer(
     );
     let bw = resolve_text_box_width(layout_override, effective_max_w, mw, *text_align);
     let (x, y) = apply_anchor(x, y, bw, mh, layer.anchor);
-    let sk_x = eval_property(&layer.animations, AnimProperty::SkewX, time_sec, layer.skew_x);
-    let sk_y = eval_property(&layer.animations, AnimProperty::SkewY, time_sec, layer.skew_y);
-    let text_xform = build_pivot_transform_with_skew(x, y, bw, mh, 1.0, 0.0, sk_x, sk_y);
+    let sk_x = eval_property(
+        &layer.animations,
+        AnimProperty::SkewX,
+        time_sec,
+        layer.skew_x,
+    );
+    let sk_y = eval_property(
+        &layer.animations,
+        AnimProperty::SkewY,
+        time_sec,
+        layer.skew_y,
+    );
+    let text_xform = build_pivot_transform_with_skew(
+        x,
+        y,
+        bw,
+        mh,
+        scale_x,
+        scale_y,
+        0.0,
+        sk_x,
+        sk_y,
+        layer.pivot_x,
+        layer.pivot_y,
+    );
 
     let is_rtl_text = is_rtl_content(&resolved_content, effective_spans, *direction);
     let use_fx_buffer = gradient.is_some() || outline.as_ref().is_some_and(|o| o.width > 0.0);
-    let buf_w = if effective_max_w.is_some()
-        || !matches!(*text_align, TextAlignSpec::Left | TextAlignSpec::Start)
-        || is_rtl_text
-    {
-        effective_max_w.unwrap_or(pixmap.width() as f32)
+    let aligned_nontrivial = match text_align {
+        TextAlignSpec::Left => false,
+        TextAlignSpec::Center | TextAlignSpec::Right => true,
+        TextAlignSpec::Start => is_rtl_text,
+        TextAlignSpec::End => !is_rtl_text,
+    };
+    let buf_w = if let Some(mw) = effective_max_w {
+        mw
+    } else if let Some(b) = layout_override {
+        b.w
+    } else if aligned_nontrivial {
+        // Center/right alignment must be measured against the text box itself;
+        // using the canvas width here shifts the glyphs away from the anchor.
+        bw.max(1.0)
     } else {
         (bw + 16.0).max(64.0)
     };
@@ -879,17 +996,17 @@ pub(super) fn render_text_layer(
             if let Some(grad) = gradient
                 && let Some(shader) =
                     build_gradient_shader(grad, pad as f32, pad as f32, bw, mh, raster_op)?
-                {
-                    let mut gp = Paint {
-                        shader,
-                        blend_mode: SkiaBlendMode::SourceIn,
-                        ..Paint::default()
-                    };
-                    gp.anti_alias = true;
-                    if let Some(r) = Rect::from_xywh(0.0, 0.0, tb_w as f32, tb_h as f32) {
-                        fill_pm.fill_rect(r, &gp, Transform::identity(), None);
-                    }
+            {
+                let mut gp = Paint {
+                    shader,
+                    blend_mode: SkiaBlendMode::SourceIn,
+                    ..Paint::default()
+                };
+                gp.anti_alias = true;
+                if let Some(r) = Rect::from_xywh(0.0, 0.0, tb_w as f32, tb_h as f32) {
+                    fill_pm.fill_rect(r, &gp, Transform::identity(), None);
                 }
+            }
 
             let final_pm = if let Some(out_spec) = outline.as_ref().filter(|o| o.width > 0.0) {
                 let oc = parse_hex_color(&out_spec.color, raster_op)?;
@@ -959,7 +1076,9 @@ pub(super) fn render_text_layer(
         };
 
         if !super::cache::cache_disabled("text") {
-            let mut guard = GLOBAL_TEXT_RASTER_CACHE.write().unwrap_or_else(|e| e.into_inner());
+            let mut guard = GLOBAL_TEXT_RASTER_CACHE
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
             if guard.len() >= MAX_TEXT_RASTER_CACHE_ENTRIES {
                 guard.clear();
             }
@@ -968,17 +1087,144 @@ pub(super) fn render_text_layer(
         built
     };
 
+    if let Some(anim) = text_animator.as_ref() {
+        if let Some((pm_arc, ox, oy, needs_op)) = entry {
+            let c = parse_hex_color(&eff_color, raster_op)?;
+            let text_color = CosmicColor::rgba(
+                (c.red() * 255.0) as u8,
+                (c.green() * 255.0) as u8,
+                (c.blue() * 255.0) as u8,
+                (c.alpha() * 255.0) as u8,
+            );
+            let buffer = build_text_buffer(
+                font_system,
+                &resolved_content,
+                effective_spans,
+                *font_size,
+                *line_height,
+                font_family.as_deref(),
+                *font_weight,
+                *text_align,
+                *direction,
+                text_color,
+                raster_op,
+                Some(buf_w),
+                None,
+                s,
+            )?;
+            let units = collect_text_units(&buffer, anim.mode, *font_size);
+            let base_x = if use_fx_buffer {
+                x + ox
+            } else {
+                (x as i32) as f32 + ox
+            };
+            let base_y = if use_fx_buffer {
+                y + oy
+            } else {
+                (y as i32) as f32 + oy
+            };
+            let base_paint_op = if needs_op { op.clamp(0.0, 1.0) } else { 1.0 };
+            let pm = pm_arc.as_ref().as_ref();
+            let pm_w = pm.width() as i32;
+            let pm_h = pm.height() as i32;
+            let layer_t = (time_sec - layer.start_sec).max(0.0);
+            for (idx, unit) in units.iter().enumerate() {
+                let unit_start = anim.start_sec + idx as f32 * anim.stagger_secs;
+                let raw = if anim.duration_secs > 1e-6 {
+                    ((layer_t - unit_start) / anim.duration_secs).clamp(0.0, 1.0)
+                } else if layer_t >= unit_start {
+                    1.0
+                } else {
+                    0.0
+                };
+                let progress = apply_easing(raw, anim.easing);
+                let unit_op = base_paint_op * lerp(anim.opacity_from, 1.0, progress);
+                if unit_op <= 0.0 {
+                    continue;
+                }
+                let unit_scale = lerp(anim.scale_from, 1.0, progress).max(0.0);
+                if unit_scale <= 0.0 {
+                    continue;
+                }
+                let off_x = anim.x_offset * (1.0 - progress);
+                let off_y = anim.y_offset * (1.0 - progress);
+
+                let sx0 = (unit.x0 - ox).floor().max(0.0) as i32;
+                let sy0 = (unit.y0 - oy).floor().max(0.0) as i32;
+                let sx1 = (unit.x1 - ox).ceil().min(pm_w as f32) as i32;
+                let sy1 = (unit.y1 - oy).ceil().min(pm_h as f32) as i32;
+                if sx1 <= sx0 || sy1 <= sy0 {
+                    continue;
+                }
+                let sw = (sx1 - sx0) as u32;
+                let sh = (sy1 - sy0) as u32;
+                let Some(mut temp) = Pixmap::new(sw, sh) else {
+                    continue;
+                };
+                let src = pm.data();
+                let dst = temp.data_mut();
+                let row_bytes = (sw * 4) as usize;
+                for row in 0..sh {
+                    let d = row as usize * row_bytes;
+                    let s_off = ((((sy0 as u32 + row) * pm.width()) + sx0 as u32) * 4) as usize;
+                    dst[d..d + row_bytes].copy_from_slice(&src[s_off..s_off + row_bytes]);
+                }
+
+                let layout_x0 = sx0 as f32 + ox;
+                let layout_y0 = sy0 as f32 + oy;
+                let cx = layout_x0 + sw as f32 * 0.5;
+                let cy = layout_y0 + sh as f32 * 0.5;
+                let place = Transform::from_translate(layout_x0, layout_y0);
+                let scale_t = if (unit_scale - 1.0).abs() > 1e-6 {
+                    Transform::from_translate(-cx, -cy)
+                        .post_concat(Transform::from_scale(unit_scale, unit_scale))
+                        .post_concat(Transform::from_translate(cx, cy))
+                } else {
+                    Transform::identity()
+                };
+                let xform = place
+                    .post_concat(scale_t)
+                    .post_concat(Transform::from_translate(-ox, -oy))
+                    .post_concat(text_xform)
+                    .post_concat(Transform::from_translate(base_x + off_x, base_y + off_y));
+                let paint = PixmapPaint {
+                    opacity: unit_op,
+                    quality: FilterQuality::Bilinear,
+                    ..PixmapPaint::default()
+                };
+                pixmap.draw_pixmap(0, 0, temp.as_ref(), &paint, xform, None);
+            }
+        }
+        return Ok(());
+    }
+
     if let Some((pm_arc, ox, oy, needs_op)) = entry {
-        let base_x = if use_fx_buffer { x + ox } else { (x as i32) as f32 + ox };
-        let base_y = if use_fx_buffer { y + oy } else { (y as i32) as f32 + oy };
-        let dst_xform = if sk_x == 0.0 && sk_y == 0.0 {
+        let base_x = if use_fx_buffer {
+            x + ox
+        } else {
+            (x as i32) as f32 + ox
+        };
+        let base_y = if use_fx_buffer {
+            y + oy
+        } else {
+            (y as i32) as f32 + oy
+        };
+        let dst_xform = if sk_x == 0.0
+            && sk_y == 0.0
+            && (scale_x - 1.0).abs() < 1e-6
+            && (scale_y - 1.0).abs() < 1e-6
+        {
             Transform::from_translate(base_x, base_y)
         } else {
             Transform::from_translate(base_x, base_y).post_concat(text_xform)
         };
         let paint = PixmapPaint {
             opacity: if needs_op { op.clamp(0.0, 1.0) } else { 1.0 },
-            quality: if sk_x == 0.0 && sk_y == 0.0 {
+            quality: if sk_x == 0.0
+                && sk_y == 0.0
+                && (scale_x - 1.0).abs() < 1e-6
+                && (scale_y - 1.0).abs() < 1e-6
+            {
                 FilterQuality::Nearest
             } else {
                 FilterQuality::Bilinear

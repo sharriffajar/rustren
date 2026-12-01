@@ -45,6 +45,10 @@ export type AnimProperty =
   | "height"
   | "opacity"
   | "scale"
+  | "scale_x"
+  | "scale_y"
+  | "focal_x"
+  | "focal_y"
   | "rotation"
   | "skew_x"
   | "skew_y"
@@ -62,6 +66,7 @@ export type AnimProperty =
   | "background"
   | "border_color"
   | "path_progress"
+  | "progress"
   | "stroke_dashoffset"
   | "volume";
 
@@ -92,6 +97,8 @@ export type TextAlign =
 
 export type TextDirection = "auto" | "ltr" | "rtl";
 
+export type TextAnimatorMode = "char" | "word";
+
 export interface GradientStop {
   offset: number;
   color: HexColor;
@@ -120,6 +127,16 @@ export interface LinearGradient {
   stops?: GradientStop[];
   /** Clockwise degrees (0 = left to right); default: 0.0 */
   angle?: number;
+  /** Normalized radial gradient center X (0.0..1.0) */
+  cx?: number;
+  /** Normalized radial gradient center Y (0.0..1.0) */
+  cy?: number;
+  /** Normalized radial gradient radius (relative to max(width, height)) */
+  r?: number;
+  /** Normalized radial gradient focal X (0.0..1.0) */
+  fx?: number;
+  /** Normalized radial gradient focal Y (0.0..1.0) */
+  fy?: number;
 }
 
 export interface Layout {
@@ -155,7 +172,7 @@ export interface Shadow {
 export interface TextSpan {
   text: string;
   color?: HexColor;
-  font_weight?: "normal" | "bold";
+  font_weight?: "thin" | "extralight" | "light" | "normal" | "medium" | "semibold" | "bold" | "extrabold" | "black" | 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900;
   font_family?: string;
   font_size?: number;
 }
@@ -176,11 +193,45 @@ export interface Echo {
   step_sec?: number;
   /** default: 0.65; min: 0; max: 1 */
   decay?: number;
+  /** Optional per-copy hex accent colors for Chromatic Echo trails */
+  tint_colors?: string[];
+}
+
+export interface TextAnimator {
+  mode?: TextAnimatorMode;
+  /** Delay before the first unit animates; default: 0.0 */
+  start_sec?: number;
+  /** Delay between consecutive units; default: 0.05; min: 0 */
+  stagger_secs?: number;
+  /** Per-unit animation duration; default: 0.4; min: 0 */
+  duration_secs?: number;
+  /** Starting vertical offset in pixels; default: 0.0 */
+  y_offset?: number;
+  /** Starting horizontal offset in pixels; default: 0.0 */
+  x_offset?: number;
+  /** Starting opacity; default: 1.0; min: 0; max: 1 */
+  opacity_from?: number;
+  /** Starting scale; default: 1.0; min: 0 */
+  scale_from?: number;
+  easing?: Easing;
+}
+
+export interface WaveWarp {
+  /** Peak displacement in pixels */
+  amplitude: number;
+  /** Sine wavelength in pixels */
+  wavelength: number;
+  /** Phase advance per second; default: 0.0 */
+  speed?: number;
+  /** Constant phase offset in radians; default: 0.0 */
+  phase?: number;
+  /** Displacement axis (x/y = transverse wave, stretch_x/stretch_y = longitudinal rubber-band stretch); default: "x" */
+  axis?: "x" | "y" | "stretch_x" | "stretch_y";
 }
 
 export interface Animation {
   /** Animatable layer property */
-  property: "x" | "y" | "width" | "height" | "opacity" | "scale" | "rotation" | "skew_x" | "skew_y" | "rotate_x" | "rotate_y" | "perspective" | "z" | "rotate_z" | "z_index" | "cx" | "cy" | "r" | "radius" | "color" | "background" | "border_color" | "path_progress" | "stroke_dashoffset" | "volume";
+  property: "x" | "y" | "width" | "height" | "opacity" | "scale" | "scale_x" | "scale_y" | "focal_x" | "focal_y" | "rotation" | "skew_x" | "skew_y" | "rotate_x" | "rotate_y" | "perspective" | "z" | "rotate_z" | "z_index" | "cx" | "cy" | "r" | "radius" | "color" | "background" | "border_color" | "path_progress" | "progress" | "stroke_dashoffset" | "volume";
   /** Mathematical expression evaluated per frame (e.g. 'sin(t*2.0)*50 + val') */
   expr?: string;
   from?: number | HexColor;
@@ -219,11 +270,21 @@ export interface BaseLayer {
   blend_mode?: BlendMode;
   /** default: 0.0; min: 0 */
   blur?: number;
+  /** default: 0.0; min: 0 */
+  motion_blur?: number;
   shadow?: Shadow;
   /** default: 1.0; min: 0; max: 1 */
   opacity?: number;
   /** default: "top_left" */
   anchor?: "top_left" | "top_center" | "top_right" | "center_left" | "center" | "center_right" | "bottom_left" | "bottom_center" | "bottom_right";
+  /** Horizontal scale multiplier composed with scale; default: 1.0 */
+  scale_x?: number;
+  /** Vertical scale multiplier composed with scale; default: 1.0 */
+  scale_y?: number;
+  /** Normalized horizontal transform pivot (0 = left, 1 = right); default: 0.5 */
+  pivot_x?: number;
+  /** Normalized vertical transform pivot (0 = top, 1 = bottom); default: 0.5 */
+  pivot_y?: number;
   /** default: 0.0 */
   skew_x?: number;
   /** default: 0.0 */
@@ -254,7 +315,18 @@ export interface BaseLayer {
   vignette?: number;
   /** 45-degree halftone dot screen intensity; default: 0.0; min: 0 */
   halftone?: number;
+  wave_warp?: WaveWarp;
   echo?: Echo;
+  /** default: "screen" */
+  space?: "screen" | "world";
+  depth_slot?: "backdrop" | "far" | "mid" | "subject" | "foreground";
+  depth_z?: number;
+  /** Rigidity-masked procedural UV warp (v1.2) */
+  uv_warp?: Record<string, unknown>;
+  /** Half-res 2D normal & emission relighting (v1.2) */
+  relight?: Record<string, unknown>;
+  /** default: "fine" */
+  grain_mode?: "fine" | "film";
 }
 
 export interface ContainerLayer extends BaseLayer {
@@ -273,6 +345,8 @@ export interface ContainerLayer extends BaseLayer {
   rotation?: number;
   /** If true, children are clipped to container bounds and radius (overflow: hidden); default: false */
   clip?: boolean;
+  /** Soften the clip mask edge by this many pixels (requires clip=true); default: 0.0; min: 0 */
+  clip_feather?: number;
   /** If true, container opacity multiplies into children; default: false */
   cascade_opacity?: boolean;
   /** global = canvas time; local = relative to container start_sec; series = sequential children; default: "global" */
@@ -321,6 +395,7 @@ export interface CircleLayer extends BaseLayer {
   cy?: number;
   r: number;
   color: HexColor;
+  gradient?: LinearGradient;
   border_color?: HexColor;
   /** default: 0.0 */
   border_width?: number;
@@ -350,7 +425,7 @@ export interface TextLayer extends BaseLayer {
   letter_spacing?: number;
   font_family?: string;
   /** default: "normal" */
-  font_weight?: "normal" | "bold";
+  font_weight?: "thin" | "extralight" | "light" | "normal" | "medium" | "semibold" | "bold" | "extrabold" | "black" | number;
   /** default: "left" */
   text_align?: "left" | "center" | "right" | "start" | "end";
   /** Text layout direction for RTL/BiDi shaping (Arabic, Hebrew); default: "auto" */
@@ -361,6 +436,7 @@ export interface TextLayer extends BaseLayer {
   outline?: Record<string, unknown>;
   /** Scale factor for font_size and line_height; default: 1.0 */
   scale?: number;
+  text_animator?: TextAnimator;
   /** Text wrapping max width (px); recommended inside containers */
   max_width?: number;
 }
@@ -421,8 +497,18 @@ export interface VideoLayer extends BaseLayer {
   trim_start_sec?: number;
   /** Video trim end point (seconds, optional); min: 0 */
   trim_end_sec?: number;
-  /** Video and audio playback speed (1.0 = normal); default: 1.0 */
+  /** Video playback speed (1.0 = normal, negative = reverse); default: 1.0 */
   playback_rate?: number;
+  /** Loop the trimmed video segment; default: false */
+  loop_video?: boolean;
+  /** Alias for loop_video; default: false */
+  loop?: boolean;
+  /** Normalized horizontal focal point for cover cropping; default: 0.5; min: 0; max: 1 */
+  focal_x?: number;
+  /** Normalized vertical focal point for cover cropping; default: 0.5; min: 0; max: 1 */
+  focal_y?: number;
+  /** Luma key threshold (0 - 1); black pixels become transparent; min: 0; max: 1 */
+  luma_key?: number;
   /** Audio volume of video clip (0.0 - 1.0); default: 1.0; min: 0; max: 1 */
   volume?: number;
   /** Mute audio from video clip; default: false */
@@ -475,6 +561,10 @@ export interface LottieLayer extends BaseLayer {
   loop_animation?: boolean;
   /** default: 1.0 */
   speed?: number;
+  /** Optional normalized animation progress (0.0..1.0) overriding time_sec * speed; min: 0; max: 1 */
+  progress?: number;
+  /** Map of Lottie slot ID (sid), shape name (nm), or hex color (#rrggbb/#rgb) to replacement hex color */
+  color_overrides?: Record<string, unknown>;
   /** default: 0.0 */
   rotation?: number;
   /** default: 1.0 */
@@ -627,4 +717,6 @@ export interface RustrenScene {
   audio?: AudioTrack[];
   /** Back-to-front z-order; root layers use absolute canvas coordinates */
   layers: Layer[];
+  /** Opt-in v1.2 2.5D scalar virtual camera */
+  world?: Record<string, unknown>;
 }

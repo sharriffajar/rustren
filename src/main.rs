@@ -1,4 +1,15 @@
-#[cfg(any(feature = "pro", test))]
+// Design-level clippy lints intentionally allowed (renderer entry points take many
+// parameters, scene/schema types are large by design, and `chunks_exact` on RGBA
+// buffers is clearer than `as_chunks` for the minimum supported toolchain).
+#![allow(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::result_large_err,
+    clippy::large_enum_variant,
+    clippy::needless_range_loop,
+    clippy::chunks_exact_to_as_chunks
+)]
+
 mod actions;
 mod animation;
 mod assets;
@@ -11,15 +22,15 @@ mod examples_cmd;
 mod fix;
 mod ir;
 mod lint;
-#[cfg(feature = "pro")]
 mod mcp;
+mod qa;
 mod renderer;
 mod schema;
 mod security;
-#[cfg(feature = "pro")]
+#[cfg(feature = "server")]
 mod server;
 mod source_map;
-#[cfg(feature = "pro")]
+#[cfg(feature = "server")]
 mod studio;
 
 pub use lint::collect_lint_warnings;
@@ -58,18 +69,24 @@ enum Commands {
         /// Directory for caching downloaded assets
         #[arg(long, default_value = ".rustren_cache")]
         cache_dir: PathBuf,
-        /// Constant Rate Factor for libx264 (0-51, lower is higher quality)
-        #[arg(long, default_value_t = 18, value_parser = clap::value_parser!(u8).range(0..=51))]
-        crf: u8,
-        /// libx264 encoding preset (ultrafast..veryslow)
-        #[arg(long, default_value = "medium")]
-        preset: String,
+        /// Constant Rate Factor for libx264 (0-51, lower is higher quality; defaults to 18, or 28 with --draft)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=51))]
+        crf: Option<u8>,
+        /// libx264 encoding preset (ultrafast..veryslow; defaults to "medium", or "ultrafast" with --draft)
+        #[arg(long)]
+        preset: Option<String>,
+        /// Fast 480p / <=12fps preview mode (defaults to crf=28, preset=ultrafast unless explicitly overridden)
+        #[arg(long, default_value_t = false)]
+        draft: bool,
         /// Print per-layer timing and cache hit/miss stats after render
         #[arg(long, default_value_t = false)]
         profile: bool,
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]
         composition: Option<String>,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
         /// Emit a machine-readable JSON summary (progress moves to stderr)
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
@@ -122,6 +139,9 @@ enum Commands {
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]
         composition: Option<String>,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
         /// Emit a machine-readable JSON summary (progress moves to stderr)
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
@@ -160,7 +180,7 @@ enum Commands {
         error_format: ErrorFormat,
     },
     /// Start the HTTP render service and job queue (Phase 3 VPS API)
-    #[cfg(feature = "pro")]
+    #[cfg(feature = "server")]
     Serve {
         /// Bind address
         #[arg(long, default_value = "0.0.0.0")]
@@ -240,12 +260,23 @@ enum Commands {
         /// Directory for caching downloaded assets
         #[arg(long, default_value = ".rustren_cache")]
         cache_dir: PathBuf,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
         /// Emit a machine-readable JSON summary (progress moves to stderr)
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
     },
+    /// Audit a rendered MP4 video for visual & audio defects (black frames, frozen frames, EBU R128 loudness)
+    Qa {
+        /// Path to the rendered MP4/WebM video file
+        video: PathBuf,
+        /// Emit machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+    },
     /// Launch browser-based live studio UI with interactive timeline, scrubber and preview
-    #[cfg(feature = "pro")]
+    #[cfg(feature = "server")]
     Studio {
         /// Optional path to scene file (JSON or HTML) to open in studio
         input: Option<PathBuf>,
@@ -260,7 +291,7 @@ enum Commands {
         cache_dir: PathBuf,
     },
     /// Alias for Studio: preview a scene file in browser with live scrubber
-    #[cfg(feature = "pro")]
+    #[cfg(feature = "server")]
     Preview {
         /// Path to scene file (JSON or HTML) to preview
         input: PathBuf,
@@ -275,7 +306,6 @@ enum Commands {
         cache_dir: PathBuf,
     },
     /// Start MCP (Model Context Protocol) stdio JSON-RPC server for AI agents
-    #[cfg(feature = "pro")]
     Mcp {
         /// Path to the scene JSON file to inspect/edit
         input: PathBuf,
@@ -395,6 +425,15 @@ fn gate_error_message(input: &Path, e: &anyhow::Error) -> String {
 }
 
 fn main() -> Result<()> {
+    if std::env::var_os("RAYON_NUM_THREADS").is_none() {
+        let cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        let (rayon_threads, _) = encoder::compute_vcpu_partition(cpus);
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(rayon_threads)
+            .build_global();
+    }
     let cli = Cli::parse();
 
     match cli.command {
@@ -572,8 +611,10 @@ fn main() -> Result<()> {
             cache_dir,
             crf,
             preset,
+            draft,
             profile,
             composition,
+            max_video_cache_mb,
             error_format,
         } => {
             require_input(&input, &error_format);
@@ -593,14 +634,21 @@ fn main() -> Result<()> {
             {
                 fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
+            let crf = crf.unwrap_or(if draft { 28 } else { 18 });
+            let preset =
+                preset.unwrap_or_else(|| if draft { "ultrafast" } else { "medium" }.to_string());
+            if draft {
+                scene.apply_draft_preview(480, 12);
+            }
             if let Err(e) = capabilities::validate_scene_capabilities(scene) {
                 fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
 
             // Catch missing local assets before the (expensive) render starts,
-            // instead of after ffmpeg has been spawned. Paths are resolved the
-            // same way the asset loader resolves them (relative to the cwd).
-            if let Some(warning) = lint::check_local_assets(scene, None).first() {
+            // instead of after ffmpeg has been spawned. Paths resolve exactly
+            // the way the asset loader resolves them: relative to the scene
+            // file first, then the working directory.
+            if let Some(warning) = lint::check_local_assets(scene, input.parent()).first() {
                 fail(&error_format, "missing_asset", &warning.message, 1);
             }
 
@@ -626,13 +674,17 @@ fn main() -> Result<()> {
                 ),
             }
 
-            if let Err(e) = render_scene_to_file_with_profile(
+            let video_cache_bytes =
+                max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+            if let Err(e) = render_scene_to_file_with_budget(
                 scene,
                 &output,
                 Path::new(&cache_dir),
+                input.parent(),
                 crf,
                 &preset,
                 profile,
+                video_cache_bytes,
             ) {
                 fail(&error_format, "render_failed", &format!("{e:#}"), 1);
             }
@@ -667,6 +719,7 @@ fn main() -> Result<()> {
             cols,
             cache_dir,
             composition,
+            max_video_cache_mb,
             error_format,
         } => {
             require_input(&input, &error_format);
@@ -689,7 +742,15 @@ fn main() -> Result<()> {
             if let Err(e) = capabilities::validate_scene_capabilities(scene) {
                 fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
-            let assets = match AssetStore::load_for_scene(scene, Path::new(&cache_dir)) {
+            let base_dir = input.parent();
+            let video_cache_bytes =
+                max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+            let assets = match AssetStore::load_for_scene_with_budget(
+                scene,
+                Path::new(&cache_dir),
+                base_dir,
+                video_cache_bytes,
+            ) {
                 Ok(a) => a,
                 Err(e) => fail(&error_format, "missing_asset", &format!("{e:#}"), 1),
             };
@@ -742,7 +803,12 @@ fn main() -> Result<()> {
             if let Err(e) = capabilities::validate_scene_capabilities(scene) {
                 fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
-            let assets = match AssetStore::load_for_scene(scene, Path::new(&cache_dir)) {
+            let base_dir = input.parent();
+            let assets = match AssetStore::load_for_scene_with_base(
+                scene,
+                Path::new(&cache_dir),
+                base_dir,
+            ) {
                 Ok(a) => a,
                 Err(e) => fail(&error_format, "missing_asset", &format!("{e:#}"), 1),
             };
@@ -768,7 +834,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&layout).unwrap());
             }
         }
-        #[cfg(feature = "pro")]
+        #[cfg(feature = "server")]
         Commands::Serve {
             host,
             port,
@@ -816,6 +882,12 @@ fn main() -> Result<()> {
         } => {
             run_watch(&input, t, &output, &cache_dir, composition.as_deref())?;
         }
+        Commands::Qa { video, json } => {
+            let report = qa::run_qa(&video, json)?;
+            if report.verdict == "FAIL" {
+                std::process::exit(1);
+            }
+        }
         Commands::Diff {
             baseline,
             current,
@@ -823,19 +895,23 @@ fn main() -> Result<()> {
             threshold,
             out,
             cache_dir,
+            max_video_cache_mb,
             error_format,
         } => {
             check_json_unknown_fields(&baseline, &error_format);
             check_json_unknown_fields(&current, &error_format);
             require_input(&baseline, &error_format);
             require_input(&current, &error_format);
-            match run_diff(
+            let video_cache_bytes =
+                max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+            match run_diff_with_budget(
                 &baseline,
                 &current,
                 t,
                 threshold,
                 out.as_deref(),
                 &cache_dir,
+                video_cache_bytes,
             ) {
                 Ok(report) => {
                     let regressed = report.mae as f32 > threshold;
@@ -881,7 +957,7 @@ fn main() -> Result<()> {
                 Err(e) => fail(&error_format, "diff_failed", &format!("{e:#}"), 1),
             }
         }
-        #[cfg(feature = "pro")]
+        #[cfg(feature = "server")]
         Commands::Studio {
             input,
             host,
@@ -898,7 +974,7 @@ fn main() -> Result<()> {
                 &cache_dir,
             ))?;
         }
-        #[cfg(feature = "pro")]
+        #[cfg(feature = "server")]
         Commands::Preview {
             input,
             host,
@@ -910,7 +986,6 @@ fn main() -> Result<()> {
                 .build()?;
             rt.block_on(studio::run_studio(Some(&input), &host, port, &cache_dir))?;
         }
-        #[cfg(feature = "pro")]
         Commands::Mcp { input } => {
             mcp::run_mcp_server(&input)?;
         }
@@ -1075,7 +1150,7 @@ fn collect_video_audio_tracks(
 }
 
 pub fn render_scene_to_file(scene: &Scene, output: &Path, cache_dir: &Path) -> Result<()> {
-    render_scene_to_file_with_options(scene, output, cache_dir, 18, "medium")
+    render_scene_to_file_with_base(scene, output, cache_dir, None, 18, "medium", false)
 }
 
 pub fn render_scene_to_file_with_options(
@@ -1085,7 +1160,7 @@ pub fn render_scene_to_file_with_options(
     crf: u8,
     preset: &str,
 ) -> Result<()> {
-    render_scene_to_file_with_profile(scene, output, cache_dir, crf, preset, false)
+    render_scene_to_file_with_base(scene, output, cache_dir, None, crf, preset, false)
 }
 
 pub fn render_scene_to_file_with_profile(
@@ -1096,12 +1171,44 @@ pub fn render_scene_to_file_with_profile(
     preset: &str,
     profile: bool,
 ) -> Result<()> {
+    render_scene_to_file_with_base(scene, output, cache_dir, None, crf, preset, profile)
+}
+
+/// Render a scene whose assets resolve against `base_dir` (the scene file's
+/// directory) first, then the working directory.
+#[allow(clippy::too_many_arguments)]
+pub fn render_scene_to_file_with_base(
+    scene: &Scene,
+    output: &Path,
+    cache_dir: &Path,
+    base_dir: Option<&Path>,
+    crf: u8,
+    preset: &str,
+    profile: bool,
+) -> Result<()> {
+    render_scene_to_file_with_budget(
+        scene, output, cache_dir, base_dir, crf, preset, profile, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_scene_to_file_with_budget(
+    scene: &Scene,
+    output: &Path,
+    cache_dir: &Path,
+    base_dir: Option<&Path>,
+    crf: u8,
+    preset: &str,
+    profile: bool,
+    max_video_cache_bytes: Option<usize>,
+) -> Result<()> {
     if profile {
         renderer::reset_cache_stats();
     } else {
         renderer::clear_render_caches();
     }
-    let assets = AssetStore::load_for_scene(scene, cache_dir)?;
+    let mut assets =
+        AssetStore::load_for_scene_with_budget(scene, cache_dir, base_dir, max_video_cache_bytes)?;
     let mut audio_tracks: Vec<_> = scene
         .audio
         .iter()
@@ -1152,6 +1259,10 @@ pub fn render_scene_to_file_with_profile(
 
     let mut render_err: Option<anyhow::Error> = None;
     'batches: for batch_start in (0..total_frames).step_by(batch_size as usize) {
+        if assets.images.len() > 8 {
+            let batch_start_sec = batch_start as f32 / scene.canvas.fps as f32;
+            assets.evict_images_before(scene, batch_start_sec - 0.5);
+        }
         let batch_end = (batch_start + batch_size).min(total_frames);
         let mut batch_sigs: Vec<(u32, Option<u64>)> =
             Vec::with_capacity((batch_end - batch_start) as usize);
@@ -1284,7 +1395,7 @@ pub fn render_scene_to_file_with_profile(
             pct(dedup_hits, dedup_misses)
         );
         let mut ranked: Vec<(usize, u64)> = total_layer_ns.into_iter().enumerate().collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1));
+        ranked.sort_by_key(|b| std::cmp::Reverse(b.1));
         println!("top root layers (cumulative CPU time across {total_frames} frames):");
         for (idx, ns) in ranked.into_iter().filter(|(_, ns)| *ns > 0).take(10) {
             let name = scene.layers[idx].name.as_deref().unwrap_or("(unnamed)");
@@ -1308,7 +1419,62 @@ pub(crate) fn premul_to_rgba_image(w: u32, h: u32, mut data: Vec<u8>) -> Result<
         .ok_or_else(|| anyhow::anyhow!("Failed to construct RGBA image {w}x{h}"))
 }
 
-fn render_snapshots(
+pub(crate) fn render_snapshots_to_png_bytes(
+    scene: &Scene,
+    assets: &AssetStore,
+    times: &[f32],
+    sheet: bool,
+    cols_opt: Option<u32>,
+) -> Result<Vec<u8>> {
+    let w = scene.canvas.width;
+    let h = scene.canvas.height;
+    let frames: Vec<(f32, image::RgbaImage)> = times
+        .par_iter()
+        .map(|&ts| {
+            let raw = renderer::render_frame_at_time(scene, assets, ts)?;
+            Ok((ts, premul_to_rgba_image(w, h, raw)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let img = if !sheet && frames.len() == 1 {
+        frames.into_iter().next().unwrap().1
+    } else {
+        let count = frames.len() as u32;
+        let cols = cols_opt.unwrap_or_else(|| count.min(4)).max(1);
+        let rows = count.div_ceil(cols);
+        let max_thumb_w = 640u32;
+        let (tw, th) = if w > max_thumb_w {
+            let scale = max_thumb_w as f32 / w as f32;
+            (max_thumb_w, ((h as f32) * scale).round().max(1.0) as u32)
+        } else {
+            (w, h)
+        };
+        let pad = 16u32;
+        let sheet_w = cols * tw + (cols + 1) * pad;
+        let sheet_h = rows * th + (rows + 1) * pad;
+        let mut canvas =
+            image::RgbaImage::from_pixel(sheet_w, sheet_h, image::Rgba([24, 24, 24, 255]));
+        for (idx, (_, frame_img)) in frames.into_iter().enumerate() {
+            let col = (idx as u32) % cols;
+            let row = (idx as u32) / cols;
+            let thumb = if tw != w || th != h {
+                image::imageops::resize(&frame_img, tw, th, image::imageops::FilterType::Triangle)
+            } else {
+                frame_img
+            };
+            let ox = pad + col * (tw + pad);
+            let oy = pad + row * (th + pad);
+            image::imageops::overlay(&mut canvas, &thumb, ox as i64, oy as i64);
+        }
+        canvas
+    };
+
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img).write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+pub(crate) fn render_snapshots(
     scene: &Scene,
     assets: &AssetStore,
     times: &[f32],
@@ -1418,7 +1584,7 @@ fn render_preview_once(
         scene.apply_profile(comp_name)?;
     }
     capabilities::validate_scene_capabilities(scene)?;
-    let assets = AssetStore::load_for_scene(scene, cache_dir)?;
+    let assets = AssetStore::load_for_scene_with_base(scene, cache_dir, input.parent())?;
     let rgba = renderer::render_frame_at_time(scene, &assets, t)?;
     let img = premul_to_rgba_image(scene.canvas.width, scene.canvas.height, rgba)?;
     if let Some(parent) = output.parent()
@@ -1501,26 +1667,49 @@ struct DiffReport {
     changed_pct: f64,
 }
 
-fn run_diff(
+#[allow(dead_code)]
+pub(crate) fn run_diff(
+    baseline: &Path,
+    current: &Path,
+    t: f32,
+    threshold: f32,
+    out: Option<&Path>,
+    cache_dir: &Path,
+) -> Result<DiffReport> {
+    run_diff_with_budget(baseline, current, t, threshold, out, cache_dir, None)
+}
+
+pub(crate) fn run_diff_with_budget(
     baseline: &Path,
     current: &Path,
     t: f32,
     _threshold: f32,
     out: Option<&Path>,
     cache_dir: &Path,
+    max_video_cache_bytes: Option<usize>,
 ) -> Result<DiffReport> {
     let base_compiler = compilers::detect(baseline)?;
     let base_compiled = base_compiler.compile(baseline)?;
     let scene_base = base_compiled.as_static();
     capabilities::validate_scene_capabilities(scene_base)?;
-    let assets_base = AssetStore::load_for_scene(scene_base, cache_dir)?;
+    let assets_base = AssetStore::load_for_scene_with_budget(
+        scene_base,
+        cache_dir,
+        baseline.parent(),
+        max_video_cache_bytes,
+    )?;
     let rgba_base = renderer::render_frame_at_time(scene_base, &assets_base, t)?;
 
     let curr_compiler = compilers::detect(current)?;
     let curr_compiled = curr_compiler.compile(current)?;
     let scene_curr = curr_compiled.as_static();
     capabilities::validate_scene_capabilities(scene_curr)?;
-    let assets_curr = AssetStore::load_for_scene(scene_curr, cache_dir)?;
+    let assets_curr = AssetStore::load_for_scene_with_budget(
+        scene_curr,
+        cache_dir,
+        current.parent(),
+        max_video_cache_bytes,
+    )?;
     let rgba_curr = renderer::render_frame_at_time(scene_curr, &assets_curr, t)?;
 
     if scene_base.canvas.width != scene_curr.canvas.width

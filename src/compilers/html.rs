@@ -11,7 +11,7 @@
 //! - `<text>`: layer text (x, y, content atau text body, font-size, line-height, letter-spacing, font-family, font-weight, text-align, direction, color, opacity, scale)
 //! - `<image>`: layer image (x, y, width, height, src, fit, opacity, rotation, scale)
 //! - `<svg>`: layer svg (x, y, width, height, src, path-progress, stroke-dashoffset, opacity, rotation)
-//! - `<video>`: layer video (x, y, width, height, src, fit, trim-start, trim-end, playback-rate, volume, muted, opacity, scale)
+//! - `<video>`: layer video (x, y, width, height, src, fit, trim-start, trim-end, playback-rate, loop, focal-x, focal-y, luma-key, volume, muted, opacity, scale)
 //! - `<waveform>`: layer waveform (x, y, width, height, bars, bar-gap, color, seed, speed, opacity, scale)
 //! - `<lottie>`: layer lottie (x, y, width, height, src, loop, speed, opacity, scale)
 //! - `<container>`: layer container (x, y, width, height, layout direction, justify-content, align-items, gap, padding, background, timeline, children)
@@ -128,39 +128,74 @@ fn expand_self_closing_tags(input: &str) -> String {
 
 fn parse_gradient_from_str(s: &str) -> Option<LinearGradientSpec> {
     let s = s.trim();
-    if !s.starts_with("linear-gradient(") || !s.ends_with(')') {
+    let (kind, inner) = if s.starts_with("linear-gradient(") && s.ends_with(')') {
+        (
+            GradientTypeSpec::Linear,
+            s["linear-gradient(".len()..s.len() - 1].trim(),
+        )
+    } else if s.starts_with("radial-gradient(") && s.ends_with(')') {
+        (
+            GradientTypeSpec::Radial,
+            s["radial-gradient(".len()..s.len() - 1].trim(),
+        )
+    } else {
         return None;
-    }
-    let inner = &s["linear-gradient(".len()..s.len() - 1].trim();
+    };
     let parts: Vec<&str> = inner.split(',').map(|p| p.trim()).collect();
     if parts.is_empty() {
         return None;
     }
 
     let mut angle = 0.0f32;
+    let mut cx: Option<f32> = None;
+    let mut cy: Option<f32> = None;
     let mut color_idx = 0;
 
     let first = parts[0];
-    if first.ends_with("deg") {
-        if let Ok(a) = first.trim_end_matches("deg").trim().parse::<f32>() {
-            angle = a;
+    if kind == GradientTypeSpec::Linear {
+        if first.ends_with("deg") {
+            if let Ok(a) = first.trim_end_matches("deg").trim().parse::<f32>() {
+                angle = a;
+                color_idx = 1;
+            }
+        } else if first == "to right" {
+            angle = 0.0;
+            color_idx = 1;
+        } else if first == "to bottom" {
+            angle = 90.0;
+            color_idx = 1;
+        } else if first == "to left" {
+            angle = 180.0;
+            color_idx = 1;
+        } else if first == "to top" {
+            angle = 270.0;
+            color_idx = 1;
+        } else if first == "to bottom right" || first == "to right bottom" {
+            angle = 45.0;
             color_idx = 1;
         }
-    } else if first == "to right" {
-        angle = 0.0;
-        color_idx = 1;
-    } else if first == "to bottom" {
-        angle = 90.0;
-        color_idx = 1;
-    } else if first == "to left" {
-        angle = 180.0;
-        color_idx = 1;
-    } else if first == "to top" {
-        angle = 270.0;
-        color_idx = 1;
-    } else if first == "to bottom right" || first == "to right bottom" {
-        angle = 45.0;
-        color_idx = 1;
+    } else {
+        // Optional radial-gradient shape/position prefix, e.g. "circle", "circle at 30% 30%", "at 40% 60%"
+        let first_lower = first.to_ascii_lowercase();
+        if first_lower.starts_with("circle")
+            || first_lower.starts_with("ellipse")
+            || first_lower.starts_with("at ")
+        {
+            if let Some(at_pos) = first_lower.find("at ") {
+                let coords: Vec<&str> = first_lower[at_pos + 3..].split_whitespace().collect();
+                if let Some(x_tok) = coords.first()
+                    && let Some(pct) = x_tok.strip_suffix('%').and_then(|v| v.parse::<f32>().ok())
+                {
+                    cx = Some(pct / 100.0);
+                }
+                if let Some(y_tok) = coords.get(1)
+                    && let Some(pct) = y_tok.strip_suffix('%').and_then(|v| v.parse::<f32>().ok())
+                {
+                    cy = Some(pct / 100.0);
+                }
+            }
+            color_idx = 1;
+        }
     }
 
     let color_parts = &parts[color_idx..];
@@ -194,11 +229,16 @@ fn parse_gradient_from_str(s: &str) -> Option<LinearGradientSpec> {
     let to = stops.last().map(|s| s.color.clone());
 
     Some(LinearGradientSpec {
-        kind: GradientTypeSpec::Linear,
+        kind,
         from,
         to,
         stops,
         angle,
+        cx,
+        cy,
+        fx: cx,
+        fy: cy,
+        r: None,
     })
 }
 
@@ -329,11 +369,8 @@ fn parse_dash_array(val: Option<&str>) -> Option<Vec<f32>> {
 }
 
 fn parse_font_weight(val: Option<&str>) -> FontWeightSpec {
-    match val {
-        Some("bold") | Some("semibold") | Some("600") | Some("650") | Some("700") | Some("800")
-        | Some("900") => FontWeightSpec::Bold,
-        _ => FontWeightSpec::Normal,
-    }
+    val.and_then(FontWeightSpec::from_str_loose)
+        .unwrap_or(FontWeightSpec::Normal)
 }
 
 fn parse_easing_attr(val: Option<&str>) -> Easing {
@@ -581,7 +618,44 @@ pub fn parse_html_scene(html_content: &str) -> Result<Scene> {
 }
 
 pub fn parse_html_scene_with_base(html_content: &str, base_dir: Option<&Path>) -> Result<Scene> {
-    parse_html_scene_internal(html_content, base_dir, 0, &HashMap::new())
+    // `data-composition-variables` declares defaults for `{{name}}` placeholders.
+    // Studio applies user overrides before parsing; the plain CLI compiles with
+    // the declared defaults so the same file validates and renders everywhere.
+    let with_defaults = apply_composition_defaults(html_content);
+    let content = with_defaults.as_deref().unwrap_or(html_content);
+    parse_html_scene_internal(content, base_dir, 0, &HashMap::new())
+}
+
+/// Substitute `data-composition-variables` defaults into the source. Returns
+/// `None` when the document declares no variables, so the input is untouched.
+fn apply_composition_defaults(html_content: &str) -> Option<String> {
+    let document = Html::parse_document(html_content);
+    let sel = Selector::parse("html[data-composition-variables]").ok()?;
+    let attr = document
+        .select(&sel)
+        .next()
+        .and_then(|el| el.value().attr("data-composition-variables"))?;
+    let vars_json: Vec<serde_json::Value> = serde_json::from_str(attr).ok()?;
+    let mut vars = HashMap::new();
+    for dv in &vars_json {
+        let Some(id) = dv.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(default) = dv.get("default") else {
+            continue;
+        };
+        let value = match default {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Number(n) => n.to_string(),
+            serde_json::Value::Bool(b) => b.to_string(),
+            other => other.to_string(),
+        };
+        vars.insert(id.to_string(), value);
+    }
+    if vars.is_empty() {
+        return None;
+    }
+    Some(substitute_variables(html_content, &vars))
 }
 
 fn parse_html_scene_internal(
@@ -622,6 +696,25 @@ fn parse_html_scene_internal(
                 hint
             )
         })?;
+
+    // Reject any orphan <path> element that lacks an <svg> ancestor
+    let path_sel = Selector::parse("path").unwrap();
+    for path_elem in root_elem.select(&path_sel) {
+        let has_svg_ancestor = path_elem
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .any(|anc| anc.value().name().eq_ignore_ascii_case("svg"));
+        if !has_svg_ancestor {
+            let parent_name = path_elem
+                .parent()
+                .and_then(ElementRef::wrap)
+                .map(|p| p.value().name().to_string())
+                .unwrap_or_else(|| "root".to_string());
+            return Err(anyhow::anyhow!(
+                "HTML: orphan <path> element inside <{parent_name}> is not allowed — <path> must be inside an <svg viewBox=\"...\"> element"
+            ));
+        }
+    }
 
     // 1. Canvas
     let width = get_attr_f32(&root_elem, "width").unwrap_or(1280.0) as u32;
@@ -739,6 +832,7 @@ fn parse_html_scene_internal(
     Ok(Scene {
         schema_version,
         canvas,
+        world: None,
         profiles,
         fonts,
         audio,
@@ -835,9 +929,17 @@ fn parse_children_layers(
                     &child_vars,
                 )
                 .with_context(|| format!("in <include src=\"{}\">", src))?;
+                let inc_pos = get_attr_str(&el, "position");
+                let inc_has_xy =
+                    get_attr_str(&el, "x").is_some() || get_attr_str(&el, "y").is_some();
                 for mut layer in inc_scene.layers {
-                    if is_inside_container && get_attr_str(&el, "position").is_none() {
-                        layer.position = PositionSpec::Relative;
+                    if is_inside_container {
+                        match inc_pos.as_deref() {
+                            Some("absolute") => layer.position = PositionSpec::Absolute,
+                            Some("relative") => layer.position = PositionSpec::Relative,
+                            _ if inc_has_xy => layer.position = PositionSpec::Absolute,
+                            _ => {}
+                        }
                     }
                     layers.push(layer);
                 }
@@ -882,8 +984,13 @@ struct CommonLayerMeta {
     margin_left: Option<f32>,
     blend_mode: BlendModeSpec,
     blur: f32,
+    motion_blur: f32,
     shadow: Option<ShadowSpec>,
     anchor: AnchorSpec,
+    scale_x: f32,
+    scale_y: f32,
+    pivot_x: f32,
+    pivot_y: f32,
     skew_x: f32,
     skew_y: f32,
     rotate_x: f32,
@@ -892,8 +999,10 @@ struct CommonLayerMeta {
     backface_visible: bool,
     z_index: f32,
     grain: f32,
+    grain_mode: crate::schema::GrainMode,
     vignette: f32,
     halftone: f32,
+    wave_warp: Option<WaveWarpSpec>,
     track_matte: TrackMatteMode,
     matte_layer: Option<Box<Layer>>,
     echo: Option<EchoSpec>,
@@ -903,6 +1012,11 @@ impl CommonLayerMeta {
     fn into_layer(self, kind: LayerKind, animations: Vec<Animation>) -> Layer {
         Layer {
             name: self.name,
+            space: crate::schema::LayerSpace::Screen,
+            depth_slot: None,
+            depth_z: None,
+            uv_warp: None,
+            relight: None,
             start_sec: self.start_sec,
             end_sec: self.end_sec,
             duration_secs: self.duration_secs,
@@ -916,8 +1030,13 @@ impl CommonLayerMeta {
             margin_left: self.margin_left,
             blend_mode: self.blend_mode,
             blur: self.blur,
+            motion_blur: self.motion_blur,
             shadow: self.shadow,
             anchor: self.anchor,
+            scale_x: self.scale_x,
+            scale_y: self.scale_y,
+            pivot_x: self.pivot_x,
+            pivot_y: self.pivot_y,
             skew_x: self.skew_x,
             skew_y: self.skew_y,
             rotate_x: self.rotate_x,
@@ -926,8 +1045,10 @@ impl CommonLayerMeta {
             backface_visible: self.backface_visible,
             z_index: self.z_index,
             grain: self.grain,
+            grain_mode: self.grain_mode,
             vignette: self.vignette,
             halftone: self.halftone,
+            wave_warp: self.wave_warp,
             track_matte: self.track_matte,
             matte_layer: self.matte_layer,
             echo: self.echo,
@@ -1001,6 +1122,18 @@ fn parse_common_layer_meta(
     };
 
     let anchor = parse_anchor(get_attr_str(elem, "anchor").as_deref());
+    let scale_x = get_attr_f32(elem, "scale-x")
+        .or_else(|| get_attr_f32(elem, "scale_x"))
+        .unwrap_or(1.0);
+    let scale_y = get_attr_f32(elem, "scale-y")
+        .or_else(|| get_attr_f32(elem, "scale_y"))
+        .unwrap_or(1.0);
+    let pivot_x = get_attr_f32(elem, "pivot-x")
+        .or_else(|| get_attr_f32(elem, "pivot_x"))
+        .unwrap_or(0.5);
+    let pivot_y = get_attr_f32(elem, "pivot-y")
+        .or_else(|| get_attr_f32(elem, "pivot_y"))
+        .unwrap_or(0.5);
     let skew_x = get_attr_f32(elem, "skew-x")
         .or_else(|| get_attr_f32(elem, "skew_x"))
         .unwrap_or(0.0);
@@ -1014,6 +1147,15 @@ fn parse_common_layer_meta(
             decay: get_attr_f32(elem, "echo-decay")
                 .or_else(|| get_attr_f32(elem, "echo_decay"))
                 .unwrap_or(0.65),
+            tint_colors: get_attr_str(elem, "echo-colors")
+                .or_else(|| get_attr_str(elem, "echo_colors"))
+                .map(|s| {
+                    s.split(',')
+                        .map(|c| c.trim().to_string())
+                        .filter(|c| !c.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default(),
         });
     let track_matte = match get_attr_str(elem, "track-matte")
         .or_else(|| get_attr_str(elem, "track_matte"))
@@ -1058,8 +1200,21 @@ fn parse_common_layer_meta(
         .or_else(|| get_attr_f32(elem, "z"))
         .unwrap_or(0.0);
     let grain = get_attr_f32(elem, "grain").unwrap_or(0.0);
+    let grain_mode = match get_attr_str(elem, "grain-mode")
+        .or_else(|| get_attr_str(elem, "grain_mode"))
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("film") => crate::schema::GrainMode::Film,
+        _ => crate::schema::GrainMode::Fine,
+    };
     let vignette = get_attr_f32(elem, "vignette").unwrap_or(0.0);
     let halftone = get_attr_f32(elem, "halftone").unwrap_or(0.0);
+    let motion_blur = get_attr_f32(elem, "motion-blur")
+        .or_else(|| get_attr_f32(elem, "motion_blur"))
+        .unwrap_or(0.0)
+        .max(0.0);
 
     Ok(CommonLayerMeta {
         name,
@@ -1076,8 +1231,13 @@ fn parse_common_layer_meta(
         margin_left,
         blend_mode,
         blur,
+        motion_blur,
         shadow,
         anchor,
+        scale_x,
+        scale_y,
+        pivot_x,
+        pivot_y,
         skew_x,
         skew_y,
         rotate_x,
@@ -1086,11 +1246,53 @@ fn parse_common_layer_meta(
         backface_visible,
         z_index,
         grain,
+        grain_mode,
         vignette,
         halftone,
+        wave_warp: parse_wave_warp(elem),
         track_matte,
         matte_layer,
         echo,
+    })
+}
+
+fn parse_wave_warp(elem: &ElementRef) -> Option<WaveWarpSpec> {
+    let amplitude = get_attr_f32(elem, "wave-warp-amplitude")?;
+    let wavelength = get_attr_f32(elem, "wave-warp-wavelength").unwrap_or(80.0);
+    if wavelength <= 0.0 {
+        return None;
+    }
+    let axis = match get_attr_str(elem, "wave-warp-axis").as_deref() {
+        Some("y") => WaveAxisSpec::Y,
+        Some("stretch_x") | Some("stretch-x") => WaveAxisSpec::StretchX,
+        Some("stretch_y") | Some("stretch-y") => WaveAxisSpec::StretchY,
+        _ => WaveAxisSpec::X,
+    };
+    Some(WaveWarpSpec {
+        amplitude,
+        wavelength,
+        speed: get_attr_f32(elem, "wave-warp-speed").unwrap_or(0.0),
+        phase: get_attr_f32(elem, "wave-warp-phase").unwrap_or(0.0),
+        axis,
+    })
+}
+
+fn parse_text_animator(elem: &ElementRef) -> Option<TextAnimatorSpec> {
+    let mode = match get_attr_str(elem, "text-animator").as_deref() {
+        Some("word") => TextAnimatorModeSpec::Word,
+        Some(_) => TextAnimatorModeSpec::Char,
+        None => return None,
+    };
+    Some(TextAnimatorSpec {
+        mode,
+        start_sec: get_attr_f32(elem, "text-animator-start").unwrap_or(0.0),
+        stagger_secs: get_attr_f32(elem, "text-animator-stagger").unwrap_or(0.05),
+        duration_secs: get_attr_f32(elem, "text-animator-duration").unwrap_or(0.4),
+        y_offset: get_attr_f32(elem, "text-animator-y-offset").unwrap_or(0.0),
+        x_offset: get_attr_f32(elem, "text-animator-x-offset").unwrap_or(0.0),
+        opacity_from: get_attr_f32(elem, "text-animator-opacity-from").unwrap_or(1.0),
+        scale_from: get_attr_f32(elem, "text-animator-scale-from").unwrap_or(1.0),
+        easing: parse_easing_attr(get_attr_str(elem, "text-animator-easing").as_deref()),
     })
 }
 
@@ -1220,6 +1422,7 @@ fn try_parse_animated_svg_layers(
                 rotation: 0.0,
                 scale: 1.0,
                 clip: false,
+                clip_feather: 0.0,
                 cascade_opacity: false,
                 timeline: TimelineMode::Global,
                 stagger_secs: 0.0,
@@ -1266,7 +1469,10 @@ fn parse_layer_element(
             let mut gradient =
                 get_attr_str(elem, "gradient").and_then(|g| parse_gradient_from_str(&g));
             let color = match raw_color {
-                Some(c) if c.trim().starts_with("linear-gradient(") => {
+                Some(c)
+                    if c.trim().starts_with("linear-gradient(")
+                        || c.trim().starts_with("radial-gradient(") =>
+                {
                     gradient = parse_gradient_from_str(&c);
                     "#000000".to_string()
                 }
@@ -1307,10 +1513,22 @@ fn parse_layer_element(
             let r = get_attr_f32(elem, "r")
                 .or_else(|| get_attr_f32(elem, "radius"))
                 .unwrap_or(50.0);
-            let color = get_attr_str(elem, "color")
+            let raw_color = get_attr_str(elem, "color")
                 .or_else(|| get_attr_str(elem, "fill"))
-                .or_else(|| get_attr_str(elem, "background"))
-                .unwrap_or_else(|| "#FFFFFF".to_string());
+                .or_else(|| get_attr_str(elem, "background"));
+            let mut gradient =
+                get_attr_str(elem, "gradient").and_then(|g| parse_gradient_from_str(&g));
+            let color = match raw_color {
+                Some(c)
+                    if c.trim().starts_with("linear-gradient(")
+                        || c.trim().starts_with("radial-gradient(") =>
+                {
+                    gradient = parse_gradient_from_str(&c);
+                    "#FFFFFF".to_string()
+                }
+                Some(c) => c,
+                None => "#FFFFFF".to_string(),
+            };
             let (border_color, border_width) = resolve_border_style(elem, true);
             let path_progress = get_attr_f32(elem, "path-progress").unwrap_or(1.0);
             let stroke_dashoffset = get_attr_f32(elem, "stroke-dashoffset");
@@ -1322,6 +1540,7 @@ fn parse_layer_element(
                 cy,
                 r,
                 color,
+                gradient,
                 border_color,
                 border_width,
                 path_progress,
@@ -1418,6 +1637,7 @@ fn parse_layer_element(
                 opacity,
                 max_width,
                 scale,
+                text_animator: parse_text_animator(elem),
             }
         }
         "image" | "img" => {
@@ -1493,6 +1713,17 @@ fn parse_layer_element(
             let trim_start_sec = get_attr_f32(elem, "trim-start").unwrap_or(0.0);
             let trim_end_sec = get_attr_f32(elem, "trim-end");
             let playback_rate = get_attr_f32(elem, "playback-rate").unwrap_or(1.0);
+            let loop_video = get_attr_str(elem, "loop")
+                .or_else(|| get_attr_str(elem, "loop-video"))
+                .is_some();
+            let focal_x = get_attr_f32(elem, "focal-x")
+                .or_else(|| get_attr_f32(elem, "focal_x"))
+                .unwrap_or(0.5);
+            let focal_y = get_attr_f32(elem, "focal-y")
+                .or_else(|| get_attr_f32(elem, "focal_y"))
+                .unwrap_or(0.5);
+            let luma_key =
+                get_attr_f32(elem, "luma-key").or_else(|| get_attr_f32(elem, "luma_key"));
             let volume = get_attr_f32(elem, "volume").unwrap_or(1.0);
             let muted = get_attr_str(elem, "muted").is_some();
             let opacity = get_attr_f32(elem, "opacity").unwrap_or(1.0);
@@ -1509,6 +1740,10 @@ fn parse_layer_element(
                 trim_start_sec,
                 trim_end_sec,
                 playback_rate,
+                loop_video,
+                focal_x,
+                focal_y,
+                luma_key,
                 volume,
                 muted,
                 opacity,
@@ -1560,6 +1795,10 @@ fn parse_layer_element(
             }
             let loop_animation = get_attr_str(elem, "loop").is_some();
             let speed = get_attr_f32(elem, "speed").unwrap_or(1.0);
+            let progress = get_attr_f32(elem, "progress");
+            let color_overrides = get_attr_str(elem, "color-overrides")
+                .or_else(|| get_attr_str(elem, "color_overrides"))
+                .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok());
             let opacity = get_attr_f32(elem, "opacity").unwrap_or(1.0);
             let rotation = get_attr_f32(elem, "rotation").unwrap_or(0.0);
             let scale = get_attr_f32(elem, "scale").unwrap_or(1.0);
@@ -1572,6 +1811,8 @@ fn parse_layer_element(
                 src,
                 loop_animation,
                 speed,
+                progress,
+                color_overrides,
                 opacity,
                 rotation,
                 scale,
@@ -1643,7 +1884,10 @@ fn parse_layer_element(
             let mut gradient =
                 get_attr_str(elem, "gradient").and_then(|g| parse_gradient_from_str(&g));
             let background = match raw_bg {
-                Some(bg) if bg.trim().starts_with("linear-gradient(") => {
+                Some(bg)
+                    if bg.trim().starts_with("linear-gradient(")
+                        || bg.trim().starts_with("radial-gradient(") =>
+                {
                     gradient = parse_gradient_from_str(&bg);
                     None
                 }
@@ -1731,7 +1975,159 @@ fn parse_layer_element(
             };
 
             // Parse children (supports <include> inside containers too)
-            let children = parse_children_layers(elem, base_dir, depth, vars, true)?;
+            let mut children = parse_children_layers(elem, base_dir, depth, vars, true)?;
+
+            // Declarative inter-scene transition sugar for timeline="series" containers.
+            // Lowers directly to overlap_secs + standard animations / track_matte with zero renderer changes.
+            if timeline == TimelineMode::Series
+                && let Some(trans) = get_attr_str(elem, "transition")
+            {
+                let trans_name = trans.trim().to_ascii_lowercase();
+                let dur = get_attr_f32(elem, "transition-duration")
+                    .or_else(|| get_attr_f32(elem, "transition_duration"))
+                    .unwrap_or(0.6)
+                    .max(0.01);
+                let ref_w = width.unwrap_or(1920.0);
+                let ref_h = height.unwrap_or(1080.0);
+                let make_anim =
+                    |property: AnimProperty, from: f32, to: f32, easing: Easing| -> Animation {
+                        Animation {
+                            property,
+                            from: AnimValue::Number(from),
+                            to: AnimValue::Number(to),
+                            start_sec: 0.0,
+                            end_sec: dur,
+                            easing,
+                            bezier: None,
+                            spring: None,
+                            keyframes: Vec::new(),
+                            repeat: None,
+                            yoyo: false,
+                            expr: None,
+                        }
+                    };
+                for child in children.iter_mut().skip(1) {
+                    if child.overlap_secs <= 0.0 {
+                        child.overlap_secs = dur;
+                    }
+                    match trans_name.as_str() {
+                        "fade" | "crossfade" => {
+                            if let LayerKind::Container {
+                                cascade_opacity, ..
+                            } = &mut child.kind
+                            {
+                                *cascade_opacity = true;
+                            }
+                            child.animations.push(make_anim(
+                                AnimProperty::Opacity,
+                                0.0,
+                                1.0,
+                                Easing::EaseOut,
+                            ));
+                        }
+                        "pan-up" | "slide-up" => {
+                            child.animations.push(make_anim(
+                                AnimProperty::Y,
+                                ref_h,
+                                0.0,
+                                Easing::EaseInOut,
+                            ));
+                        }
+                        "pan-down" | "slide-down" => {
+                            child.animations.push(make_anim(
+                                AnimProperty::Y,
+                                -ref_h,
+                                0.0,
+                                Easing::EaseInOut,
+                            ));
+                        }
+                        "pan-left" | "slide-left" => {
+                            child.animations.push(make_anim(
+                                AnimProperty::X,
+                                ref_w,
+                                0.0,
+                                Easing::EaseInOut,
+                            ));
+                        }
+                        "pan-right" | "slide-right" => {
+                            child.animations.push(make_anim(
+                                AnimProperty::X,
+                                -ref_w,
+                                0.0,
+                                Easing::EaseInOut,
+                            ));
+                        }
+                        "iris" | "iris-wipe" | "circle-wipe" => {
+                            let max_r = (ref_w * 0.5).hypot(ref_h * 0.5) + 4.0;
+                            let matte_circle = Layer {
+                                name: None,
+                                start_sec: 0.0,
+                                end_sec: None,
+                                duration_secs: None,
+                                overlap_secs: 0.0,
+                                z_index: 0.0,
+                                position: PositionSpec::Absolute,
+                                margin: None,
+                                margin_top: None,
+                                margin_right: None,
+                                margin_bottom: None,
+                                margin_left: None,
+                                flex_grow: None,
+                                anchor: AnchorSpec::TopLeft,
+                                pivot_x: 0.5,
+                                pivot_y: 0.5,
+                                scale_x: 1.0,
+                                scale_y: 1.0,
+                                skew_x: 0.0,
+                                skew_y: 0.0,
+                                rotate_x: 0.0,
+                                rotate_y: 0.0,
+                                perspective: 1000.0,
+                                backface_visible: true,
+                                blend_mode: BlendModeSpec::Normal,
+                                blur: 0.0,
+                                motion_blur: 0.0,
+                                shadow: None,
+                                wave_warp: None,
+                                echo: None,
+                                grain: 0.0,
+                                grain_mode: crate::schema::GrainMode::Fine,
+                                vignette: 0.0,
+                                halftone: 0.0,
+                                track_matte: TrackMatteMode::None,
+                                matte_layer: None,
+                                space: crate::schema::LayerSpace::Screen,
+                                depth_slot: None,
+                                depth_z: None,
+                                uv_warp: None,
+                                relight: None,
+                                kind: LayerKind::Circle {
+                                    cx: ref_w * 0.5,
+                                    cy: ref_h * 0.5,
+                                    r: max_r,
+                                    color: "#FFFFFF".to_string(),
+                                    gradient: None,
+                                    border_color: None,
+                                    border_width: 0.0,
+                                    path_progress: 1.0,
+                                    stroke_dashoffset: None,
+                                    opacity: 1.0,
+                                    scale: 1.0,
+                                },
+                                animations: vec![make_anim(
+                                    AnimProperty::R,
+                                    0.0,
+                                    max_r,
+                                    Easing::EaseInOut,
+                                )],
+                            };
+                            child.track_matte = TrackMatteMode::Alpha;
+                            child.matte_layer = Some(Box::new(matte_circle));
+                        }
+                        _ => {}
+                    }
+                }
+            }
 
             LayerKind::Container {
                 x,
@@ -1748,6 +2144,7 @@ fn parse_layer_element(
                 rotation,
                 scale,
                 clip,
+                clip_feather: get_attr_f32(elem, "clip-feather").unwrap_or(0.0),
                 cascade_opacity,
                 timeline,
                 stagger_secs,
@@ -1857,7 +2254,11 @@ fn parse_animation_elem(a_elem: &ElementRef) -> Result<Animation> {
         "width" | "w" => AnimProperty::Width,
         "height" | "h" => AnimProperty::Height,
         "opacity" => AnimProperty::Opacity,
-        "scale" | "scale_x" | "scale-x" | "scale_y" | "scale-y" => AnimProperty::Scale,
+        "scale" => AnimProperty::Scale,
+        "scale_x" | "scale-x" => AnimProperty::ScaleX,
+        "scale_y" | "scale-y" => AnimProperty::ScaleY,
+        "focal_x" | "focal-x" => AnimProperty::FocalX,
+        "focal_y" | "focal-y" => AnimProperty::FocalY,
         "rotation" => AnimProperty::Rotation,
         "skew_x" | "skew-x" => AnimProperty::SkewX,
         "skew_y" | "skew-y" => AnimProperty::SkewY,
@@ -1872,6 +2273,7 @@ fn parse_animation_elem(a_elem: &ElementRef) -> Result<Animation> {
         "color" | "background" => AnimProperty::Color,
         "border_color" | "border-color" => AnimProperty::BorderColor,
         "path_progress" | "path-progress" => AnimProperty::PathProgress,
+        "progress" => AnimProperty::Progress,
         "stroke_dashoffset" | "stroke-dashoffset" => AnimProperty::StrokeDashoffset,
         "volume" => AnimProperty::Volume,
         _ => AnimProperty::Opacity,
@@ -2219,5 +2621,120 @@ mod tests {
         assert_eq!(*opacity, 0.0);
         assert!(anim_src.contains("M 100 100 L 300 100"));
         assert!(!anim_src.contains("opacity=\"0.0\""));
+    }
+
+    #[test]
+    fn test_html_lottie_progress_color_overrides_and_monolithic_svg_lint() {
+        let html = r##"
+            <scene width="1280" height="720" fps="30" duration="3">
+              <lottie src="hero.json" progress="0.25" color-overrides='{"accent":"#38BDF8","#f00":"#00FF00"}'>
+                <animate prop="progress" from="0.0" to="1.0" start="0.0" end="2.0" />
+              </lottie>
+              <svg width="1280" height="720">
+                <rect x="0" y="0" width="1280" height="2" fill="#334155" />
+                <rect x="0" y="718" width="1280" height="2" fill="#334155" />
+              </svg>
+            </scene>
+        "##;
+        let scene = parse_html_scene(html).unwrap();
+        let LayerKind::Lottie {
+            progress,
+            color_overrides,
+            ..
+        } = &scene.layers[0].kind
+        else {
+            panic!("Expected Lottie layer");
+        };
+        assert_eq!(*progress, Some(0.25));
+        let map = color_overrides.as_ref().expect("color_overrides parsed");
+        assert_eq!(map.get("accent").map(String::as_str), Some("#38BDF8"));
+        assert_eq!(map.get("#f00").map(String::as_str), Some("#00FF00"));
+        assert_eq!(
+            scene.layers[0].animations[0].property,
+            AnimProperty::Progress
+        );
+
+        // Simple 2-rect 1280x720 background SVG must NOT trigger static_monolithic_svg
+        let warnings = crate::lint::collect_lint_warnings_structured(&scene);
+        assert!(!warnings.iter().any(|w| w.code == "static_monolithic_svg"));
+
+        // Complex 12-shape monolithic static SVG MUST trigger static_monolithic_svg with fix_for
+        let many_paths: String = (0..12)
+            .map(|i| format!("<path d=\"M {i} 0 L {i} 10\" />"))
+            .collect();
+        let mono_html = format!(
+            "<scene width=\"1280\" height=\"720\" fps=\"30\" duration=\"3\"><svg width=\"400\" height=\"400\">{many_paths}</svg></scene>"
+        );
+        let mono_scene = parse_html_scene(&mono_html).unwrap();
+        let warnings2 = crate::lint::collect_lint_warnings_structured(&mono_scene);
+        let mono_w = warnings2
+            .iter()
+            .find(|w| w.code == "static_monolithic_svg")
+            .expect("Expected static_monolithic_svg warning");
+        assert!(mono_w.fix.is_some());
+
+        // <rect color="radial-gradient(...)"> must parse gradient just like <circle>
+        let rect_grad_html = r##"
+            <scene width="640" height="360" fps="30" duration="1">
+              <rect x="10" y="20" width="100" height="100" color="radial-gradient(circle at 30% 30%, #FFFFFF, #38BDF8)" />
+            </scene>
+        "##;
+        let rg_scene = parse_html_scene(rect_grad_html).unwrap();
+        let LayerKind::Rect { gradient, .. } = &rg_scene.layers[0].kind else {
+            panic!("Expected Rect layer");
+        };
+        let g = gradient
+            .as_ref()
+            .expect("Expected parsed radial gradient on rect");
+        assert_eq!(g.kind, GradientTypeSpec::Radial);
+        assert_eq!(g.cx, Some(0.3));
+        assert_eq!(g.cy, Some(0.3));
+    }
+
+    #[test]
+    fn test_orphan_path_rejected_and_svg_path_allowed() {
+        // 1. Direct child of <scene> -> error
+        let orphan_scene = r##"
+            <scene width="1280" height="720" fps="30" duration="2">
+              <path d="M 0 0 L 100 100" stroke="#FFFFFF" />
+            </scene>
+        "##;
+        let err1 = parse_html_scene(orphan_scene).unwrap_err().to_string();
+        assert!(
+            err1.contains("<path>") && err1.contains("<svg"),
+            "unexpected err: {err1}"
+        );
+
+        // 2. Nested inside orphan <g> (outside <svg>) -> error
+        let orphan_g = r##"
+            <scene width="1280" height="720" fps="30" duration="2">
+              <g><path d="M 0 0 L 100 100" stroke="#FFFFFF" /></g>
+            </scene>
+        "##;
+        let err2 = parse_html_scene(orphan_g).unwrap_err().to_string();
+        assert!(
+            err2.contains("<path>") && err2.contains("<svg"),
+            "unexpected err: {err2}"
+        );
+
+        // 3. Valid <svg><path .../></svg> -> ok
+        let valid_direct = r##"
+            <scene width="1280" height="720" fps="30" duration="2">
+              <svg width="200" height="200" viewBox="0 0 200 200">
+                <path d="M 0 0 L 100 100" stroke="#FFFFFF" />
+              </svg>
+            </scene>
+        "##;
+        assert!(parse_html_scene(valid_direct).is_ok());
+
+        // 4. Valid <svg><g><path .../></g></svg> -> ok
+        let valid_grouped = r##"
+            <scene width="1280" height="720" fps="30" duration="2">
+              <svg width="200" height="200" viewBox="0 0 200 200">
+                <g><path d="M 0 0 L 100 100" stroke="#FFFFFF" /></g>
+              </svg>
+            </scene>
+        "##;
+        assert!(parse_html_scene(valid_grouped).is_ok());
     }
 }
