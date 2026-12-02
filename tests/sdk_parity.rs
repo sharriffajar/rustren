@@ -299,7 +299,15 @@ fn python_sdk_keeps_json_field_spelling() {
         "rustren_types.py failed to import:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "12");
+    let expected_variants = schema()["$defs"]["Layer"]["oneOf"]
+        .as_array()
+        .expect("Layer.oneOf array")
+        .len()
+        .to_string();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        expected_variants
+    );
 }
 
 /// `required` in the schema must map to non-optional TS fields (and the reverse).

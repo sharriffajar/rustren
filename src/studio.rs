@@ -189,6 +189,8 @@ async fn handle_studio_ws(
                             schema::LayerKind::Waveform { .. } => "waveform",
                             schema::LayerKind::Lottie { .. } => "lottie",
                             schema::LayerKind::Particles { .. } => "particles",
+                            schema::LayerKind::Caption { .. } => "caption",
+                            schema::LayerKind::Path { .. } => "path",
                             schema::LayerKind::Svg { .. } => "svg",
                             schema::LayerKind::Container { .. } => "container",
                                 #[cfg(feature = "exp-3d")]
@@ -410,6 +412,8 @@ async fn handle_studio_ws(
                         | schema::LayerKind::Waveform { x, y, .. }
                         | schema::LayerKind::Lottie { x, y, .. }
                         | schema::LayerKind::Particles { x, y, .. }
+                        | schema::LayerKind::Caption { x, y, .. }
+                        | schema::LayerKind::Path { x, y, .. }
                         | schema::LayerKind::Container { x, y, .. } => {
                             *x += ox;
                             *y += oy;
@@ -438,6 +442,8 @@ async fn handle_studio_ws(
                         | schema::LayerKind::Waveform { scale, .. }
                         | schema::LayerKind::Lottie { scale, .. }
                         | schema::LayerKind::Particles { scale, .. }
+                        | schema::LayerKind::Caption { scale, .. }
+                        | schema::LayerKind::Path { scale, .. }
                         | schema::LayerKind::Container { scale, .. } => {
                             *scale *= smul;
                         }
@@ -457,6 +463,7 @@ async fn handle_studio_ws(
                         | schema::LayerKind::Svg { rotation, .. }
                         | schema::LayerKind::Video { rotation, .. }
                         | schema::LayerKind::Particles { rotation, .. }
+                        | schema::LayerKind::Path { rotation, .. }
                         | schema::LayerKind::Container { rotation, .. } => {
                             *rotation += drot;
                         }

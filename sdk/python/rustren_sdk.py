@@ -1,0 +1,443 @@
+"""Official Rustren Python Authoring SDK.
+
+Parametric scene builder, responsive layout helpers, reusable components,
+multi-segment manifest builder, and unified CLI wrapper over `rustren_types.py`.
+Zero external dependencies (Python 3.9+ stdlib only).
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+ASPECT_PRESETS: Dict[str, Tuple[int, int]] = {
+    "16:9": (1920, 1080),
+    "9:16": (1080, 1920),
+    "1:1": (1080, 1080),
+    "720p": (1280, 720),
+}
+
+
+@dataclass(frozen=True)
+class SafeZone:
+    x_min: float
+    x_max: float
+    y_min: float
+    y_max: float
+
+    @property
+    def width(self) -> float:
+        return self.x_max - self.x_min
+
+    @property
+    def height(self) -> float:
+        return self.y_max - self.y_min
+
+    @property
+    def cx(self) -> float:
+        return (self.x_min + self.x_max) * 0.5
+
+    @property
+    def cy(self) -> float:
+        return (self.y_min + self.y_max) * 0.5
+
+
+class ResponsiveLayout:
+    """Normalized (0.0..1.0) coordinate helper and platform-safe zone calculator."""
+
+    def __init__(self, width: int, height: int) -> None:
+        self.width = width
+        self.height = height
+
+    def px(self, nx: float, ny: float) -> Tuple[float, float]:
+        """Convert normalized (0.0..1.0) coordinates to canvas pixels."""
+        return (round(nx * self.width, 2), round(ny * self.height, 2))
+
+    def size(self, nw: float, nh: float) -> Tuple[float, float]:
+        return (round(nw * self.width, 2), round(nh * self.height, 2))
+
+    def safe_zone(self) -> SafeZone:
+        """Return safe area avoiding TikTok/Reels/Shorts HUD zones on 9:16."""
+        if self.height > self.width:
+            # 9:16 portrait: avoid top 15% and bottom 22%
+            return SafeZone(
+                x_min=self.width * 0.08,
+                x_max=self.width * 0.92,
+                y_min=self.height * 0.15,
+                y_max=self.height * 0.78,
+            )
+        if self.height == self.width:
+            return SafeZone(
+                x_min=self.width * 0.08,
+                x_max=self.width * 0.92,
+                y_min=self.height * 0.08,
+                y_max=self.height * 0.92,
+            )
+        return SafeZone(
+            x_min=self.width * 0.05,
+            x_max=self.width * 0.95,
+            y_min=self.height * 0.05,
+            y_max=self.height * 0.95,
+        )
+
+
+class SceneBuilder:
+    """Fluent parametric builder for Rustren Schema v1.2 scenes."""
+
+    def __init__(
+        self,
+        *,
+        width: int = 1920,
+        height: int = 1080,
+        fps: int = 30,
+        duration_secs: float = 5.0,
+        background: str = "#0F172A",
+        aspect: Optional[str] = None,
+        schema_version: str = "1.2",
+    ) -> None:
+        if aspect is not None:
+            if aspect not in ASPECT_PRESETS:
+                raise ValueError(f"Unknown aspect preset '{aspect}' (expected one of {list(ASPECT_PRESETS)})")
+            width, height = ASPECT_PRESETS[aspect]
+        self.layout = ResponsiveLayout(width, height)
+        self._scene: Dict[str, Any] = {
+            "schema_version": schema_version,
+            "canvas": {
+                "width": width,
+                "height": height,
+                "fps": fps,
+                "duration_secs": duration_secs,
+                "background": background,
+            },
+            "fonts": [],
+            "audio": [],
+            "layers": [],
+        }
+
+    def set_duration(self, duration_secs: float) -> "SceneBuilder":
+        self._scene["canvas"]["duration_secs"] = duration_secs
+        return self
+
+    def add_font(self, path: str) -> "SceneBuilder":
+        self._scene["fonts"].append(path)
+        return self
+
+    def set_world(self, **world_spec: Any) -> "SceneBuilder":
+        self._scene["world"] = world_spec
+        return self
+
+    def set_audio_mastering(
+        self,
+        *,
+        loudnorm_lufs: float = -14.0,
+        true_peak_db: float = -1.5,
+        lra: float = 11.0,
+    ) -> "SceneBuilder":
+        self._scene["audio_mastering"] = {
+            "loudnorm_lufs": loudnorm_lufs,
+            "true_peak_db": true_peak_db,
+            "lra": lra,
+        }
+        return self
+
+    def add_audio(
+        self,
+        src: str,
+        *,
+        id: Optional[str] = None,
+        start_sec: float = 0.0,
+        volume: float = 1.0,
+        trim_start_sec: Optional[float] = None,
+        trim_end_sec: Optional[float] = None,
+        duck_by: Optional[str] = None,
+        duck_db: float = -10.0,
+        fade_in_secs: float = 0.0,
+        fade_out_secs: float = 0.0,
+    ) -> "SceneBuilder":
+        track: Dict[str, Any] = {
+            "src": src,
+            "start_sec": start_sec,
+            "volume": volume,
+        }
+        if id is not None:
+            track["id"] = id
+        if trim_start_sec is not None:
+            track["trim_start_sec"] = trim_start_sec
+        if trim_end_sec is not None:
+            track["trim_end_sec"] = trim_end_sec
+        if duck_by is not None:
+            track["duck_by"] = duck_by
+            track["duck_db"] = duck_db
+        if fade_in_secs > 0:
+            track["fade_in_secs"] = fade_in_secs
+        if fade_out_secs > 0:
+            track["fade_out_secs"] = fade_out_secs
+        self._scene["audio"].append(track)
+        return self
+
+    def add_layer(self, layer: Dict[str, Any]) -> "SceneBuilder":
+        self._scene["layers"].append(layer)
+        return self
+
+    def add_component(
+        self,
+        component_fn: Callable[..., Sequence[Dict[str, Any]]],
+        *args: Any,
+        **kwargs: Any,
+    ) -> "SceneBuilder":
+        """Compose a reusable parametric component function returning 1+ layers."""
+        for layer in component_fn(self.layout, *args, **kwargs):
+            self._scene["layers"].append(layer)
+        return self
+
+    def add_sequence(
+        self,
+        shots: Sequence[Tuple[float, Sequence[Dict[str, Any]]]],
+        *,
+        start_sec: float = 0.0,
+        overlap_secs: float = 0.0,
+        update_canvas_duration: bool = True,
+    ) -> float:
+        """Append sequential shots `(duration, layers)` and return total end time."""
+        cursor = start_sec
+        for idx, (dur, layers) in enumerate(shots):
+            shot_start = max(0.0, cursor - (overlap_secs if idx > 0 else 0.0))
+            shot_end = shot_start + dur
+            for layer in layers:
+                cloned = dict(layer)
+                cloned.setdefault("start_sec", round(shot_start, 4))
+                cloned.setdefault("end_sec", round(shot_end, 4))
+                self._scene["layers"].append(cloned)
+            cursor = shot_end
+        if update_canvas_duration:
+            self._scene["canvas"]["duration_secs"] = round(cursor, 4)
+        return cursor
+
+    def add_caption(
+        self,
+        *,
+        src: Optional[str] = None,
+        cues: Optional[List[Dict[str, Any]]] = None,
+        preset: str = "pill",
+        y: Optional[float] = None,
+        font_size: float = 44.0,
+        color: str = "#FFFFFF",
+        highlight_color: str = "#FACC15",
+        background: Optional[str] = "#000000B3",
+    ) -> "SceneBuilder":
+        safe = self.layout.safe_zone()
+        layer: Dict[str, Any] = {
+            "type": "caption",
+            "x": round(safe.cx, 2),
+            "y": round(y if y is not None else safe.y_max - font_size, 2),
+            "anchor": "center",
+            "preset": preset,
+            "font_size": font_size,
+            "color": color,
+            "highlight_color": highlight_color,
+            "max_width": round(safe.width, 2),
+        }
+        if src is not None:
+            layer["src"] = src
+        if cues is not None:
+            layer["cues"] = cues
+        if background is not None:
+            layer["background"] = background
+        return self.add_layer(layer)
+
+    def build(self) -> Dict[str, Any]:
+        return self._scene
+
+    def write(self, path: str | Path) -> Path:
+        out = Path(path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(self._scene, indent=2) + "\n", encoding="utf-8")
+        return out
+
+
+class ManifestBuilder:
+    """Builder for multi-segment `rustren build` manifests."""
+
+    def __init__(self, composition: Optional[str] = None) -> None:
+        self._manifest: Dict[str, Any] = {
+            "manifest_version": "1.0",
+            "segments": [],
+            "audio": [],
+        }
+        if composition:
+            self._manifest["composition"] = composition
+
+    def add_segment(
+        self,
+        src: str,
+        *,
+        id: Optional[str] = None,
+        transition: Optional[str] = None,
+        transition_secs: float = 0.5,
+    ) -> "ManifestBuilder":
+        seg: Dict[str, Any] = {"src": src}
+        if id:
+            seg["id"] = id
+        if transition:
+            seg["transition"] = {"kind": transition, "duration_secs": transition_secs}
+        self._manifest["segments"].append(seg)
+        return self
+
+    def add_audio(self, src: str, **kwargs: Any) -> "ManifestBuilder":
+        self._manifest["audio"].append({"src": src, **kwargs})
+        return self
+
+    def write(self, path: str | Path) -> Path:
+        out = Path(path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(self._manifest, indent=2) + "\n", encoding="utf-8")
+        return out
+
+
+# --- Built-in Reusable Parametric Components ---
+
+
+def lower_third(
+    layout: ResponsiveLayout,
+    *,
+    title: str,
+    subtitle: str = "",
+    accent: str = "#38BDF8",
+    start_sec: float = 0.0,
+    end_sec: float = 4.0,
+) -> List[Dict[str, Any]]:
+    """Reusable broadcast lower-third card placed inside the platform safe zone."""
+    safe = layout.safe_zone()
+    card_w = min(safe.width * 0.72, 680.0)
+    card_h = 112.0 if subtitle else 72.0
+    x = round(safe.x_min, 2)
+    y = round(safe.y_max - card_h - 16.0, 2)
+    layers: List[Dict[str, Any]] = [
+        {
+            "type": "rect",
+            "x": x,
+            "y": y,
+            "width": round(card_w, 2),
+            "height": card_h,
+            "radius": 14.0,
+            "color": "#0F172AE6",
+            "start_sec": start_sec,
+            "end_sec": end_sec,
+        },
+        {
+            "type": "rect",
+            "x": x,
+            "y": y,
+            "width": 8.0,
+            "height": card_h,
+            "radius": 4.0,
+            "color": accent,
+            "start_sec": start_sec,
+            "end_sec": end_sec,
+        },
+        {
+            "type": "text",
+            "x": x + 28.0,
+            "y": y + 18.0,
+            "content": title,
+            "font_size": 32.0,
+            "font_weight": "bold",
+            "color": "#FFFFFF",
+            "max_width": round(card_w - 44.0, 2),
+            "start_sec": start_sec,
+            "end_sec": end_sec,
+        },
+    ]
+    if subtitle:
+        layers.append(
+            {
+                "type": "text",
+                "x": x + 28.0,
+                "y": y + 62.0,
+                "content": subtitle,
+                "font_size": 22.0,
+                "color": "#CBD5E1",
+                "max_width": round(card_w - 44.0, 2),
+                "start_sec": start_sec,
+                "end_sec": end_sec,
+            }
+        )
+    return layers
+
+
+class RustrenCLI:
+    """Unified Python wrapper for `rustren` CLI subcommands."""
+
+    def __init__(self, binary: str = "rustren") -> None:
+        self.binary = binary
+
+    def _run(self, args: List[str]) -> Dict[str, Any]:
+        proc = subprocess.run(
+            [self.binary, *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        try:
+            payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        except json.JSONDecodeError:
+            payload = {"stdout": proc.stdout, "stderr": proc.stderr}
+        if proc.returncode != 0:
+            raise RuntimeError(f"rustren failed (exit {proc.returncode}): {proc.stderr or proc.stdout}")
+        return payload
+
+    def validate(self, scene_path: str | Path, *, strict_determinism: bool = False) -> Dict[str, Any]:
+        args = ["validate", str(scene_path), "--error-format", "json"]
+        if strict_determinism:
+            args.append("--strict-determinism")
+        return self._run(args)
+
+    def snapshot(
+        self,
+        scene_path: str | Path,
+        timestamps: Sequence[float],
+        output: str | Path,
+        *,
+        sheet: bool = True,
+    ) -> Dict[str, Any]:
+        t_arg = ",".join(f"{t:.3f}" for t in timestamps)
+        args = ["snapshot", str(scene_path), "-t", t_arg, "-o", str(output), "--error-format", "json"]
+        if sheet:
+            args.append("--sheet")
+        return self._run(args)
+
+    def render(
+        self,
+        scene_path: str | Path,
+        output: str | Path,
+        *,
+        draft: bool = False,
+        crf: Optional[int] = None,
+        preset: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        args = ["render", str(scene_path), "-o", str(output), "--error-format", "json"]
+        if draft:
+            args.append("--draft")
+        if crf is not None:
+            args += ["--crf", str(crf)]
+        if preset is not None:
+            args += ["--preset", preset]
+        return self._run(args)
+
+    def build(
+        self,
+        manifest_path: str | Path,
+        output: str | Path,
+        *,
+        draft: bool = False,
+        no_cache: bool = False,
+    ) -> Dict[str, Any]:
+        args = ["build", str(manifest_path), "-o", str(output), "--error-format", "json"]
+        if draft:
+            args.append("--draft")
+        if no_cache:
+            args.append("--no-cache")
+        return self._run(args)

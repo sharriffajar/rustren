@@ -60,6 +60,8 @@ fn test_render_frame_with_container_and_absolute() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     };
@@ -93,6 +95,8 @@ fn test_track_matte_alpha_and_inverted() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     };
@@ -140,6 +144,8 @@ fn test_track_matte_inside_25d_container() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     };
@@ -186,6 +192,8 @@ fn test_waveform_color_animation() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     };
@@ -234,6 +242,8 @@ fn test_echo_smear_renders_trail() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     };
@@ -328,6 +338,8 @@ fn test_25d_perspective_rotation_and_backface_culling() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     };
@@ -391,6 +403,8 @@ fn test_z_index_depth_sorting_root_and_container() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     };
@@ -428,6 +442,8 @@ fn test_surface_effects_and_particles_determinism() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     };
@@ -469,6 +485,8 @@ fn test_shadow_container_fx_cache_hits() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     };
@@ -640,6 +658,8 @@ mod exp_3d_tests {
             svgs: HashMap::new(),
             lotties: HashMap::new(),
             audio_paths: vec![],
+            audio_envelopes: HashMap::new(),
+            captions: HashMap::new(),
             #[cfg(feature = "exp-3d")]
             mesh3d: HashMap::new(),
         };
@@ -798,6 +818,8 @@ mod exp_3d_tests {
                 svgs: HashMap::new(),
                 lotties: HashMap::new(),
                 audio_paths: vec![],
+                audio_envelopes: HashMap::new(),
+                captions: HashMap::new(),
                 #[cfg(feature = "exp-3d")]
                 mesh3d: HashMap::new(),
             };
@@ -859,6 +881,8 @@ mod exp_3d_tests {
                 svgs: HashMap::new(),
                 lotties: HashMap::new(),
                 audio_paths: vec![],
+                audio_envelopes: HashMap::new(),
+                captions: HashMap::new(),
                 #[cfg(feature = "exp-3d")]
                 mesh3d: HashMap::new(),
             };
@@ -1363,6 +1387,8 @@ fn test_assets() -> AssetStore {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
+        audio_envelopes: HashMap::new(),
+        captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
     }
@@ -1904,4 +1930,117 @@ fn test_video_windowed_decode_is_bounded_and_deterministic() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_dynamic_path_morphing_interpolates_vertices() {
+    let json = r##"{
+        "schema_version": "1.2",
+        "canvas": { "width": 100, "height": 100, "fps": 10, "duration_secs": 1.0, "background": "#000000" },
+        "layers": [
+            {
+                "type": "path",
+                "x": 0,
+                "y": 0,
+                "closed": true,
+                "color": "#FF0000",
+                "morph_keyframes": [
+                    { "time": 0.0, "points": [[0, 0], [20, 0], [20, 20], [0, 20]] },
+                    { "time": 1.0, "points": [[60, 0], [80, 0], [80, 20], [60, 20]] }
+                ]
+            }
+        ]
+    }"##;
+    let scene: Scene = serde_json::from_str(json).unwrap();
+    let assets = test_assets();
+    let f0 = render_frame_at_time(&scene, &assets, 0.0).unwrap();
+    let f_mid = render_frame_at_time(&scene, &assets, 0.5).unwrap();
+    let f1 = render_frame_at_time(&scene, &assets, 1.0).unwrap();
+
+    assert_eq!(test_pixel(&f0, 100, 10, 10), [255, 0, 0, 255]);
+    assert_eq!(test_pixel(&f_mid, 100, 40, 10), [255, 0, 0, 255]);
+    assert_eq!(test_pixel(&f_mid, 100, 10, 10), [0, 0, 0, 255]);
+    assert_eq!(test_pixel(&f1, 100, 70, 10), [255, 0, 0, 255]);
+}
+
+#[test]
+fn test_cross_layer_parent_inherits_translation() {
+    let json = r##"{
+        "schema_version": "1.2",
+        "canvas": { "width": 120, "height": 120, "fps": 10, "duration_secs": 1.0, "background": "#000000" },
+        "layers": [
+            {
+                "name": "anchor_rig",
+                "type": "rect",
+                "x": 10,
+                "y": 10,
+                "width": 10,
+                "height": 10,
+                "color": "#00FF00",
+                "animations": [
+                    { "property": "x", "from": 10, "to": 60, "start_sec": 0.0, "end_sec": 1.0 }
+                ]
+            },
+            {
+                "name": "attached_badge",
+                "parent": "anchor_rig",
+                "type": "rect",
+                "x": 20,
+                "y": 20,
+                "width": 16,
+                "height": 16,
+                "color": "#0000FF"
+            }
+        ]
+    }"##;
+    let scene: Scene = serde_json::from_str(json).unwrap();
+    let assets = test_assets();
+    let f0 = render_frame_at_time(&scene, &assets, 0.0).unwrap();
+    let f1 = render_frame_at_time(&scene, &assets, 1.0).unwrap();
+
+    // At t=0: parent at (10,10), child local (20,20) -> world (30..46, 30..46)
+    assert_eq!(test_pixel(&f0, 120, 38, 38), [0, 0, 255, 255]);
+    // At t=1: parent at (60,10), child local (20,20) -> world (80..96, 30..46)
+    assert_eq!(test_pixel(&f1, 120, 88, 38), [0, 0, 255, 255]);
+    assert_eq!(test_pixel(&f1, 120, 38, 38), [0, 0, 0, 255]);
+}
+
+#[test]
+fn test_native_caption_layer_renders_only_during_active_cue() {
+    let json = r##"{
+        "schema_version": "1.2",
+        "canvas": { "width": 320, "height": 180, "fps": 10, "duration_secs": 3.0, "background": "#000000" },
+        "layers": [
+            {
+                "type": "caption",
+                "x": 160,
+                "y": 120,
+                "anchor": "center",
+                "preset": "pill",
+                "background": "#FF0000",
+                "color": "#FFFFFF",
+                "font_size": 24,
+                "cues": [
+                    { "start_sec": 0.5, "end_sec": 1.5, "text": "Hello Caption" }
+                ]
+            }
+        ]
+    }"##;
+    let scene: Scene = serde_json::from_str(json).unwrap();
+    let assets = test_assets();
+    let f_before = render_frame_at_time(&scene, &assets, 0.1).unwrap();
+    let f_during = render_frame_at_time(&scene, &assets, 1.0).unwrap();
+    let f_after = render_frame_at_time(&scene, &assets, 2.5).unwrap();
+
+    let non_black = |buf: &[u8]| {
+        buf.chunks_exact(4)
+            .filter(|p| p[0] > 0 || p[1] > 0 || p[2] > 0)
+            .count()
+    };
+    assert_eq!(non_black(&f_before), 0);
+    assert!(
+        non_black(&f_during) > 100,
+        "caption pill/text must render during active cue"
+    );
+    assert_eq!(non_black(&f_after), 0);
 }

@@ -39,6 +39,8 @@ fn test_schema_field_parity_matches_lint() {
             "waveform" => "WaveformLayer",
             "lottie" => "LottieLayer",
             "particles" => "ParticlesLayer",
+            "caption" => "CaptionLayer",
+            "path" => "PathLayer",
             "mesh3d" => "Mesh3dLayer",
             "include" => "IncludeLayer",
             other => panic!("no schema $def mapping for layer kind '{other}'"),
@@ -139,6 +141,31 @@ fn test_skill_md_versions_match_code() {
     assert!(
         skill.contains(&format!("**{skill_version}**")),
         "SKILL.md changelog has no entry for skill_version {skill_version}"
+    );
+}
+
+#[test]
+fn test_schema_md_versions_match_code() {
+    let doc = include_str!("../SCHEMA.md");
+    let first_line = doc.lines().next().unwrap_or("");
+    let expected_header = format!("(v{})", crate::capabilities::SCHEMA_VERSION);
+    assert!(
+        first_line.contains(&expected_header),
+        "SCHEMA.md header `{first_line}` is stale vs capabilities::SCHEMA_VERSION (`{expected_header}`)"
+    );
+    assert!(
+        doc.contains(&format!(
+            "`schema_version: \"{}\"`",
+            crate::capabilities::SCHEMA_VERSION
+        )),
+        "SCHEMA.md capabilities note is stale vs capabilities::SCHEMA_VERSION"
+    );
+    assert!(
+        doc.contains(&format!(
+            "`renderer_version: \"{}\"`",
+            crate::capabilities::RENDERER_VERSION
+        )),
+        "SCHEMA.md capabilities note is stale vs capabilities::RENDERER_VERSION"
     );
 }
 
@@ -1337,6 +1364,8 @@ fn test_v1_1_frozen_golden_regression_and_phase0_primitives() {
         lotties: std::collections::HashMap::new(),
         videos: std::collections::HashMap::new(),
         audio_paths: Vec::new(),
+        audio_envelopes: std::collections::HashMap::new(),
+        captions: std::collections::HashMap::new(),
     };
     let evicted = store.evict_images_before(&shot_scene, 11.0);
     assert_eq!(

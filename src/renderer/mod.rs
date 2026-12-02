@@ -171,11 +171,18 @@ fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
     {
         return false;
     }
+    if layer.parent.is_some() {
+        return false;
+    }
     match &layer.kind {
         LayerKind::Video { .. }
         | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
-        | LayerKind::Particles { .. } => false,
+        | LayerKind::Particles { .. }
+        | LayerKind::Caption { .. } => false,
+        LayerKind::Path {
+            morph_keyframes, ..
+        } if !morph_keyframes.is_empty() => false,
         LayerKind::Text {
             text_animator: Some(_),
             ..
@@ -288,7 +295,15 @@ fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mu
     }
 
     match &layer.kind {
-        LayerKind::Video { .. } | LayerKind::Waveform { .. } | LayerKind::Lottie { .. } => {
+        LayerKind::Video { .. }
+        | LayerKind::Waveform { .. }
+        | LayerKind::Lottie { .. }
+        | LayerKind::Caption { .. } => {
+            return false;
+        }
+        LayerKind::Path {
+            morph_keyframes, ..
+        } if !morph_keyframes.is_empty() => {
             return false;
         }
         LayerKind::Particles { count, .. } if *count > 0 => {
@@ -542,8 +557,24 @@ pub fn render_frame_at_time_with_base_profile(
             .filter(|_| world_cam.is_some_and(|c| c.motion_blur > 0.01))
             .map(|w| w.eval_at(t_prev, scene.canvas.duration_secs));
 
+        let has_parenting = slice.iter().any(|l| l.parent.is_some());
+        let parent_lookup: std::collections::HashMap<&str, &Layer> = if has_parenting {
+            scene
+                .layers
+                .iter()
+                .filter_map(|l| l.name.as_deref().map(|n| (n, l)))
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
+
         for idx in active_indices {
             let layer = &slice[idx];
+            let inherited_transform = if has_parenting && layer.parent.is_some() {
+                resolve_parent_chain_transform(layer, &parent_lookup, time_sec)
+            } else {
+                Transform::identity()
+            };
             let t0 = if collect_profile {
                 Some(std::time::Instant::now())
             } else {
@@ -570,7 +601,7 @@ pub fn render_frame_at_time_with_base_profile(
                     }
                     let layer_pm = slot.as_mut().unwrap();
                     layer_pm.data_mut().fill(0);
-                    render_layer(
+                    render_layer_with_transform(
                         layer,
                         scene.canvas.duration_secs,
                         time_sec,
@@ -580,6 +611,7 @@ pub fn render_frame_at_time_with_base_profile(
                         layer_pm,
                         None,
                         1.0,
+                        inherited_transform,
                     )?;
                     if let Some(ref warp) = layer.uv_warp {
                         let mask = warp.mask_src.as_deref().and_then(|s| assets.images.get(s));
@@ -652,7 +684,7 @@ pub fn render_frame_at_time_with_base_profile(
                     Ok(())
                 })?;
             } else {
-                render_layer(
+                render_layer_with_transform(
                     layer,
                     scene.canvas.duration_secs,
                     time_sec,
@@ -662,6 +694,7 @@ pub fn render_frame_at_time_with_base_profile(
                     &mut pixmap,
                     None,
                     1.0,
+                    inherited_transform,
                 )?;
             }
             if let Some(start) = t0 {
@@ -1092,6 +1125,161 @@ fn draw_rgba_frame(
         }
     }
     Ok(())
+}
+
+fn eval_morphed_path_points(
+    base: &[[f32; 2]],
+    keyframes: &[crate::schema::PathKeyframe],
+    time_sec: f32,
+) -> Vec<[f32; 2]> {
+    if keyframes.is_empty() {
+        return base.to_vec();
+    }
+    if time_sec <= keyframes[0].time || keyframes.len() == 1 {
+        return keyframes[0].points.clone();
+    }
+    let last = &keyframes[keyframes.len() - 1];
+    if time_sec >= last.time {
+        return last.points.clone();
+    }
+    for win in keyframes.windows(2) {
+        let (a, b) = (&win[0], &win[1]);
+        if time_sec >= a.time && time_sec <= b.time {
+            let span = (b.time - a.time).max(1e-6);
+            let raw_t = ((time_sec - a.time) / span).clamp(0.0, 1.0);
+            let eased = crate::animation::apply_easing(raw_t, b.easing);
+            let len = a.points.len().min(b.points.len());
+            return (0..len)
+                .map(|i| {
+                    [
+                        a.points[i][0] + (b.points[i][0] - a.points[i][0]) * eased,
+                        a.points[i][1] + (b.points[i][1] - a.points[i][1]) * eased,
+                    ]
+                })
+                .collect();
+        }
+    }
+    last.points.clone()
+}
+
+fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
+    let (bx, by, base_rot, base_scale) = match &layer.kind {
+        LayerKind::Rect {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        }
+        | LayerKind::Image {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        }
+        | LayerKind::Video {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        }
+        | LayerKind::Waveform {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        }
+        | LayerKind::Lottie {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        }
+        | LayerKind::Particles {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        }
+        | LayerKind::Path {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        }
+        | LayerKind::Container {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        } => (*x, *y, *rotation, *scale),
+        LayerKind::Svg { x, y, rotation, .. } => (*x, *y, *rotation, 1.0),
+        LayerKind::Text { x, y, scale, .. } | LayerKind::Caption { x, y, scale, .. } => {
+            (*x, *y, 0.0, *scale)
+        }
+        LayerKind::Circle { cx, cy, scale, .. } => (*cx, *cy, 0.0, *scale),
+        #[cfg(feature = "exp-3d")]
+        LayerKind::Mesh3d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
+    };
+    let tx = eval_property(&layer.animations, AnimProperty::X, time_sec, bx);
+    let ty = eval_property(&layer.animations, AnimProperty::Y, time_sec, by);
+    let rot = eval_property(
+        &layer.animations,
+        AnimProperty::Rotation,
+        time_sec,
+        base_rot,
+    );
+    let sc = eval_property(&layer.animations, AnimProperty::Scale, time_sec, base_scale);
+    let sx = eval_property(
+        &layer.animations,
+        AnimProperty::ScaleX,
+        time_sec,
+        layer.scale_x,
+    ) * sc;
+    let sy = eval_property(
+        &layer.animations,
+        AnimProperty::ScaleY,
+        time_sec,
+        layer.scale_y,
+    ) * sc;
+    Transform::from_scale(sx, sy)
+        .post_rotate(rot)
+        .post_translate(tx, ty)
+}
+
+fn resolve_parent_chain_transform(
+    layer: &Layer,
+    lookup: &std::collections::HashMap<&str, &Layer>,
+    time_sec: f32,
+) -> Transform {
+    let mut chain = Vec::new();
+    let mut cur = layer.parent.as_deref();
+    let mut depth = 0usize;
+    while let Some(pname) = cur
+        && depth < 8
+    {
+        let Some(&p_layer) = lookup.get(pname) else {
+            break;
+        };
+        if p_layer.space != layer.space {
+            break;
+        }
+        chain.push(p_layer);
+        cur = p_layer.parent.as_deref();
+        depth += 1;
+    }
+    let mut tf = Transform::identity();
+    for p_layer in chain.into_iter().rev() {
+        tf = layer_local_transform_at(p_layer, time_sec).post_concat(tf);
+    }
+    tf
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2079,6 +2267,274 @@ fn render_layer_inner(
                 parent_opacity,
             )?;
         }
+        LayerKind::Caption {
+            x,
+            y,
+            src,
+            cues,
+            preset,
+            font_size,
+            line_height,
+            font_family,
+            font_weight,
+            text_align,
+            color,
+            highlight_color,
+            background,
+            padding,
+            radius,
+            outline,
+            max_width,
+            opacity,
+            scale,
+        } => {
+            let cue_slice: &[crate::schema::CaptionCue] = if !cues.is_empty() {
+                cues.as_slice()
+            } else if let Some(s) = src.as_deref()
+                && let Some(loaded) = assets.captions.get(s)
+            {
+                loaded.as_slice()
+            } else {
+                &[]
+            };
+            if let Some(cue) = crate::captions::active_cue_at(cue_slice, time_sec) {
+                let eff_op =
+                    (eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
+                        * parent_opacity)
+                        .clamp(0.0, 1.0);
+                if eff_op > 0.001 {
+                    let eff_scale =
+                        eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+                    let eff_max_w =
+                        max_width.unwrap_or_else(|| (pixmap.width() as f32 * 0.84).max(120.0));
+                    let spans: Vec<crate::schema::TextSpan> =
+                        if !cue.words.is_empty() && preset != "plain" {
+                            cue.words
+                                .iter()
+                                .enumerate()
+                                .map(|(wi, w)| {
+                                    let active = time_sec >= w.start_sec && time_sec <= w.end_sec;
+                                    let txt = if wi + 1 < cue.words.len() {
+                                        format!("{} ", w.text)
+                                    } else {
+                                        w.text.clone()
+                                    };
+                                    crate::schema::TextSpan {
+                                        text: txt,
+                                        color: Some(if active {
+                                            highlight_color.clone()
+                                        } else {
+                                            color.clone()
+                                        }),
+                                        font_weight: None,
+                                        font_family: None,
+                                        font_size: None,
+                                    }
+                                })
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+
+                    let (tw, th) = text::measure_text_size(
+                        font_system,
+                        &cue.text,
+                        &spans,
+                        *font_size,
+                        *line_height,
+                        0.0,
+                        font_family.as_deref(),
+                        *font_weight,
+                        Some(eff_max_w),
+                        eff_scale,
+                    );
+                    let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
+                    let (tx, ty) = match layer.anchor {
+                        crate::schema::AnchorSpec::TopLeft => (rx, ry),
+                        crate::schema::AnchorSpec::TopCenter => (rx - tw * 0.5, ry),
+                        crate::schema::AnchorSpec::TopRight => (rx - tw, ry),
+                        crate::schema::AnchorSpec::CenterLeft => (rx, ry - th * 0.5),
+                        crate::schema::AnchorSpec::Center => (rx - tw * 0.5, ry - th * 0.5),
+                        crate::schema::AnchorSpec::CenterRight => (rx - tw, ry - th * 0.5),
+                        crate::schema::AnchorSpec::BottomLeft => (rx, ry - th),
+                        crate::schema::AnchorSpec::BottomCenter => (rx - tw * 0.5, ry - th),
+                        crate::schema::AnchorSpec::BottomRight => (rx - tw, ry - th),
+                    };
+
+                    if preset != "clean"
+                        && let Some(bg) = background.as_deref()
+                    {
+                        let pad = (*padding).max(0.0) * eff_scale;
+                        let bx = tx - pad;
+                        let by = ty - pad * 0.65;
+                        let bw = tw + pad * 2.0;
+                        let bh = th + pad * 1.3;
+                        if bw > 1.0
+                            && bh > 1.0
+                            && let Some(path) =
+                                build_rounded_rect(bx, by, bw, bh, (*radius).max(0.0) * eff_scale)
+                        {
+                            draw_styled_path(
+                                pixmap,
+                                &path,
+                                bx,
+                                by,
+                                bw,
+                                bh,
+                                Some(bg),
+                                None,
+                                None,
+                                0.0,
+                                None,
+                                eff_op,
+                                parent_transform,
+                            )?;
+                        }
+                    }
+
+                    let mut synth = layer.clone();
+                    synth.kind = LayerKind::Text {
+                        x: *x,
+                        y: *y,
+                        content: cue.text.clone(),
+                        spans,
+                        dynamic: None,
+                        text_animator: None,
+                        direction: crate::schema::TextDirectionSpec::Auto,
+                        font_size: *font_size,
+                        line_height: *line_height,
+                        letter_spacing: 0.0,
+                        font_family: font_family.clone(),
+                        font_weight: *font_weight,
+                        text_align: *text_align,
+                        color: color.clone(),
+                        gradient: None,
+                        outline: outline.clone(),
+                        opacity: *opacity,
+                        scale: *scale,
+                        max_width: Some(eff_max_w),
+                    };
+                    text::render_text_layer(
+                        &synth,
+                        scene_duration,
+                        time_sec,
+                        font_system,
+                        swash_cache,
+                        pixmap,
+                        layout_override,
+                        parent_opacity,
+                    )?;
+                }
+            }
+        }
+        LayerKind::Path {
+            x,
+            y,
+            points,
+            morph_keyframes,
+            closed,
+            smooth,
+            color,
+            gradient,
+            border_color,
+            border_width,
+            opacity,
+            rotation,
+            scale,
+        } => {
+            let eff_pts = eval_morphed_path_points(points, morph_keyframes, time_sec);
+            if eff_pts.len() >= 2 {
+                let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
+                let sc = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+                let sx = eval_property(
+                    &layer.animations,
+                    AnimProperty::ScaleX,
+                    time_sec,
+                    layer.scale_x,
+                ) * sc;
+                let sy = eval_property(
+                    &layer.animations,
+                    AnimProperty::ScaleY,
+                    time_sec,
+                    layer.scale_y,
+                ) * sc;
+                let rot = eval_property(
+                    &layer.animations,
+                    AnimProperty::Rotation,
+                    time_sec,
+                    *rotation,
+                );
+                let op =
+                    (eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
+                        * parent_opacity)
+                        .clamp(0.0, 1.0);
+                if op > 0.001 {
+                    let mut pb = PathBuilder::new();
+                    let (mut min_x, mut min_y, mut max_x, mut max_y) =
+                        (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                    for p in &eff_pts {
+                        min_x = min_x.min(p[0]);
+                        min_y = min_y.min(p[1]);
+                        max_x = max_x.max(p[0]);
+                        max_y = max_y.max(p[1]);
+                    }
+                    pb.move_to(eff_pts[0][0], eff_pts[0][1]);
+                    if *smooth && eff_pts.len() >= 3 {
+                        for i in 1..eff_pts.len() - 1 {
+                            let mx = (eff_pts[i][0] + eff_pts[i + 1][0]) * 0.5;
+                            let my = (eff_pts[i][1] + eff_pts[i + 1][1]) * 0.5;
+                            pb.quad_to(eff_pts[i][0], eff_pts[i][1], mx, my);
+                        }
+                        let last = eff_pts[eff_pts.len() - 1];
+                        pb.line_to(last[0], last[1]);
+                    } else {
+                        for p in &eff_pts[1..] {
+                            pb.line_to(p[0], p[1]);
+                        }
+                    }
+                    if *closed {
+                        pb.close();
+                    }
+                    if let Some(path) = pb.finish() {
+                        let bw = (max_x - min_x).max(1.0);
+                        let bh = (max_y - min_y).max(1.0);
+                        let px = min_x + bw * layer.pivot_x;
+                        let py = min_y + bh * layer.pivot_y;
+                        let local_tf = Transform::from_translate(-px, -py)
+                            .post_scale(sx, sy)
+                            .post_rotate(rot)
+                            .post_translate(rx + px, ry + py);
+                        let eff_color = eval_color_property(
+                            &layer.animations,
+                            AnimProperty::Color,
+                            time_sec,
+                            color.as_deref(),
+                        );
+                        let eff_border = eval_color_property(
+                            &layer.animations,
+                            AnimProperty::BorderColor,
+                            time_sec,
+                            border_color.as_deref(),
+                        );
+                        draw_styled_path(
+                            pixmap,
+                            &path,
+                            min_x,
+                            min_y,
+                            bw,
+                            bh,
+                            eff_color.as_deref(),
+                            gradient.as_ref(),
+                            eff_border.as_deref(),
+                            *border_width,
+                            None,
+                            op,
+                            local_tf.post_concat(parent_transform),
+                        )?;
+                    }
+                }
+            }
+        }
         LayerKind::Image {
             x,
             y,
@@ -2125,6 +2581,9 @@ fn render_layer_inner(
             color,
             seed,
             speed,
+            audio_src,
+            audio_offset_sec,
+            sensitivity,
             opacity,
             rotation,
             scale,
@@ -2164,10 +2623,27 @@ fn render_layer_inner(
 
             let tf = Transform::from_rotate_at(rot, rx + w * 0.5, ry + h * 0.5);
 
+            let audio_amps = audio_src
+                .as_deref()
+                .and_then(|s| assets.audio_envelopes.get(s))
+                .map(|pcm| {
+                    crate::encoder::sample_waveform_bars(
+                        pcm,
+                        8000,
+                        time_sec + *audio_offset_sec,
+                        num_bars,
+                        *sensitivity,
+                    )
+                });
+
             for i in 0..num_bars {
-                let phase = ((*seed as f32) * 0.137 + (i as f32) * 0.73)
-                    + time_sec * (*speed) * (2.5 + ((i % 5) as f32) * 0.45);
-                let amp = 0.18 + 0.82 * (0.5 + 0.5 * phase.sin() * (phase * 0.41).cos()).abs();
+                let amp = if let Some(ref amps) = audio_amps {
+                    amps[i]
+                } else {
+                    let phase = ((*seed as f32) * 0.137 + (i as f32) * 0.73)
+                        + time_sec * (*speed) * (2.5 + ((i % 5) as f32) * 0.45);
+                    0.18 + 0.82 * (0.5 + 0.5 * phase.sin() * (phase * 0.41).cos()).abs()
+                };
                 let bh = (h * amp).max(2.0);
                 let bx = rx + (i as f32) * (bar_w + gap);
                 let by = ry + (h - bh) * 0.5;

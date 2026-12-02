@@ -251,6 +251,8 @@ pub(super) fn build_taffy_child_node(
                 | LayerKind::Waveform { x, y, .. }
                 | LayerKind::Lottie { x, y, .. }
                 | LayerKind::Particles { x, y, .. }
+                | LayerKind::Caption { x, y, .. }
+                | LayerKind::Path { x, y, .. }
                 | LayerKind::Svg { x, y, .. }
                 | LayerKind::Container { x, y, .. } => (*x, *y),
                 #[cfg(feature = "exp-3d")]
@@ -354,6 +356,32 @@ pub(super) fn build_taffy_child_node(
         }
         LayerKind::Waveform { width, height, .. } | LayerKind::Particles { width, height, .. } => {
             (Dimension::Length(*width), Dimension::Length(*height))
+        }
+        LayerKind::Caption {
+            max_width,
+            font_size,
+            ..
+        } => (
+            max_width.map(Dimension::Length).unwrap_or(Dimension::Auto),
+            Dimension::Length((*font_size * 1.6).max(24.0)),
+        ),
+        LayerKind::Path { points, .. } => {
+            if points.is_empty() {
+                (Dimension::Auto, Dimension::Auto)
+            } else {
+                let (mut min_x, mut min_y, mut max_x, mut max_y) =
+                    (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for pt in points {
+                    min_x = min_x.min(pt[0]);
+                    min_y = min_y.min(pt[1]);
+                    max_x = max_x.max(pt[0]);
+                    max_y = max_y.max(pt[1]);
+                }
+                (
+                    Dimension::Length((max_x - min_x).max(1.0)),
+                    Dimension::Length((max_y - min_y).max(1.0)),
+                )
+            }
         }
         LayerKind::Container { .. } => unreachable!(),
         LayerKind::Image { width, height, .. }

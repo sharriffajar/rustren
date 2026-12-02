@@ -550,6 +550,76 @@ fn inspect_layer_layout(
                 children: Vec::new(),
             }
         }
+        LayerKind::Caption {
+            x,
+            y,
+            font_size,
+            max_width,
+            opacity,
+            scale,
+            ..
+        } => {
+            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, local_t);
+            let s = eval_property(&layer.animations, AnimProperty::Scale, local_t, *scale);
+            let w = max_width.unwrap_or(canvas_w * 0.84) * s;
+            let h = (*font_size * 1.5) * s;
+            let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
+                * parent_opacity;
+            LayerLayoutInfo {
+                path: path.to_string(),
+                name: layer.name.clone(),
+                layer_type: "caption".to_string(),
+                x: rx,
+                y: ry,
+                w,
+                h,
+                opacity: op,
+                in_canvas: boxes_intersect_canvas(rx, ry, w, h),
+                clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
+                text_measured: None,
+                children: Vec::new(),
+            }
+        }
+        LayerKind::Path {
+            x,
+            y,
+            points,
+            opacity,
+            scale,
+            ..
+        } => {
+            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, local_t);
+            let s = eval_property(&layer.animations, AnimProperty::Scale, local_t, *scale);
+            let (w, h) = if points.is_empty() {
+                (0.0, 0.0)
+            } else {
+                let (mut min_x, mut min_y, mut max_x, mut max_y) =
+                    (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for pt in points {
+                    min_x = min_x.min(pt[0]);
+                    min_y = min_y.min(pt[1]);
+                    max_x = max_x.max(pt[0]);
+                    max_y = max_y.max(pt[1]);
+                }
+                ((max_x - min_x) * s, (max_y - min_y) * s)
+            };
+            let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
+                * parent_opacity;
+            LayerLayoutInfo {
+                path: path.to_string(),
+                name: layer.name.clone(),
+                layer_type: "path".to_string(),
+                x: rx,
+                y: ry,
+                w,
+                h,
+                opacity: op,
+                in_canvas: boxes_intersect_canvas(rx, ry, w, h),
+                clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
+                text_measured: None,
+                children: Vec::new(),
+            }
+        }
         LayerKind::Lottie {
             x,
             y,

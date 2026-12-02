@@ -145,6 +145,29 @@
             "items": {
               "$ref": "#/$defs/Animation"
             }
+          },
+          "id": {
+            "type": "string",
+            "description": "Optional track ID referenced by another track's duck_by"
+          },
+          "duck_by": {
+            "type": "string",
+            "description": "ID of another audio track that sidechain-ducks this track"
+          },
+          "duck_db": {
+            "type": "number",
+            "default": -10.0,
+            "description": "Ducking attenuation in dB (negative)"
+          },
+          "duck_attack_ms": {
+            "type": "number",
+            "default": 25.0,
+            "description": "Sidechain attack in ms"
+          },
+          "duck_release_ms": {
+            "type": "number",
+            "default": 250.0,
+            "description": "Sidechain release in ms"
           }
         }
       }
@@ -201,6 +224,28 @@
           "items": {
             "$ref": "#/$defs/Animation"
           }
+        }
+      }
+    },
+    "audio_mastering": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Native FFmpeg loudness mastering targets for the final mixed audio stream.",
+      "properties": {
+        "loudnorm_lufs": {
+          "type": "number",
+          "default": -14.0,
+          "description": "Integrated loudness target in LUFS (e.g. -14.0)"
+        },
+        "true_peak_db": {
+          "type": "number",
+          "default": -1.5,
+          "description": "True peak ceiling in dBTP"
+        },
+        "lra": {
+          "type": "number",
+          "default": 11.0,
+          "description": "Loudness range target in LU"
         }
       }
     }
@@ -653,6 +698,12 @@
         },
         {
           "$ref": "#/$defs/IncludeLayer"
+        },
+        {
+          "$ref": "#/$defs/CaptionLayer"
+        },
+        {
+          "$ref": "#/$defs/PathLayer"
         }
       ]
     },
@@ -967,7 +1018,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -1255,7 +1310,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -1531,7 +1590,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -1884,7 +1947,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -2159,7 +2226,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -2428,7 +2499,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -2762,7 +2837,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -3042,7 +3121,25 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "audio_src": {
+          "type": "string",
+          "description": "Audio file path/URL to drive bar amplitudes from real PCM audio"
+        },
+        "audio_offset_sec": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Offset in seconds into audio_src"
+        },
+        "sensitivity": {
+          "type": "number",
+          "default": 1.0,
+          "description": "Gain multiplier for real audio-reactive bars"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -3324,7 +3421,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -3754,7 +3855,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -4051,7 +4156,11 @@
             "fine",
             "film"
           ],
-          "default": "fine"
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
         }
       }
     },
@@ -4084,6 +4193,677 @@
           "items": {
             "$ref": "#/$defs/Animation"
           }
+        }
+      }
+    },
+    "CaptionLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "position": {
+          "enum": [
+            "relative",
+            "absolute"
+          ],
+          "default": "relative"
+        },
+        "start_sec": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "end_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "duration_secs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "overlap_secs": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "flex_grow": {
+          "type": "number"
+        },
+        "margin": {
+          "type": "number"
+        },
+        "blend_mode": {
+          "$ref": "#/$defs/BlendMode"
+        },
+        "blur": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "motion_blur": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "shadow": {
+          "$ref": "#/$defs/Shadow"
+        },
+        "animations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Animation"
+          }
+        },
+        "margin_top": {
+          "type": "number"
+        },
+        "margin_right": {
+          "type": "number"
+        },
+        "margin_bottom": {
+          "type": "number"
+        },
+        "margin_left": {
+          "type": "number"
+        },
+        "anchor": {
+          "enum": [
+            "top_left",
+            "top_center",
+            "top_right",
+            "center_left",
+            "center",
+            "center_right",
+            "bottom_left",
+            "bottom_center",
+            "bottom_right"
+          ],
+          "default": "top_left"
+        },
+        "scale_x": {
+          "type": "number",
+          "default": 1.0,
+          "description": "Horizontal scale multiplier composed with scale"
+        },
+        "scale_y": {
+          "type": "number",
+          "default": 1.0,
+          "description": "Vertical scale multiplier composed with scale"
+        },
+        "pivot_x": {
+          "type": "number",
+          "default": 0.5,
+          "description": "Normalized horizontal transform pivot (0 = left, 1 = right)"
+        },
+        "pivot_y": {
+          "type": "number",
+          "default": 0.5,
+          "description": "Normalized vertical transform pivot (0 = top, 1 = bottom)"
+        },
+        "skew_x": {
+          "type": "number",
+          "default": 0.0
+        },
+        "skew_y": {
+          "type": "number",
+          "default": 0.0
+        },
+        "rotate_y": {
+          "type": "number",
+          "default": 0.0
+        },
+        "rotate_x": {
+          "type": "number",
+          "default": 0.0
+        },
+        "perspective": {
+          "type": "number",
+          "default": 800.0,
+          "description": "Focal distance (px) for 2.5D ray-plane homography"
+        },
+        "backface_visible": {
+          "type": "boolean",
+          "default": true,
+          "description": "Cull the layer when it faces away from the camera"
+        },
+        "z_index": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Painter's depth sort order within root or parent container"
+        },
+        "z": {
+          "type": "number",
+          "description": "Alias of z_index"
+        },
+        "grain": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.0,
+          "description": "Deterministic film grain intensity (0.0 - 1.0)"
+        },
+        "vignette": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.0,
+          "description": "Radial edge darkening (0.0 - 1.0)"
+        },
+        "halftone": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0,
+          "description": "45-degree halftone dot screen intensity"
+        },
+        "wave_warp": {
+          "$ref": "#/$defs/WaveWarp"
+        },
+        "track_matte": {
+          "enum": [
+            "none",
+            "alpha",
+            "alpha_inverted",
+            "luma",
+            "luma_inverted"
+          ],
+          "default": "none"
+        },
+        "matte_layer": {
+          "$ref": "#/$defs/Layer"
+        },
+        "echo": {
+          "$ref": "#/$defs/Echo"
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "screen",
+            "world"
+          ],
+          "default": "screen"
+        },
+        "depth_slot": {
+          "type": "string",
+          "enum": [
+            "backdrop",
+            "far",
+            "mid",
+            "subject",
+            "foreground"
+          ]
+        },
+        "depth_z": {
+          "type": "number"
+        },
+        "uv_warp": {
+          "type": "object",
+          "description": "Rigidity-masked procedural UV warp (v1.2)"
+        },
+        "relight": {
+          "type": "object",
+          "description": "Half-res 2D normal & emission relighting (v1.2)"
+        },
+        "grain_mode": {
+          "type": "string",
+          "enum": [
+            "fine",
+            "film"
+          ],
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
+        },
+        "type": {
+          "const": "caption"
+        },
+        "x": {
+          "type": "number",
+          "default": 0.0
+        },
+        "y": {
+          "type": "number",
+          "default": 0.0
+        },
+        "src": {
+          "type": "string",
+          "description": "Path to .srt, .vtt, or word-level .json caption file"
+        },
+        "cues": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "required": [
+              "start_sec",
+              "end_sec",
+              "text"
+            ],
+            "properties": {
+              "start_sec": {
+                "type": "number"
+              },
+              "end_sec": {
+                "type": "number"
+              },
+              "text": {
+                "type": "string"
+              },
+              "words": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "text",
+                    "start_sec",
+                    "end_sec"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "start_sec": {
+                      "type": "number"
+                    },
+                    "end_sec": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "preset": {
+          "type": "string",
+          "default": "pill",
+          "description": "pill | karaoke | clean"
+        },
+        "font_size": {
+          "type": "number",
+          "default": 48.0
+        },
+        "line_height": {
+          "type": "number"
+        },
+        "font_family": {
+          "type": "string"
+        },
+        "font_weight": {
+          "enum": [
+            "normal",
+            "bold"
+          ],
+          "default": "bold"
+        },
+        "text_align": {
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "default": "center"
+        },
+        "color": {
+          "type": "string",
+          "default": "#FFFFFF"
+        },
+        "highlight_color": {
+          "type": "string",
+          "default": "#FACC15"
+        },
+        "background": {
+          "type": "string",
+          "default": "#000000B3"
+        },
+        "padding": {
+          "type": "number",
+          "default": 16.0
+        },
+        "radius": {
+          "type": "number",
+          "default": 14.0
+        },
+        "outline": {
+          "type": "object",
+          "properties": {
+            "color": {
+              "type": "string"
+            },
+            "width": {
+              "type": "number"
+            }
+          }
+        },
+        "max_width": {
+          "type": "number"
+        },
+        "opacity": {
+          "type": "number",
+          "default": 1.0
+        },
+        "scale": {
+          "type": "number",
+          "default": 1.0
+        }
+      }
+    },
+    "PathLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "position": {
+          "enum": [
+            "relative",
+            "absolute"
+          ],
+          "default": "relative"
+        },
+        "start_sec": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "end_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "duration_secs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "overlap_secs": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "flex_grow": {
+          "type": "number"
+        },
+        "margin": {
+          "type": "number"
+        },
+        "blend_mode": {
+          "$ref": "#/$defs/BlendMode"
+        },
+        "blur": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "motion_blur": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "shadow": {
+          "$ref": "#/$defs/Shadow"
+        },
+        "animations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Animation"
+          }
+        },
+        "margin_top": {
+          "type": "number"
+        },
+        "margin_right": {
+          "type": "number"
+        },
+        "margin_bottom": {
+          "type": "number"
+        },
+        "margin_left": {
+          "type": "number"
+        },
+        "anchor": {
+          "enum": [
+            "top_left",
+            "top_center",
+            "top_right",
+            "center_left",
+            "center",
+            "center_right",
+            "bottom_left",
+            "bottom_center",
+            "bottom_right"
+          ],
+          "default": "top_left"
+        },
+        "scale_x": {
+          "type": "number",
+          "default": 1.0,
+          "description": "Horizontal scale multiplier composed with scale"
+        },
+        "scale_y": {
+          "type": "number",
+          "default": 1.0,
+          "description": "Vertical scale multiplier composed with scale"
+        },
+        "pivot_x": {
+          "type": "number",
+          "default": 0.5,
+          "description": "Normalized horizontal transform pivot (0 = left, 1 = right)"
+        },
+        "pivot_y": {
+          "type": "number",
+          "default": 0.5,
+          "description": "Normalized vertical transform pivot (0 = top, 1 = bottom)"
+        },
+        "skew_x": {
+          "type": "number",
+          "default": 0.0
+        },
+        "skew_y": {
+          "type": "number",
+          "default": 0.0
+        },
+        "rotate_y": {
+          "type": "number",
+          "default": 0.0
+        },
+        "rotate_x": {
+          "type": "number",
+          "default": 0.0
+        },
+        "perspective": {
+          "type": "number",
+          "default": 800.0,
+          "description": "Focal distance (px) for 2.5D ray-plane homography"
+        },
+        "backface_visible": {
+          "type": "boolean",
+          "default": true,
+          "description": "Cull the layer when it faces away from the camera"
+        },
+        "z_index": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Painter's depth sort order within root or parent container"
+        },
+        "z": {
+          "type": "number",
+          "description": "Alias of z_index"
+        },
+        "grain": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.0,
+          "description": "Deterministic film grain intensity (0.0 - 1.0)"
+        },
+        "vignette": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.0,
+          "description": "Radial edge darkening (0.0 - 1.0)"
+        },
+        "halftone": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0,
+          "description": "45-degree halftone dot screen intensity"
+        },
+        "wave_warp": {
+          "$ref": "#/$defs/WaveWarp"
+        },
+        "track_matte": {
+          "enum": [
+            "none",
+            "alpha",
+            "alpha_inverted",
+            "luma",
+            "luma_inverted"
+          ],
+          "default": "none"
+        },
+        "matte_layer": {
+          "$ref": "#/$defs/Layer"
+        },
+        "echo": {
+          "$ref": "#/$defs/Echo"
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "screen",
+            "world"
+          ],
+          "default": "screen"
+        },
+        "depth_slot": {
+          "type": "string",
+          "enum": [
+            "backdrop",
+            "far",
+            "mid",
+            "subject",
+            "foreground"
+          ]
+        },
+        "depth_z": {
+          "type": "number"
+        },
+        "uv_warp": {
+          "type": "object",
+          "description": "Rigidity-masked procedural UV warp (v1.2)"
+        },
+        "relight": {
+          "type": "object",
+          "description": "Half-res 2D normal & emission relighting (v1.2)"
+        },
+        "grain_mode": {
+          "type": "string",
+          "enum": [
+            "fine",
+            "film"
+          ],
+          "default": "film"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
+        },
+        "type": {
+          "const": "path"
+        },
+        "x": {
+          "type": "number",
+          "default": 0.0
+        },
+        "y": {
+          "type": "number",
+          "default": 0.0
+        },
+        "points": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "morph_keyframes": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "required": [
+              "time",
+              "points"
+            ],
+            "properties": {
+              "time": {
+                "type": "number"
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "easing": {
+                "type": "string",
+                "default": "linear"
+              }
+            }
+          }
+        },
+        "closed": {
+          "type": "boolean",
+          "default": false
+        },
+        "smooth": {
+          "type": "boolean",
+          "default": false
+        },
+        "color": {
+          "type": "string"
+        },
+        "gradient": {
+          "$ref": "#/$defs/LinearGradient"
+        },
+        "border_color": {
+          "type": "string"
+        },
+        "border_width": {
+          "type": "number",
+          "default": 0.0
+        },
+        "opacity": {
+          "type": "number",
+          "default": 1.0
+        },
+        "rotation": {
+          "type": "number",
+          "default": 0.0
+        },
+        "scale": {
+          "type": "number",
+          "default": 1.0
         }
       }
     }

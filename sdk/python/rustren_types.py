@@ -196,6 +196,7 @@ class BaseLayer(TypedDict, total=False):
     uv_warp: dict[str, Any]
     relight: dict[str, Any]
     grain_mode: Literal["fine", "film"]
+    parent: str
 
 class ContainerLayer(TypedDict, total=False):
     """ContainerLayer."""
@@ -333,6 +334,9 @@ class WaveformLayer(TypedDict, total=False):
     speed: float
     rotation: float
     scale: float
+    audio_src: str
+    audio_offset_sec: float
+    sensitivity: float
 
 class LottieLayer(TypedDict, total=False):
     """LottieLayer. Required: src."""
@@ -387,6 +391,44 @@ class Mesh3dLayer(TypedDict, total=False):
     light_dir: list[float]
     wireframe: bool
 
+class CaptionLayer(TypedDict, total=False):
+    """CaptionLayer."""
+    type: Literal["caption"]
+    x: float
+    y: float
+    src: str
+    cues: list[dict[str, Any]]
+    preset: str
+    font_size: float
+    line_height: float
+    font_family: str
+    font_weight: Literal["normal", "bold"]
+    text_align: Literal["left", "center", "right"]
+    color: str
+    highlight_color: str
+    background: str
+    padding: float
+    radius: float
+    outline: dict[str, Any]
+    max_width: float
+    scale: float
+
+class PathLayer(TypedDict, total=False):
+    """PathLayer."""
+    type: Literal["path"]
+    x: float
+    y: float
+    points: list[list[float]]
+    morph_keyframes: list[dict[str, Any]]
+    closed: bool
+    smooth: bool
+    color: str
+    gradient: LinearGradient
+    border_color: str
+    border_width: float
+    rotation: float
+    scale: float
+
 class IncludeLayer(TypedDict, total=False):
     """Reusable component. Required: src."""
     type: Literal["include"]
@@ -395,7 +437,7 @@ class IncludeLayer(TypedDict, total=False):
     variables: dict[str, str]
     animations: list[Animation]
 
-Layer = Union[ContainerLayer, RectLayer, CircleLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, WaveformLayer, LottieLayer, ParticlesLayer, Mesh3dLayer, IncludeLayer]
+Layer = Union[ContainerLayer, RectLayer, CircleLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, WaveformLayer, LottieLayer, ParticlesLayer, Mesh3dLayer, CaptionLayer, PathLayer, IncludeLayer]
 
 class Canvas(TypedDict, total=False):
     """Required: width, height, fps, duration_secs."""
@@ -424,6 +466,11 @@ class AudioTrack(TypedDict, total=False):
     fade_in_secs: float
     fade_out_secs: float
     animations: list[Animation]
+    id: str
+    duck_by: str
+    duck_db: float
+    duck_attack_ms: float
+    duck_release_ms: float
 
 class RustrenScene(TypedDict, total=False):
     """Required: canvas, layers."""
@@ -435,3 +482,4 @@ class RustrenScene(TypedDict, total=False):
     audio: list[AudioTrack]
     layers: list["Layer"]
     world: dict[str, Any]
+    audio_mastering: dict[str, Any]

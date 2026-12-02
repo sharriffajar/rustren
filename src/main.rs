@@ -14,6 +14,7 @@ mod actions;
 mod animation;
 mod assets;
 mod capabilities;
+mod captions;
 mod compilers;
 #[cfg(test)]
 mod conformance_tests;
@@ -22,6 +23,7 @@ mod examples_cmd;
 mod fix;
 mod ir;
 mod lint;
+mod manifest;
 mod mcp;
 mod qa;
 mod renderer;
@@ -69,15 +71,18 @@ enum Commands {
         /// Directory for caching downloaded assets
         #[arg(long, default_value = ".rustren_cache")]
         cache_dir: PathBuf,
-        /// Constant Rate Factor for libx264 (0-51, lower is higher quality; defaults to 18, or 28 with --draft)
+        /// Constant Rate Factor for libx264 (0-51, lower is higher quality; defaults to 22, 28 with --draft, or 18 with --final)
         #[arg(long, value_parser = clap::value_parser!(u8).range(0..=51))]
         crf: Option<u8>,
-        /// libx264 encoding preset (ultrafast..veryslow; defaults to "medium", or "ultrafast" with --draft)
+        /// libx264 encoding preset (ultrafast..veryslow; defaults to "fast", "ultrafast" with --draft, or "medium" with --final)
         #[arg(long)]
         preset: Option<String>,
         /// Fast 480p / <=12fps preview mode (defaults to crf=28, preset=ultrafast unless explicitly overridden)
         #[arg(long, default_value_t = false)]
         draft: bool,
+        /// Mastering quality preset (defaults to crf=18, preset=medium; use only after animation is approved)
+        #[arg(long = "final", alias = "master", default_value_t = false)]
+        final_quality: bool,
         /// Print per-layer timing and cache hit/miss stats after render
         #[arg(long, default_value_t = false)]
         profile: bool,
@@ -85,6 +90,41 @@ enum Commands {
         #[arg(long)]
         composition: Option<String>,
         /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
+        /// Emit a machine-readable JSON summary (progress moves to stderr)
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+    },
+    /// Build a multi-segment composition from a manifest JSON with content-addressed segment caching
+    Build {
+        /// Path to the manifest JSON file
+        input: PathBuf,
+        /// Output MP4 file path
+        #[arg(short, long, default_value = "output.mp4")]
+        output: PathBuf,
+        /// Directory for caching downloaded assets and rendered segments
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Constant Rate Factor for libx264 (0-51, lower is higher quality; defaults to 22, 28 with --draft, or 18 with --final)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=51))]
+        crf: Option<u8>,
+        /// libx264 encoding preset (ultrafast..veryslow; defaults to "fast", "ultrafast" with --draft, or "medium" with --final)
+        #[arg(long)]
+        preset: Option<String>,
+        /// Fast 480p / <=12fps preview mode for every segment
+        #[arg(long, default_value_t = false)]
+        draft: bool,
+        /// Mastering quality preset (defaults to crf=18, preset=medium; use only after animation is approved)
+        #[arg(long = "final", alias = "master", default_value_t = false)]
+        final_quality: bool,
+        /// Ignore cached segments and re-render all segments from scratch
+        #[arg(long, default_value_t = false)]
+        no_cache: bool,
+        /// Override composition profile for all segments
+        #[arg(long)]
+        composition: Option<String>,
+        /// Maximum per-video decoded frame cache budget in MiB
         #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
         max_video_cache_mb: Option<u64>,
         /// Emit a machine-readable JSON summary (progress moves to stderr)
@@ -612,6 +652,7 @@ fn main() -> Result<()> {
             crf,
             preset,
             draft,
+            final_quality,
             profile,
             composition,
             max_video_cache_mb,
@@ -634,9 +675,23 @@ fn main() -> Result<()> {
             {
                 fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
             }
-            let crf = crf.unwrap_or(if draft { 28 } else { 18 });
-            let preset =
-                preset.unwrap_or_else(|| if draft { "ultrafast" } else { "medium" }.to_string());
+            let crf = crf.unwrap_or(if draft {
+                28
+            } else if final_quality {
+                18
+            } else {
+                22
+            });
+            let preset = preset.unwrap_or_else(|| {
+                if draft {
+                    "ultrafast"
+                } else if final_quality {
+                    "medium"
+                } else {
+                    "fast"
+                }
+                .to_string()
+            });
             if draft {
                 scene.apply_draft_preview(480, 12);
             }
@@ -708,6 +763,66 @@ fn main() -> Result<()> {
                         "elapsed_secs": elapsed,
                     });
                     println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+                }
+            }
+        }
+        Commands::Build {
+            input,
+            output,
+            cache_dir,
+            crf,
+            preset,
+            draft,
+            final_quality,
+            no_cache,
+            composition,
+            max_video_cache_mb,
+            error_format,
+        } => {
+            require_input(&input, &error_format);
+            let crf = crf.unwrap_or(if draft {
+                28
+            } else if final_quality {
+                18
+            } else {
+                22
+            });
+            let preset = preset.unwrap_or_else(|| {
+                if draft {
+                    "ultrafast"
+                } else if final_quality {
+                    "medium"
+                } else {
+                    "fast"
+                }
+                .to_string()
+            });
+            let opts = manifest::BuildOptions {
+                cache_dir,
+                crf,
+                preset,
+                draft,
+                no_cache,
+                composition,
+                max_video_cache_bytes: max_video_cache_mb
+                    .map(|mb| (mb as usize).saturating_mul(1024 * 1024)),
+                quiet_stdout: matches!(error_format, ErrorFormat::Json),
+            };
+            let report = match manifest::build_manifest(&input, &output, &opts) {
+                Ok(r) => r,
+                Err(e) => fail(&error_format, "build_failed", &format!("{e:#}"), 1),
+            };
+            match error_format {
+                ErrorFormat::Text => println!(
+                    "rustren build: done in {:.2}s ({} total, {} cached, {} rendered) -> {}",
+                    report.elapsed_secs,
+                    report.segments_total,
+                    report.segments_cached,
+                    report.segments_rendered,
+                    report.output.display()
+                ),
+                ErrorFormat::Json => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap());
                 }
             }
         }
@@ -1112,6 +1227,7 @@ fn collect_video_audio_tracks(
                         .or_else(|| Some(trim_start_sec + layer_dur * playback_rate.max(0.1)));
                     out.push((
                         schema::AudioTrack {
+                            id: None,
                             src: src.clone(),
                             start_sec: global_start,
                             volume: *volume,
@@ -1120,6 +1236,10 @@ fn collect_video_audio_tracks(
                             playback_rate: *playback_rate,
                             fade_in_secs: 0.0,
                             fade_out_secs: 0.0,
+                            duck_by: None,
+                            duck_db: -10.0,
+                            duck_attack_ms: 25.0,
+                            duck_release_ms: 250.0,
                             animations: Vec::new(),
                         },
                         va.path.clone(),
@@ -1232,6 +1352,7 @@ pub fn render_scene_to_file_with_budget(
         scene.canvas.height,
         scene.canvas.fps,
         &audio_tracks,
+        scene.audio_mastering.as_ref(),
         output,
         crf,
         preset,

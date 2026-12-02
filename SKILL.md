@@ -20,6 +20,11 @@ them in an editor to catch a misspelled field before running `validate`).
 
 ## 1. Prerequisites & Guardrails (read first)
 
+> **MANDATORY ITERATION GATE — Never burn time on master renders before animation approval:**
+> 1. **Always preview fast first**: run `rustren validate` → `rustren snapshot --sheet` → `rustren render --draft` (or `rustren build manifest.json --draft`, 480p / ≤12fps / CRF 28 / ultrafast) so the user can review motion, timing, and pacing in seconds.
+> 2. **Do NOT run `--final` (or `--crf 18 --preset medium`) unless the user explicitly asks for a final/master render** after approving the animation.
+> 3. **Safe defaults**: plain `rustren render` / `rustren build` now defaults to fast web-ready delivery (`CRF 22`, `preset=fast`, `+faststart`, and `grain_mode="film"`). Never set `grain_mode: "fine"` on >30s videos (it explodes H.264 bitrate 5–10×).
+
 > **CRITICAL GUARDRAIL — Always check the latest schema first:** Do NOT guess field names from memory. Before authoring a scene, check [schema.json](schema.json) / [SCHEMA.md](SCHEMA.md) or run `rustren capabilities` (for remote API, fetch `https://nvm.web.id/rustren/llms.txt`).
 >
 > **Top 6 Schema Gotchas:**
@@ -435,7 +440,7 @@ See [examples/kinetic_flat_promo_9x16.json](examples/kinetic_flat_promo_9x16.jso
 - **Chromatic Echo Text**: Add `"echo": { "count": 3, "step_sec": 0.035, "decay": 0.78, "tint_colors": ["#EEB843", "#E35B54", "#4B67D1"] }` on snappy `ease_out_back` text entries (HTML: `echo-colors="#EEB843,#E35B54,#4B67D1"`).
 - **Velocity-Driven 1D Motion Blur**: Set `"motion_blur": 1.2` (0.0–2.0; HTML: `motion-blur="1.2"`) on fast-moving `x`/`y` layers or on `scene.world` for automatic directional blur that collapses to `0px` at rest.
 - **Whip-Pan Camera Presets**: Use `"world": { "preset": "whip_left", "motion_blur": 1.4 }` or `"whip_right"` (alongside `push_in`, `pull_out`, `truck_left`, `truck_right`, `rack_focus`, `punch_cut`) for high-energy camera handoffs on `space: "world"` layers.
-- **Film Grain Mode**: Use `"grain_mode": "fine"` (default monochrome luma grain) or `"film"` (organic 35mm-style grain) alongside `"grain": 0.0..1.0` (HTML: `grain-mode="film"`).
+- **Film Grain Mode**: Always prefer `"grain_mode": "film"` (coarse 2×2 grain at 12fps cadence — organic 16mm look and **5–10× smaller MP4**) over `"fine"` (default 1×1 per-pixel 30fps noise, which breaks H.264 inter-frame compression and inflates bitrate massively on >30s videos) alongside `"grain": 0.03..0.08` (HTML: `grain-mode="film"`).
 - **Shape-Driven Transitions**: Use full-bleed circle scale-throughs, inverted `track_matte` oval cutouts, and staggered tilted `rect` curtain wipes instead of hard cuts.
 - **9:16 Safe-Zone Discipline**: Text outside the **15%–78% vertical safe band** (top 15% and bottom 22% are TikTok/Reels/Shorts HUD danger zones) triggers `SAFE_ZONE_9_16` in `validate`. Aim for the **25%–70% center band** for hero copy and use the outer bands for drifting geometric accents.
 
