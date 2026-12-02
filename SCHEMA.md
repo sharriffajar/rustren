@@ -1,8 +1,8 @@
-# Rustren Scene Schema (v1.1) — AI & Developer Guide
+# Rustren Scene Schema (v1.2) — AI & Developer Guide
 
-`rustren` is a browserless 2D video render engine. Scenes can be authored in declarative **JSON** (`.json`) or declarative **HTML** (`.html`).
+`rustren` is a browserless 2.5D video render engine. Scenes can be authored in declarative **JSON** (`.json`) or declarative **HTML** (`.html`).
 
-> Run `rustren capabilities` to inspect supported features and versions (`renderer_version: "1.1"`, `schema_version: "1.1"`, `min_schema_version: "1.0"`) before generating scenes.
+> Run `rustren capabilities` to inspect supported features and versions (`renderer_version: "1.2"`, `schema_version: "1.2"`, `min_schema_version: "1.0"`) before generating scenes.
 >
 > **Machine-readable & source references:** [schema.json](schema.json) (JSON Schema) · [src/schema.rs](src/schema.rs) (Rust structs) · [src/conformance_tests.rs](src/conformance_tests.rs) (parity & example guards) · [CHANGELOG.md](CHANGELOG.md) (release history).
 >
@@ -118,7 +118,7 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 ## Root Structure
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "min_renderer_version": "1.0",
   "canvas": {
     "width": 1080,
@@ -155,9 +155,16 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 - `backface_visible` (optional, default `true`): bool (culls layer when facing away if `false`)
 - `z_index` *(alias: `z`)* (optional, default `0.0`): f32 (painter's depth sort order within root or container)
 - `grain` (optional, default `0.0`): f32 (`0.0..1.0` deterministic film grain intensity)
+- `grain_mode` (optional, default `"film"`): `"film"` (default: coarse 2x2 grain at 12fps cadence — organic 16mm look, 5–10× smaller MP4) | `"fine"` (1x1 per-pixel noise at 30fps — **high H.264 bitrate, avoid on >30s videos**)
 - `vignette` (optional, default `0.0`): f32 (`0.0..1.0` radial edge darkening)
 - `halftone` (optional, default `0.0`): f32 (`> 0.0` rotated 45-deg halftone dot screen)
 - `wave_warp` (optional): `{ "amplitude": 8.0, "wavelength": 120.0, "speed": 1.0, "phase": 0.0, "axis": "x" }` — deterministic sine pixel displacement (stretched/liquid/elastic looks)
+- `space` (optional, default `"screen"`): `"screen"` | `"world"` — `"world"` layers participate in `scene.world` 2.5D camera parallax, rack-focus DoF, and camera motion blur
+- `depth_slot` (optional): `"backdrop"` | `"midground"` | `"subject"` | `"foreground"` — canonical world-space depth slot (or override numerically with `depth_z`)
+- `depth_z` (optional): f32 — explicit world-space depth coordinate
+- `motion_blur` (optional, default `0.0`): f32 (`0.0..2.0`) — velocity-driven 1D directional motion blur along animated `x`/`y` (collapses to `0px` at rest)
+- `uv_warp` (optional): `{ "amplitude_x": 6.0, "amplitude_y": 3.0, "freq": 1.2, "wavelength": 140.0, "mask_src": "..." }` — rigidity-masked procedural raster wobble (living-diorama water/foliage/cloth)
+- `relight` (optional): `{ "ambient": 0.35, "lights": [{ "x": 540, "y": 400, "z": 180, "color": "#FFB86C", "intensity": 1.4, "radius": 600, "flicker_amp": 0.12, "flicker_freq": 6.0 }] }` — 2D normal-map / Lambertian relighting pass
 - `start_sec` (optional, default `0.0`): f32
 - `end_sec` (optional, default `canvas.duration_secs`): f32
 - `duration_secs` (optional): f32 (alternative `end_sec = start_sec + duration_secs`, useful for `series` sequencing)
@@ -725,8 +732,14 @@ Every `Layer` supports After Effects-style track mattes:
 - **Variable substitution**: Supports `{{var}}` and `{{var|default}}` placeholders inside included files; maximum nesting depth is `8` (exceeding depth or missing files raises a compile error).
 
 ### Additional Effects, Layout & 3D Fields
-- **Motion Echo (`echo`)**: Optional on any layer — `{ "count": 4, "step_sec": 0.04, "decay": 0.6 }` renders fading motion-trail copies behind the layer.
+- **2.5D World Camera (`scene.world`, v1.2)**: Root-level `"world": { "preset": "push_in" | "pull_out" | "truck_left" | "truck_right" | "rack_focus" | "punch_cut" | "whip_left" | "whip_right", "focus_z": 0.25, "dof_strength": 1.2, "motion_blur": 1.4 }` with optional `x`, `y`, `z`, `zoom`, `rotation`, and `animations`. Affects layers with `"space": "world"`.
+- **Native Audio Mastering & Sidechain Ducking (v0.6.1, JSON)**: Root-level `"audio_mastering": { "loudnorm_lufs": -14.0, "true_peak_db": -1.5, "lra": 11.0 }` applies FFmpeg `loudnorm`. On `audio[]`, set `"id": "vo"` on narration and `"duck_by": "vo", "duck_db": -10.0, "duck_attack_ms": 25, "duck_release_ms": 250` on BGM for automatic `sidechaincompress` ducking.
+- **Real Audio-Reactive `waveform` (v0.6.1)**: Set `"audio_src": "path/to/audio.mp3"` (optional `"audio_offset_sec"`, `"sensitivity"`) on `type: "waveform"` to drive bar amplitudes from real bounded mono PCM instead of procedural `seed`.
+- **Native `caption` Layer (v0.6.1, JSON)**: `"type": "caption"` accepts `"src"` (`.srt`, `.vtt`, or word-level `.json`) or inline `"cues": [{ "start_sec": 0.5, "end_sec": 2.0, "text": "...", "words": [...] }]`, `"preset": "pill" | "karaoke" | "clean"`, `"highlight_color"`, `"background"`, `"padding"`, `"radius"`, and integrates with `SAFE_ZONE_9_16` lint.
+- **Dynamic `path` Layer & Cross-Layer `parent` (v0.6.1, JSON)**: `"type": "path"` renders keyframed morphing polygons/curves (`points`, `morph_keyframes: [{ "time": 0.0, "points": [[x,y], ...], "easing": "ease_in_out" }]`, `closed`, `smooth`). Any root layer can set `"parent": "<other_layer_name>"` to inherit position, rotation, and scale without wrapping in a `container`.
+- **Multi-Segment `rustren build` Manifest (v0.6.1)**: Pass a manifest JSON `{ "manifest_version": "1.0", "segments": [{ "id": "act1", "src": "act1.json", "transition": { "kind": "fade", "duration_secs": 0.5 } }], "audio": [...], "audio_mastering": {...} }` to `rustren build manifest.json -o out.mp4` for SHA-256 segment caching and native FFmpeg `concat`/`xfade` assembly.
+- **Motion Echo (`echo`)**: Optional on any layer — `{ "count": 4, "step_sec": 0.04, "decay": 0.6, "tint_colors": ["#EEB843", "#E35B54", "#4B67D1"] }` renders fading (optionally chromatic-tinted) motion-trail copies behind the layer.
 - **Additional Blend Modes**: Beyond `normal`/`multiply`/`screen`/`overlay`/`darken`/`lighten`/`difference`, `blend_mode` also supports `color_dodge`, `color_burn`, `hard_light`, `soft_light`, and `exclusion`.
 - **Per-Side Spacing & Wrap**: Layers support `margin_top`, `margin_right`, `margin_bottom`, `margin_left`; containers support `padding_top`, `padding_right`, `padding_bottom`, `padding_left`, `row_gap`, `column_gap`, and `flex_wrap`.
-- **Schema Version Default**: When `schema_version` is omitted from a scene, `rustren` defaults to `"1.0"` for backward compatibility; always specify `"schema_version": "1.1"` for new scenes.
+- **Schema Version Default**: When `schema_version` is omitted from a scene, `rustren` defaults to `"1.0"` for backward compatibility; always specify `"schema_version": "1.2"` for new scenes.
 - **Experimental CPU 3D (`mesh3d`, `--features exp-3d`)**: Opt-in software 3D layer supporting primitives (`cube`, `sphere`, `pyramid`, `torus`) and `.glb`/`.gltf` models via `src` + `texture`. Check `rustren capabilities` for `"mesh3d": true`.

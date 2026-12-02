@@ -325,8 +325,10 @@ export interface BaseLayer {
   uv_warp?: Record<string, unknown>;
   /** Half-res 2D normal & emission relighting (v1.2) */
   relight?: Record<string, unknown>;
-  /** default: "fine" */
+  /** default: "film" */
   grain_mode?: "fine" | "film";
+  /** Optional name of another root layer in the same space whose transform this layer inherits */
+  parent?: string;
 }
 
 export interface ContainerLayer extends BaseLayer {
@@ -543,6 +545,12 @@ export interface WaveformLayer extends BaseLayer {
   rotation?: number;
   /** default: 1.0 */
   scale?: number;
+  /** Audio file path/URL to drive bar amplitudes from real PCM audio */
+  audio_src?: string;
+  /** Offset in seconds into audio_src; default: 0.0 */
+  audio_offset_sec?: number;
+  /** Gain multiplier for real audio-reactive bars; default: 1.0 */
+  sensitivity?: number;
 }
 
 export interface LottieLayer extends BaseLayer {
@@ -638,6 +646,67 @@ export interface Mesh3dLayer extends BaseLayer {
   wireframe?: boolean;
 }
 
+export interface CaptionLayer extends BaseLayer {
+  type: "caption";
+  /** default: 0.0 */
+  x?: number;
+  /** default: 0.0 */
+  y?: number;
+  /** Path to .srt, .vtt, or word-level .json caption file */
+  src?: string;
+  /** default: [] */
+  cues?: (Record<string, unknown>)[];
+  /** pill | karaoke | clean; default: "pill" */
+  preset?: string;
+  /** default: 48.0 */
+  font_size?: number;
+  line_height?: number;
+  font_family?: string;
+  /** default: "bold" */
+  font_weight?: "normal" | "bold";
+  /** default: "center" */
+  text_align?: "left" | "center" | "right";
+  /** default: "#FFFFFF" */
+  color?: string;
+  /** default: "#FACC15" */
+  highlight_color?: string;
+  /** default: "#000000B3" */
+  background?: string;
+  /** default: 16.0 */
+  padding?: number;
+  /** default: 14.0 */
+  radius?: number;
+  outline?: Record<string, unknown>;
+  max_width?: number;
+  /** default: 1.0 */
+  scale?: number;
+}
+
+export interface PathLayer extends BaseLayer {
+  type: "path";
+  /** default: 0.0 */
+  x?: number;
+  /** default: 0.0 */
+  y?: number;
+  /** default: [] */
+  points?: (number[])[];
+  /** default: [] */
+  morph_keyframes?: (Record<string, unknown>)[];
+  /** default: false */
+  closed?: boolean;
+  /** default: false */
+  smooth?: boolean;
+  color?: string;
+  gradient?: LinearGradient;
+  border_color?: string;
+  /** default: 0.0 */
+  border_width?: number;
+  /** default: 0.0 */
+  rotation?: number;
+  /** default: 1.0 */
+  scale?: number;
+}
+
 export interface IncludeLayer {
   type: "include";
   src: string;
@@ -658,6 +727,8 @@ export type Layer =
   | LottieLayer
   | ParticlesLayer
   | Mesh3dLayer
+  | CaptionLayer
+  | PathLayer
   | IncludeLayer;
 
 // Canvas and top-level scene fields.
@@ -701,6 +772,16 @@ export interface AudioTrack {
   /** default: 0.0; min: 0 */
   fade_out_secs?: number;
   animations?: Animation[];
+  /** Optional track ID referenced by another track's duck_by */
+  id?: string;
+  /** ID of another audio track that sidechain-ducks this track */
+  duck_by?: string;
+  /** Ducking attenuation in dB (negative); default: -10.0 */
+  duck_db?: number;
+  /** Sidechain attack in ms; default: 25.0 */
+  duck_attack_ms?: number;
+  /** Sidechain release in ms; default: 250.0 */
+  duck_release_ms?: number;
 }
 
 export interface RustrenScene {
@@ -719,4 +800,6 @@ export interface RustrenScene {
   layers: Layer[];
   /** Opt-in v1.2 2.5D scalar virtual camera */
   world?: Record<string, unknown>;
+  /** Native FFmpeg loudness mastering targets for the final mixed audio stream */
+  audio_mastering?: Record<string, unknown>;
 }

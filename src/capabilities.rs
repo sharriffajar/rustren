@@ -58,6 +58,8 @@ pub struct ElementCapabilities {
     pub waveform: bool,
     pub lottie: bool,
     pub particles: bool,
+    pub caption: bool,
+    pub path: bool,
     #[cfg(feature = "exp-3d")]
     pub mesh3d: bool,
 }
@@ -147,6 +149,8 @@ impl CapabilityRegistry {
                     waveform: true,
                     lottie: true,
                     particles: true,
+                    caption: true,
+                    path: true,
                     #[cfg(feature = "exp-3d")]
                     mesh3d: true,
                 },

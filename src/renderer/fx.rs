@@ -979,6 +979,8 @@ pub(super) fn layer_base_scale(kind: &LayerKind) -> f32 {
         | LayerKind::Waveform { scale, .. }
         | LayerKind::Lottie { scale, .. }
         | LayerKind::Particles { scale, .. }
+        | LayerKind::Caption { scale, .. }
+        | LayerKind::Path { scale, .. }
         | LayerKind::Container { scale, .. } => *scale,
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { scale, .. } => *scale,
@@ -996,6 +998,8 @@ pub(super) fn set_layer_base_scale(kind: &mut LayerKind, val: f32) {
         | LayerKind::Waveform { scale, .. }
         | LayerKind::Lottie { scale, .. }
         | LayerKind::Particles { scale, .. }
+        | LayerKind::Caption { scale, .. }
+        | LayerKind::Path { scale, .. }
         | LayerKind::Container { scale, .. } => *scale = val,
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { scale, .. } => *scale = val,
@@ -1018,6 +1022,8 @@ pub(super) fn layer_pose_offset_and_scale(
         | LayerKind::Waveform { x, y, .. }
         | LayerKind::Lottie { x, y, .. }
         | LayerKind::Particles { x, y, .. }
+        | LayerKind::Caption { x, y, .. }
+        | LayerKind::Path { x, y, .. }
         | LayerKind::Container { x, y, .. } => (*x, *y),
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { x, y, .. } => (*x, *y),
@@ -1053,6 +1059,8 @@ pub(super) fn layer_base_opacity(kind: &LayerKind) -> f32 {
         | LayerKind::Waveform { opacity, .. }
         | LayerKind::Lottie { opacity, .. }
         | LayerKind::Particles { opacity, .. }
+        | LayerKind::Caption { opacity, .. }
+        | LayerKind::Path { opacity, .. }
         | LayerKind::Container { opacity, .. } => *opacity,
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { opacity, .. } => *opacity,
@@ -1070,6 +1078,8 @@ pub(super) fn set_layer_opacity(kind: &mut LayerKind, val: f32) {
         | LayerKind::Waveform { opacity, .. }
         | LayerKind::Lottie { opacity, .. }
         | LayerKind::Particles { opacity, .. }
+        | LayerKind::Caption { opacity, .. }
+        | LayerKind::Path { opacity, .. }
         | LayerKind::Container { opacity, .. } => *opacity = val,
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { opacity, .. } => *opacity = val,
@@ -1096,7 +1106,11 @@ fn layer_kind_fx_static(kind: &LayerKind, time_sec: f32) -> bool {
         LayerKind::Video { .. }
         | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
-        | LayerKind::Particles { .. } => false,
+        | LayerKind::Particles { .. }
+        | LayerKind::Caption { .. } => false,
+        LayerKind::Path {
+            morph_keyframes, ..
+        } => morph_keyframes.is_empty(),
         LayerKind::Text {
             dynamic,
             text_animator,
@@ -1195,7 +1209,7 @@ pub(super) fn can_use_blur_cache(
     _eff_op: f32,
     time_sec: f32,
 ) -> bool {
-    if layer.wave_warp.is_some() {
+    if layer.wave_warp.is_some() || layer.parent.is_some() {
         return false;
     }
     let has_fx = layer.blur > 0.0

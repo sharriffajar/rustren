@@ -798,9 +798,15 @@ fn parse_html_scene_internal(
                 .or_else(|| get_attr_f32(&a_elem, "fade-out-secs"))
                 .unwrap_or(0.0);
 
+            let id = get_attr_str(&a_elem, "id");
+            let duck_by = get_attr_str(&a_elem, "duck-by");
+            let duck_db = get_attr_f32(&a_elem, "duck-db").unwrap_or(-10.0);
+            let duck_attack_ms = get_attr_f32(&a_elem, "duck-attack-ms").unwrap_or(25.0);
+            let duck_release_ms = get_attr_f32(&a_elem, "duck-release-ms").unwrap_or(250.0);
             let animations = parse_animations(&a_elem)?;
 
             audio.push(AudioTrack {
+                id,
                 src,
                 start_sec,
                 volume,
@@ -809,6 +815,10 @@ fn parse_html_scene_internal(
                 playback_rate,
                 fade_in_secs,
                 fade_out_secs,
+                duck_by,
+                duck_db,
+                duck_attack_ms,
+                duck_release_ms,
                 animations,
             });
         }
@@ -836,6 +846,7 @@ fn parse_html_scene_internal(
         profiles,
         fonts,
         audio,
+        audio_mastering: None,
         layers,
     })
 }
@@ -1012,6 +1023,7 @@ impl CommonLayerMeta {
     fn into_layer(self, kind: LayerKind, animations: Vec<Animation>) -> Layer {
         Layer {
             name: self.name,
+            parent: None,
             space: crate::schema::LayerSpace::Screen,
             depth_slot: None,
             depth_z: None,
@@ -1206,8 +1218,8 @@ fn parse_common_layer_meta(
         .map(|s| s.trim().to_ascii_lowercase())
         .as_deref()
     {
-        Some("film") => crate::schema::GrainMode::Film,
-        _ => crate::schema::GrainMode::Fine,
+        Some("fine") => crate::schema::GrainMode::Fine,
+        _ => crate::schema::GrainMode::Film,
     };
     let vignette = get_attr_f32(elem, "vignette").unwrap_or(0.0);
     let halftone = get_attr_f32(elem, "halftone").unwrap_or(0.0);
@@ -1761,6 +1773,9 @@ fn parse_layer_element(
             let color = get_attr_str(elem, "color").unwrap_or_else(|| "#FFFFFF".to_string());
             let seed = get_attr_f32(elem, "seed").unwrap_or(42.0) as u64;
             let speed = get_attr_f32(elem, "speed").unwrap_or(1.0);
+            let audio_src = get_attr_str(elem, "audio-src").or_else(|| get_attr_str(elem, "src"));
+            let audio_offset_sec = get_attr_f32(elem, "audio-offset-sec").unwrap_or(0.0);
+            let sensitivity = get_attr_f32(elem, "sensitivity").unwrap_or(1.0);
             let opacity = get_attr_f32(elem, "opacity").unwrap_or(1.0);
             let rotation = get_attr_f32(elem, "rotation").unwrap_or(0.0);
             let scale = get_attr_f32(elem, "scale").unwrap_or(1.0);
@@ -1775,6 +1790,9 @@ fn parse_layer_element(
                 color,
                 seed,
                 speed,
+                audio_src,
+                audio_offset_sec,
+                sensitivity,
                 opacity,
                 rotation,
                 scale,
@@ -2061,6 +2079,7 @@ fn parse_layer_element(
                             let max_r = (ref_w * 0.5).hypot(ref_h * 0.5) + 4.0;
                             let matte_circle = Layer {
                                 name: None,
+                                parent: None,
                                 start_sec: 0.0,
                                 end_sec: None,
                                 duration_secs: None,
@@ -2091,7 +2110,7 @@ fn parse_layer_element(
                                 wave_warp: None,
                                 echo: None,
                                 grain: 0.0,
-                                grain_mode: crate::schema::GrainMode::Fine,
+                                grain_mode: crate::schema::GrainMode::Film,
                                 vignette: 0.0,
                                 halftone: 0.0,
                                 track_matte: TrackMatteMode::None,

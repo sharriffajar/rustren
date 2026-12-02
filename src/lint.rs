@@ -236,8 +236,12 @@ fn collect_25d_preflight_qa(scene: &Scene, out: &mut Vec<LintWarning>) {
         let top_safe = ch * 0.15;
         let bot_safe = ch * 0.78;
         for (i, layer) in scene.layers.iter().enumerate() {
-            if let LayerKind::Text { y, .. } = &layer.kind
-                && (*y < top_safe || *y > bot_safe)
+            let text_y = match &layer.kind {
+                LayerKind::Text { y, .. } | LayerKind::Caption { y, .. } => Some(*y),
+                _ => None,
+            };
+            if let Some(y) = text_y
+                && (y < top_safe || y > bot_safe)
             {
                 out.push(LintWarning {
                     code: "SAFE_ZONE_9_16",
@@ -248,6 +252,25 @@ fn collect_25d_preflight_qa(scene: &Scene, out: &mut Vec<LintWarning>) {
                     fix: Some("place 9:16 readable text within the 15%-78% vertical safe band (avoid the top 15% and bottom 22% HUD zones); prefer the 25%-70% center band for hero copy and keep decorative shapes in the outer bands".to_string()),
                     affected_paths: Vec::new(),
                 });
+            }
+        }
+    }
+
+    // Warn if a long scene (>30s) explicitly uses `grain_mode: "fine"` (1x1 per-pixel 30fps noise explodes H.264 bitrate 5-10x)
+    if scene.canvas.duration_secs > 30.0 {
+        for (i, layer) in scene.layers.iter().enumerate() {
+            if layer.grain > 0.0 && layer.grain_mode == crate::schema::GrainMode::Fine {
+                out.push(LintWarning {
+                    code: "FINE_GRAIN_HIGH_BITRATE",
+                    path: format!("layers[{i}]"),
+                    message: format!(
+                        "layers[{i}] uses grain={:.2} with grain_mode=\"fine\" on a {:.1}s scene, which breaks H.264 inter-frame compression and inflates file size 5-10x",
+                        layer.grain, scene.canvas.duration_secs
+                    ),
+                    fix: Some("switch to \"grain_mode\": \"film\" (default) or omit grain_mode for organic 16mm grain at normal bitrate".to_string()),
+                    affected_paths: Vec::new(),
+                });
+                break;
             }
         }
     }
@@ -494,6 +517,8 @@ fn static_layer_xy(layer: &Layer) -> Option<(f32, f32)> {
         | LayerKind::Video { x, y, .. }
         | LayerKind::Waveform { x, y, .. }
         | LayerKind::Particles { x, y, .. }
+        | LayerKind::Caption { x, y, .. }
+        | LayerKind::Path { x, y, .. }
         | LayerKind::Lottie { x, y, .. }
         | LayerKind::Container { x, y, .. } => Some((*x, *y)),
         LayerKind::Circle { cx, cy, .. } => Some((*cx, *cy)),
@@ -808,9 +833,17 @@ pub fn validate_no_unknown_fields(raw: &str) -> anyhow::Result<()> {
             "profiles",
             "fonts",
             "audio",
+            "audio_mastering",
             "layers",
         ],
     )?;
+    if let Some(mastering) = root.get("audio_mastering").and_then(|v| v.as_object()) {
+        check_allowed_keys(
+            mastering,
+            "audio_mastering",
+            &["loudnorm_lufs", "true_peak_db", "lra"],
+        )?;
+    }
     if let Some(world) = root.get("world").and_then(|v| v.as_object()) {
         check_allowed_keys(
             world,
@@ -853,6 +886,7 @@ pub fn validate_no_unknown_fields(raw: &str) -> anyhow::Result<()> {
                     obj,
                     &format!("audio[{i}]"),
                     &[
+                        "id",
                         "src",
                         "start_sec",
                         "volume",
@@ -861,6 +895,10 @@ pub fn validate_no_unknown_fields(raw: &str) -> anyhow::Result<()> {
                         "playback_rate",
                         "fade_in_secs",
                         "fade_out_secs",
+                        "duck_by",
+                        "duck_db",
+                        "duck_attack_ms",
+                        "duck_release_ms",
                         "animations",
                     ],
                 )?;
@@ -889,6 +927,7 @@ fn check_allowed_keys(
 /// Fields accepted on every layer regardless of `type`.
 pub(crate) const COMMON_LAYER_FIELDS: &[&str] = &[
     "name",
+    "parent",
     "type",
     "start_sec",
     "end_sec",
@@ -1044,8 +1083,21 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
     (
         "waveform",
         &[
-            "x", "y", "width", "height", "bars", "bar_gap", "color", "seed", "speed", "opacity",
-            "rotation", "scale",
+            "x",
+            "y",
+            "width",
+            "height",
+            "bars",
+            "bar_gap",
+            "color",
+            "seed",
+            "speed",
+            "audio_src",
+            "audio_offset_sec",
+            "sensitivity",
+            "opacity",
+            "rotation",
+            "scale",
         ],
     ),
     (
@@ -1070,6 +1122,48 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
         &[
             "x", "y", "width", "height", "count", "seed", "speed", "gravity", "spread", "angle",
             "size", "color", "colors", "shape", "opacity", "rotation", "scale",
+        ],
+    ),
+    (
+        "caption",
+        &[
+            "x",
+            "y",
+            "src",
+            "cues",
+            "preset",
+            "font_size",
+            "line_height",
+            "font_family",
+            "font_weight",
+            "text_align",
+            "color",
+            "highlight_color",
+            "background",
+            "padding",
+            "radius",
+            "outline",
+            "max_width",
+            "opacity",
+            "scale",
+        ],
+    ),
+    (
+        "path",
+        &[
+            "x",
+            "y",
+            "points",
+            "morph_keyframes",
+            "closed",
+            "smooth",
+            "color",
+            "gradient",
+            "border_color",
+            "border_width",
+            "opacity",
+            "rotation",
+            "scale",
         ],
     ),
     (
@@ -1399,6 +1493,11 @@ fn check_layer_assets(
             LayerKind::Svg { src, .. } => (Some(src), "svg"),
             LayerKind::Video { src, .. } => (Some(src), "video"),
             LayerKind::Lottie { src, .. } => (Some(src), "lottie"),
+            LayerKind::Caption { src: Some(src), .. } => (Some(src), "caption"),
+            LayerKind::Waveform {
+                audio_src: Some(src),
+                ..
+            } => (Some(src), "waveform audio"),
             #[cfg(feature = "exp-3d")]
             LayerKind::Mesh3d { src: Some(src), .. } => (Some(src), "3D model"),
             LayerKind::Container { children, .. } => {

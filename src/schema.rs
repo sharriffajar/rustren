@@ -13,17 +13,57 @@ pub struct Scene {
     pub fonts: Vec<String>,
     #[serde(default)]
     pub audio: Vec<AudioTrack>,
+    #[serde(default)]
+    pub audio_mastering: Option<AudioMasteringSpec>,
     pub layers: Vec<Layer>,
 }
 
+/// Native FFmpeg audio mastering targets applied to the final mixed audio stream.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AudioMasteringSpec {
+    /// Integrated loudness target in LUFS (e.g. -14.0 for YouTube/TikTok, -16.0 for podcasts)
+    #[serde(default = "default_loudnorm_lufs")]
+    pub loudnorm_lufs: f32,
+    /// True peak ceiling in dBTP (default -1.5)
+    #[serde(default = "default_true_peak_db")]
+    pub true_peak_db: f32,
+    /// Loudness range target in LU (default 11.0)
+    #[serde(default = "default_lra")]
+    pub lra: f32,
+}
+
+fn default_loudnorm_lufs() -> f32 {
+    -14.0
+}
+
+fn default_true_peak_db() -> f32 {
+    -1.5
+}
+
+fn default_lra() -> f32 {
+    11.0
+}
+
+fn default_duck_db() -> f32 {
+    -10.0
+}
+
+fn default_duck_attack_ms() -> f32 {
+    25.0
+}
+
+fn default_duck_release_ms() -> f32 {
+    250.0
+}
+
 /// Film grain rendering mode:
-/// - `fine` (default, v1.1 compatible): 1x1 per-pixel noise at 30fps (highest detail, larger H.264 bitrate)
-/// - `film`: coarse 2x2 grain at 12fps cadence (organic 16mm look, much faster libx264 encode & smaller MP4)
+/// - `film` (default): coarse 2x2 grain at 12fps cadence (organic 16mm look, much faster libx264 encode & 5-10x smaller MP4)
+/// - `fine`: 1x1 per-pixel noise at 30fps (highest detail, very high H.264 bitrate; avoid on >30s videos)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GrainMode {
-    #[default]
     Fine,
+    #[default]
     Film,
 }
 
@@ -501,6 +541,50 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
             *gravity *= s;
             *speed *= s;
         }
+        LayerKind::Caption {
+            x,
+            y,
+            font_size,
+            padding,
+            radius,
+            outline,
+            max_width,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            *font_size *= s;
+            *padding *= s;
+            *radius *= s;
+            if let Some(o) = outline {
+                o.width *= s;
+            }
+            if let Some(mw) = max_width {
+                *mw *= s;
+            }
+        }
+        LayerKind::Path {
+            x,
+            y,
+            points,
+            morph_keyframes,
+            border_width,
+            ..
+        } => {
+            *x *= s;
+            *y *= s;
+            for pt in points.iter_mut() {
+                pt[0] *= s;
+                pt[1] *= s;
+            }
+            for kf in morph_keyframes.iter_mut() {
+                for pt in kf.points.iter_mut() {
+                    pt[0] *= s;
+                    pt[1] *= s;
+                }
+            }
+            *border_width *= s;
+        }
         LayerKind::Container {
             x,
             y,
@@ -589,6 +673,8 @@ fn default_bg() -> String {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AudioTrack {
+    #[serde(default)]
+    pub id: Option<String>,
     pub src: String,
     #[serde(default)]
     pub start_sec: f32,
@@ -604,6 +690,18 @@ pub struct AudioTrack {
     pub fade_in_secs: f32,
     #[serde(default)]
     pub fade_out_secs: f32,
+    /// Optional `id` of another track that sidechain-ducks this track when active
+    #[serde(default)]
+    pub duck_by: Option<String>,
+    /// Target ducking attenuation in dB (negative, default -10.0)
+    #[serde(default = "default_duck_db")]
+    pub duck_db: f32,
+    /// Sidechain attack time in milliseconds (default 25.0)
+    #[serde(default = "default_duck_attack_ms")]
+    pub duck_attack_ms: f32,
+    /// Sidechain release time in milliseconds (default 250.0)
+    #[serde(default = "default_duck_release_ms")]
+    pub duck_release_ms: f32,
     #[serde(default)]
     pub animations: Vec<Animation>,
 }
@@ -612,6 +710,9 @@ pub struct AudioTrack {
 pub struct Layer {
     #[serde(default)]
     pub name: Option<String>,
+    /// Optional `name` of another root layer in the same space whose transform (position, rotation, scale) this layer inherits.
+    #[serde(default)]
+    pub parent: Option<String>,
     #[serde(default)]
     pub start_sec: f32,
     pub end_sec: Option<f32>,
@@ -838,6 +939,58 @@ pub enum FitSpec {
     Fill,
     Cover,
     Contain,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PathKeyframe {
+    pub time: f32,
+    pub points: Vec<[f32; 2]>,
+    #[serde(default)]
+    pub easing: Easing,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CaptionWord {
+    pub text: String,
+    pub start_sec: f32,
+    pub end_sec: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CaptionCue {
+    pub start_sec: f32,
+    pub end_sec: f32,
+    pub text: String,
+    #[serde(default)]
+    pub words: Vec<CaptionWord>,
+}
+
+fn default_caption_preset() -> String {
+    "pill".to_string()
+}
+
+fn default_caption_weight() -> FontWeightSpec {
+    FontWeightSpec::Bold
+}
+
+fn default_caption_align() -> TextAlignSpec {
+    TextAlignSpec::Center
+}
+
+fn default_caption_highlight() -> String {
+    "#FACC15".to_string()
+}
+
+fn default_caption_bg() -> Option<String> {
+    Some("#000000B3".to_string())
+}
+
+fn default_caption_padding() -> f32 {
+    16.0
+}
+
+fn default_caption_radius() -> f32 {
+    14.0
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1191,6 +1344,12 @@ pub enum LayerKind {
         seed: u64,
         #[serde(default = "default_scale")]
         speed: f32,
+        #[serde(default)]
+        audio_src: Option<String>,
+        #[serde(default)]
+        audio_offset_sec: f32,
+        #[serde(default = "default_scale")]
+        sensitivity: f32,
         #[serde(default = "default_opacity")]
         opacity: f32,
         #[serde(default)]
@@ -1250,6 +1409,74 @@ pub enum LayerKind {
         colors: Vec<String>,
         #[serde(default)]
         shape: ParticleShapeSpec,
+        #[serde(default = "default_opacity")]
+        opacity: f32,
+        #[serde(default)]
+        rotation: f32,
+        #[serde(default = "default_scale")]
+        scale: f32,
+    },
+    Caption {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        src: Option<String>,
+        #[serde(default)]
+        cues: Vec<CaptionCue>,
+        #[serde(default = "default_caption_preset")]
+        preset: String,
+        #[serde(default = "default_font_size")]
+        font_size: f32,
+        #[serde(default)]
+        line_height: Option<f32>,
+        #[serde(default)]
+        font_family: Option<String>,
+        #[serde(default = "default_caption_weight")]
+        font_weight: FontWeightSpec,
+        #[serde(default = "default_caption_align")]
+        text_align: TextAlignSpec,
+        #[serde(default = "default_color_white")]
+        color: String,
+        #[serde(default = "default_caption_highlight")]
+        highlight_color: String,
+        #[serde(default = "default_caption_bg")]
+        background: Option<String>,
+        #[serde(default = "default_caption_padding")]
+        padding: f32,
+        #[serde(default = "default_caption_radius")]
+        radius: f32,
+        #[serde(default)]
+        outline: Option<TextOutlineSpec>,
+        #[serde(default)]
+        max_width: Option<f32>,
+        #[serde(default = "default_opacity")]
+        opacity: f32,
+        #[serde(default = "default_scale")]
+        scale: f32,
+    },
+    Path {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        points: Vec<[f32; 2]>,
+        #[serde(default)]
+        morph_keyframes: Vec<PathKeyframe>,
+        #[serde(default)]
+        closed: bool,
+        #[serde(default)]
+        smooth: bool,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        gradient: Option<LinearGradientSpec>,
+        #[serde(default)]
+        border_color: Option<String>,
+        #[serde(default)]
+        border_width: f32,
         #[serde(default = "default_opacity")]
         opacity: f32,
         #[serde(default)]

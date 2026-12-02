@@ -565,6 +565,15 @@ async fn layout_endpoint(
         return api_error(StatusCode::BAD_REQUEST, e.to_string());
     }
 
+    let _permit = match state.semaphore.clone().acquire_owned().await {
+        Ok(p) => p,
+        Err(_) => {
+            return api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Render worker pool unavailable",
+            );
+        }
+    };
     let cache_dir = state.config.cache_dir.clone();
     let res = tokio::task::spawn_blocking(move || -> anyhow::Result<serde_json::Value> {
         let assets = crate::assets::AssetStore::load_for_scene_with_base(&scene, &cache_dir, None)?;
@@ -799,8 +808,12 @@ async fn process_job(state: AppState, job: QueuedJob) {
             "error": err_msg,
         });
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = ureq::post(&webhook_url)
+            let agent = ureq::AgentBuilder::new()
                 .timeout(Duration::from_secs(10))
+                .redirects(0)
+                .build();
+            let _ = agent
+                .post(&webhook_url)
                 .set("Content-Type", "application/json")
                 .send_string(&payload.to_string());
         })
@@ -933,8 +946,12 @@ struct LlmProxyRequest {
 async fn llm_proxy_endpoint(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<LlmProxyRequest>,
 ) -> impl IntoResponse {
+    if let Err(resp) = check_auth(&headers, &state.config.api_key) {
+        return resp;
+    }
     if let Err(resp) = check_rate_limit(&state, addr.ip()).await {
         return resp;
     }
@@ -975,16 +992,22 @@ async fn llm_proxy_endpoint(
         if !api_key.trim().is_empty() {
             r = r.set("Authorization", &format!("Bearer {}", api_key.trim()));
         }
+        const MAX_PROXY_RESP_BYTES: u64 = 4 * 1024 * 1024;
+        let read_capped = |resp: ureq::Response| -> String {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            let _ = resp
+                .into_reader()
+                .take(MAX_PROXY_RESP_BYTES)
+                .read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        };
         match r.send_string(&body_str) {
             Ok(resp) => {
                 let status = resp.status();
-                let text = resp.into_string().unwrap_or_default();
-                Ok((status, text))
+                Ok((status, read_capped(resp)))
             }
-            Err(ureq::Error::Status(code, resp)) => {
-                let text = resp.into_string().unwrap_or_default();
-                Ok((code, text))
-            }
+            Err(ureq::Error::Status(code, resp)) => Ok((code, read_capped(resp))),
             Err(e) => Err(e.to_string()),
         }
     })
@@ -1014,6 +1037,7 @@ async fn llm_proxy_endpoint(
 }
 
 fn build_router(state: AppState) -> Router {
+    crate::renderer::set_allow_lottie_fs_reads(state.config.limits.allow_local_paths);
     Router::new()
         .route("/", get(get_index))
         .route("/llms.txt", get(get_index))

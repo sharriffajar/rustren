@@ -218,6 +218,7 @@ pub fn clear_render_caches() {
         .unwrap_or_else(|e| e.into_inner())
         .clear();
     text::clear_text_raster_cache();
+    super::lottie::bump_lottie_cache_epoch();
 }
 
 pub fn reset_cache_stats() {

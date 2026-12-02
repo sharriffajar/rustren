@@ -29,7 +29,7 @@ AI generates (JSON / HTML) → Compiler parses to IR → Schema validates → Pr
 **100% Rust, no browser. `JSON / HTML in → MP4 out.`**
 
 - **Source JSON:** [examples/showreel.json](examples/showreel.json) (`93` root layers, `16` scenes including 2.5D spatial cards, isometric bento, card flips, surface shaders, and finale)
-- **Output MP4:** [assets/showreel.mp4](assets/showreel.mp4) (`1280×720 @ 30fps`, `60.0s` / `1,800` frames, default `--crf 18 --preset medium`)
+- **Output MP4:** [assets/showreel.mp4](assets/showreel.mp4) (`1280×720 @ 30fps`, `60.0s` / `1,800` frames, `--final` / `--crf 18 --preset medium`)
 - **Hardware & Provenance:** `8 vCPU` Intel Xeon E5-2630 v4 @ 2.20GHz, `15 GiB` RAM (CPU-only, `libx264` via `ffmpeg`, measured on `rustren v0.4.0`, Nov 2026)
 
 | Metric | Measured (`--preset medium --crf 18`) |
@@ -75,8 +75,8 @@ xychart-beta
 | `superfast` | `6.79s` | `265.1 fps` (`8.84×`) | `3.4 MB` |
 | `veryfast` | `8.09s` | `222.5 fps` (`7.42×`) | `1.9 MB` |
 | `faster` | `9.59s` | `187.7 fps` (`6.26×`) | `2.0 MB` |
-| `fast` | `10.27s` | `175.3 fps` (`5.84×`) | `2.1 MB` |
-| `medium` *(default)* | `11.71s` | `153.7 fps` (`5.12×`) | `2.2 MB` |
+| `fast` *(default)* | `10.27s` | `175.3 fps` (`5.84×`) | `2.1 MB` |
+| `medium` *(`--final`)* | `11.71s` | `153.7 fps` (`5.12×`) | `2.2 MB` |
 
 </details>
 

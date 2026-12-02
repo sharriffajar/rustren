@@ -266,6 +266,10 @@ pub struct AssetStore {
     pub lotties: HashMap<String, serde_json::Value>,
     pub videos: HashMap<String, VideoAsset>,
     pub audio_paths: Vec<PathBuf>,
+    /// Decoded 8kHz mono PCM buffers keyed by `Waveform.audio_src` for real audio-reactive bars.
+    pub audio_envelopes: HashMap<String, Vec<f32>>,
+    /// Parsed SRT/VTT/JSON cues keyed by `Caption.src`.
+    pub captions: HashMap<String, Vec<crate::schema::CaptionCue>>,
     /// Uploaded `.glb`/`.gltf` models keyed by the layer's `src` string, parsed
     /// once at load time instead of per frame.
     #[cfg(feature = "exp-3d")]
@@ -334,6 +338,34 @@ fn collect_image_last_use(
                 (s, e)
             }
         };
+        let mut record_use = |src: &str| {
+            let entry = out.entry(src.to_string()).or_insert(eff_end);
+            if eff_end > *entry {
+                *entry = eff_end;
+            }
+        };
+        for extra_src in [
+            layer.uv_warp.as_ref().and_then(|u| u.mask_src.as_deref()),
+            layer.relight.as_ref().and_then(|r| r.normal_src.as_deref()),
+            layer
+                .relight
+                .as_ref()
+                .and_then(|r| r.emission_src.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            record_use(extra_src);
+        }
+        if let Some(ref matte) = layer.matte_layer {
+            collect_image_last_use(
+                std::slice::from_ref(matte.as_ref()),
+                crate::schema::TimelineMode::Global,
+                eff_start,
+                eff_end,
+                out,
+            );
+        }
         match &layer.kind {
             LayerKind::Image { src, .. } => {
                 let entry = out.entry(src.clone()).or_insert(eff_end);
@@ -441,8 +473,11 @@ impl AssetStore {
         let mut svgs = HashMap::new();
         let mut lotties = HashMap::new();
         let mut videos = HashMap::new();
+        let mut audio_envelopes = HashMap::new();
+        let mut captions = HashMap::new();
         collect_layer_assets(
             &scene.layers,
+            scene.canvas.duration_secs,
             cache_dir,
             base_dir,
             video_cache_bytes,
@@ -450,6 +485,8 @@ impl AssetStore {
             &mut svgs,
             &mut lotties,
             &mut videos,
+            &mut audio_envelopes,
+            &mut captions,
         )?;
 
         let mut audio_paths = Vec::with_capacity(scene.audio.len());
@@ -468,6 +505,8 @@ impl AssetStore {
             lotties,
             videos,
             audio_paths,
+            audio_envelopes,
+            captions,
             #[cfg(feature = "exp-3d")]
             mesh3d,
         })
@@ -528,6 +567,7 @@ fn collect_mesh3d_models_into(
 
 fn collect_layer_assets(
     layers: &[Layer],
+    scene_duration_secs: f32,
     cache_dir: &Path,
     base_dir: Option<&Path>,
     video_cache_bytes: usize,
@@ -535,11 +575,14 @@ fn collect_layer_assets(
     svgs: &mut HashMap<String, Vec<u8>>,
     lotties: &mut HashMap<String, serde_json::Value>,
     videos: &mut HashMap<String, VideoAsset>,
+    audio_envelopes: &mut HashMap<String, Vec<f32>>,
+    captions: &mut HashMap<String, Vec<crate::schema::CaptionCue>>,
 ) -> Result<()> {
     for layer in layers {
         if let Some(ref matte) = layer.matte_layer {
             collect_layer_assets(
                 std::slice::from_ref(matte.as_ref()),
+                scene_duration_secs,
                 cache_dir,
                 base_dir,
                 video_cache_bytes,
@@ -547,6 +590,8 @@ fn collect_layer_assets(
                 svgs,
                 lotties,
                 videos,
+                audio_envelopes,
+                captions,
             )?;
         }
         for extra_src in [
@@ -600,6 +645,26 @@ fn collect_layer_assets(
                     videos.insert(src.clone(), asset);
                 }
             }
+            LayerKind::Waveform {
+                audio_src: Some(src),
+                audio_offset_sec,
+                ..
+            } => {
+                if !src.is_empty() && !audio_envelopes.contains_key(src) {
+                    let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
+                    let max_dur =
+                        (scene_duration_secs + audio_offset_sec.max(0.0) + 1.0).min(600.0);
+                    let pcm = crate::encoder::decode_audio_pcm_mono(&path, 8000, Some(max_dur))?;
+                    audio_envelopes.insert(src.clone(), pcm);
+                }
+            }
+            LayerKind::Caption { src: Some(src), .. } => {
+                if !src.is_empty() && !captions.contains_key(src) {
+                    let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
+                    let parsed = crate::captions::parse_caption_file(&path)?;
+                    captions.insert(src.clone(), parsed);
+                }
+            }
             LayerKind::Lottie { src, .. } => {
                 if !lotties.contains_key(src) {
                     if src.trim_start().starts_with('{') {
@@ -617,6 +682,7 @@ fn collect_layer_assets(
             LayerKind::Container { children, .. } => {
                 collect_layer_assets(
                     children,
+                    scene_duration_secs,
                     cache_dir,
                     base_dir,
                     video_cache_bytes,
@@ -624,6 +690,8 @@ fn collect_layer_assets(
                     svgs,
                     lotties,
                     videos,
+                    audio_envelopes,
+                    captions,
                 )?;
             }
             _ => {}

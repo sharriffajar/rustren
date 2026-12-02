@@ -1,7 +1,8 @@
 [package]
 name = "rustren"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
+rust-version = "1.88"
 license = "AGPL-3.0-only"
 description = "Browserless 2.5D Video Render Engine in Rust"
 repository = "https://github.com/sharriffajar/rustren"
@@ -14,6 +15,8 @@ exclude = [
     "examples/",
     "scripts/",
     "sdk/",
+    "skills/",
+    "tests/sdk_parity.rs",
 ]
 
 [features]
