@@ -5,6 +5,8 @@ pub mod inspect;
 mod layout;
 mod living_raster;
 mod lottie;
+#[cfg(feature = "server")]
+pub use lottie::set_allow_lottie_fs_reads;
 pub mod mesh3d;
 mod svg_draw;
 #[cfg(test)]
@@ -111,6 +113,9 @@ pub fn parse_hex_color(hex: &str, opacity_override: f32) -> Result<Color> {
     }
 
     let hex = trimmed.trim_start_matches('#');
+    if !hex.is_ascii() {
+        return Err(anyhow!("Invalid non-ASCII hex color: #{}", hex));
+    }
     // CSS shorthand hex: expand `#RGB`/`#RGBA` by doubling each nibble so the
     // schema's `{3}` alternative renders instead of failing.
     let expanded;
@@ -156,6 +161,10 @@ fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
         || layer.grain > 0.0
         || layer.z_index != 0.0
         || !layer.animations.is_empty()
+        || layer.uv_warp.is_some()
+        || layer.relight.is_some()
+        || layer.echo.is_some()
+        || layer.track_matte != TrackMatteMode::None
         || layer
             .wave_warp
             .as_ref()
@@ -186,6 +195,9 @@ fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
         LayerKind::Text {
             text_animator: Some(_),
             ..
+        }
+        | LayerKind::Text {
+            dynamic: Some(_), ..
         } => false,
         LayerKind::Container { children, .. } => children
             .iter()
@@ -281,6 +293,10 @@ fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mu
         return false;
     }
 
+    if layer.parent.is_some() {
+        return false;
+    }
+
     for a in &layer.animations {
         fnv1a_feed(h, &[a.property as u8]);
         if matches!(a.property, AnimProperty::Color | AnimProperty::BorderColor) {
@@ -366,7 +382,15 @@ pub fn compute_frame_temporal_signature(
     time_sec: f32,
     static_prefix_len: usize,
 ) -> Option<u64> {
+    if scene.world.is_some() {
+        return None;
+    }
     let mut h: u64 = 0xcbf29ce484222325;
+    // Include scene identity address + canvas dimensions so different scenes never alias.
+    fnv1a_feed(
+        &mut h,
+        &(scene as *const Scene as usize as u64).to_le_bytes(),
+    );
     fnv1a_feed(&mut h, &scene.canvas.width.to_le_bytes());
     fnv1a_feed(&mut h, &scene.canvas.height.to_le_bytes());
     fnv1a_feed(&mut h, &(scene.layers.len() as u64).to_le_bytes());
@@ -379,6 +403,9 @@ pub fn compute_frame_temporal_signature(
         let end_sec = effective_end_sec(layer, dur);
         if time_sec < layer.start_sec || time_sec > end_sec {
             continue;
+        }
+        if layer.uv_warp.is_some() || layer.relight.is_some() || layer.motion_blur > 0.01 {
+            return None;
         }
         fnv1a_feed(&mut h, &(idx as u32).to_le_bytes());
         if !hash_active_layer_state(layer, time_sec, dur, &mut h) {
@@ -1228,8 +1255,16 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
     };
-    let tx = eval_property(&layer.animations, AnimProperty::X, time_sec, bx);
-    let ty = eval_property(&layer.animations, AnimProperty::Y, time_sec, by);
+    let (tx, ty) = match &layer.kind {
+        LayerKind::Circle { cx, cy, .. } => (
+            eval_property(&layer.animations, AnimProperty::Cx, time_sec, *cx),
+            eval_property(&layer.animations, AnimProperty::Cy, time_sec, *cy),
+        ),
+        _ => (
+            eval_property(&layer.animations, AnimProperty::X, time_sec, bx),
+            eval_property(&layer.animations, AnimProperty::Y, time_sec, by),
+        ),
+    };
     let rot = eval_property(
         &layer.animations,
         AnimProperty::Rotation,
@@ -1260,11 +1295,18 @@ fn resolve_parent_chain_transform(
     time_sec: f32,
 ) -> Transform {
     let mut chain = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    if let Some(self_name) = layer.name.as_deref() {
+        visited.insert(self_name);
+    }
     let mut cur = layer.parent.as_deref();
     let mut depth = 0usize;
     while let Some(pname) = cur
         && depth < 8
     {
+        if !visited.insert(pname) {
+            break;
+        }
         let Some(&p_layer) = lookup.get(pname) else {
             break;
         };
@@ -1584,7 +1626,9 @@ fn render_layer_scoped(
     let blend = map_blend_mode(layer.blend_mode);
     let (pw, ph) = (pixmap.width(), pixmap.height());
 
-    if can_use_blur_cache(layer, layout_override, eff_op, time_sec) {
+    if parent_transform.is_identity()
+        && can_use_blur_cache(layer, layout_override, eff_op, time_sec)
+    {
         let (dx, dy, eff_scale) = layer_pose_offset_and_scale(layer, layout_override, time_sec);
         let sig_hash = THREAD_SIG_BUF.with(|cell| {
             let mut buf = cell.borrow_mut();
@@ -2308,12 +2352,12 @@ fn render_layer_inner(
                     let eff_max_w =
                         max_width.unwrap_or_else(|| (pixmap.width() as f32 * 0.84).max(120.0));
                     let spans: Vec<crate::schema::TextSpan> =
-                        if !cue.words.is_empty() && preset != "plain" {
+                        if !cue.words.is_empty() && preset == "karaoke" {
                             cue.words
                                 .iter()
                                 .enumerate()
                                 .map(|(wi, w)| {
-                                    let active = time_sec >= w.start_sec && time_sec <= w.end_sec;
+                                    let active = time_sec >= w.start_sec && time_sec < w.end_sec;
                                     let txt = if wi + 1 < cue.words.len() {
                                         format!("{} ", w.text)
                                     } else {
@@ -2348,18 +2392,33 @@ fn render_layer_inner(
                         Some(eff_max_w),
                         eff_scale,
                     );
+                    let box_w = text::resolve_text_box_width(
+                        layout_override,
+                        Some(eff_max_w),
+                        tw,
+                        *text_align,
+                    );
                     let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
-                    let (tx, ty) = match layer.anchor {
+                    let (box_x, box_y) = match layer.anchor {
                         crate::schema::AnchorSpec::TopLeft => (rx, ry),
-                        crate::schema::AnchorSpec::TopCenter => (rx - tw * 0.5, ry),
-                        crate::schema::AnchorSpec::TopRight => (rx - tw, ry),
+                        crate::schema::AnchorSpec::TopCenter => (rx - box_w * 0.5, ry),
+                        crate::schema::AnchorSpec::TopRight => (rx - box_w, ry),
                         crate::schema::AnchorSpec::CenterLeft => (rx, ry - th * 0.5),
-                        crate::schema::AnchorSpec::Center => (rx - tw * 0.5, ry - th * 0.5),
-                        crate::schema::AnchorSpec::CenterRight => (rx - tw, ry - th * 0.5),
+                        crate::schema::AnchorSpec::Center => (rx - box_w * 0.5, ry - th * 0.5),
+                        crate::schema::AnchorSpec::CenterRight => (rx - box_w, ry - th * 0.5),
                         crate::schema::AnchorSpec::BottomLeft => (rx, ry - th),
-                        crate::schema::AnchorSpec::BottomCenter => (rx - tw * 0.5, ry - th),
-                        crate::schema::AnchorSpec::BottomRight => (rx - tw, ry - th),
+                        crate::schema::AnchorSpec::BottomCenter => (rx - box_w * 0.5, ry - th),
+                        crate::schema::AnchorSpec::BottomRight => (rx - box_w, ry - th),
                     };
+                    let tx = match *text_align {
+                        crate::schema::TextAlignSpec::Left
+                        | crate::schema::TextAlignSpec::Start => box_x,
+                        crate::schema::TextAlignSpec::Center => box_x + (box_w - tw).max(0.0) * 0.5,
+                        crate::schema::TextAlignSpec::Right | crate::schema::TextAlignSpec::End => {
+                            box_x + (box_w - tw).max(0.0)
+                        }
+                    };
+                    let ty = box_y;
 
                     if preset != "clean"
                         && let Some(bg) = background.as_deref()

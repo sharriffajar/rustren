@@ -221,15 +221,40 @@ fn validate_layers_assets(
                 layer_count,
             )?;
         }
+        for extra_src in [
+            layer.uv_warp.as_ref().and_then(|u| u.mask_src.as_deref()),
+            layer.relight.as_ref().and_then(|r| r.normal_src.as_deref()),
+            layer
+                .relight
+                .as_ref()
+                .and_then(|r| r.emission_src.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            validate_asset_ref(extra_src, allow_local_paths, false)?;
+        }
         match &layer.kind {
             LayerKind::Image { src, .. }
             | LayerKind::Video { src, .. }
             | LayerKind::Lottie { src, .. } => {
                 validate_asset_ref(src, allow_local_paths, false)?;
             }
-            #[cfg(feature = "exp-3d")]
-            LayerKind::Mesh3d { src: Some(src), .. } => {
+            LayerKind::Waveform {
+                audio_src: Some(src),
+                ..
+            }
+            | LayerKind::Caption { src: Some(src), .. } => {
                 validate_asset_ref(src, allow_local_paths, false)?;
+            }
+            #[cfg(feature = "exp-3d")]
+            LayerKind::Mesh3d { src, texture, .. } => {
+                if let Some(s) = src {
+                    validate_asset_ref(s, allow_local_paths, false)?;
+                }
+                if let Some(t) = texture {
+                    validate_asset_ref(t, allow_local_paths, false)?;
+                }
             }
             LayerKind::Svg { src, .. } => validate_asset_ref(src, allow_local_paths, true)?,
             LayerKind::Container { children, .. } => {

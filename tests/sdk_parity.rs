@@ -138,6 +138,8 @@ const LAYER_DEFS: &[&str] = &[
     "WaveformLayer",
     "LottieLayer",
     "ParticlesLayer",
+    "CaptionLayer",
+    "PathLayer",
     "Mesh3dLayer",
 ];
 

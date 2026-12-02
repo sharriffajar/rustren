@@ -1209,7 +1209,7 @@ pub(super) fn can_use_blur_cache(
     _eff_op: f32,
     time_sec: f32,
 ) -> bool {
-    if layer.wave_warp.is_some() {
+    if layer.wave_warp.is_some() || layer.parent.is_some() {
         return false;
     }
     let has_fx = layer.blur > 0.0

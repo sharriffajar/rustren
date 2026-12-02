@@ -535,8 +535,8 @@ mod exp_3d_tests {
         assert_eq!(cube.indices.len() % 3, 0);
 
         let sphere = Mesh::sphere(12, 24);
-        assert!(sphere.vertices.len() > 0);
-        assert!(sphere.indices.len() > 0);
+        assert!(!sphere.vertices.is_empty());
+        assert!(!sphere.indices.is_empty());
         assert_eq!(sphere.indices.len() % 3, 0);
 
         let pyramid = Mesh::pyramid();
@@ -544,8 +544,8 @@ mod exp_3d_tests {
         assert_eq!(pyramid.indices.len(), 18);
 
         let torus = Mesh::torus(0.5, 0.2, 16, 12);
-        assert!(torus.vertices.len() > 0);
-        assert!(torus.indices.len() > 0);
+        assert!(!torus.vertices.is_empty());
+        assert!(!torus.indices.is_empty());
         assert_eq!(torus.indices.len() % 3, 0);
     }
 

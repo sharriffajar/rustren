@@ -243,8 +243,8 @@ pub(super) fn build_text_buffer(
                 a = a.weight(Weight(w.to_u16()));
             }
             if let Some(fs) = sp.font_size {
-                let sfs = fs * scale;
-                let slh = line_height.unwrap_or(fs * 1.25) * scale;
+                let sfs = (fs * scale).max(1.0);
+                let slh = (line_height.unwrap_or(fs * 1.25) * scale).max(1.0);
                 a = a.metrics(Metrics::new(sfs, slh));
             }
             if let Some(col_hex) = sp.color.as_deref() {

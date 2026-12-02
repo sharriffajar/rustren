@@ -8,7 +8,9 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AudioTrack, Layer, RustrenScene } from "./rustren";
+import type { AudioTrack, HexColor, IncludeLayer, Layer, RustrenScene } from "./rustren";
+
+export type TimelineLayer = Exclude<Layer, IncludeLayer>;
 
 export type AspectPreset = "16:9" | "9:16" | "1:1" | "720p";
 
@@ -69,7 +71,7 @@ export interface SceneBuilderOptions {
   height?: number;
   fps?: number;
   durationSecs?: number;
-  background?: string;
+  background?: HexColor;
   aspect?: AspectPreset;
   schemaVersion?: string;
 }
@@ -128,7 +130,7 @@ export class SceneBuilder {
   }
 
   addSequence(
-    shots: Array<{ durationSecs: number; layers: Layer[] }>,
+    shots: Array<{ durationSecs: number; layers: TimelineLayer[] }>,
     opts: { startSec?: number; overlapSecs?: number; updateCanvasDuration?: boolean } = {},
   ): number {
     let cursor = opts.startSec ?? 0.0;
@@ -204,7 +206,7 @@ export class ManifestBuilder {
 
 export function lowerThird(
   layout: ResponsiveLayout,
-  opts: { title: string; subtitle?: string; accent?: string; startSec?: number; endSec?: number },
+  opts: { title: string; subtitle?: string; accent?: HexColor; startSec?: number; endSec?: number },
 ): Layer[] {
   const safe = layout.safeZone();
   const cardW = Math.min(safe.width * 0.72, 680);
@@ -274,18 +276,39 @@ export class RustrenCLI {
     return this.runJson(args);
   }
 
-  render(scenePath: string, output: string, opts: { draft?: boolean; crf?: number; preset?: string } = {}): unknown {
+  render(
+    scenePath: string,
+    output: string,
+    opts: { draft?: boolean; finalQuality?: boolean; crf?: number; preset?: string; composition?: string } = {},
+  ): unknown {
     const args = ["render", scenePath, "-o", output, "--error-format", "json"];
     if (opts.draft) args.push("--draft");
+    if (opts.finalQuality) args.push("--final");
     if (opts.crf !== undefined) args.push("--crf", String(opts.crf));
     if (opts.preset) args.push("--preset", opts.preset);
+    if (opts.composition) args.push("--composition", opts.composition);
     return this.runJson(args);
   }
 
-  build(manifestPath: string, output: string, opts: { draft?: boolean; noCache?: boolean } = {}): unknown {
+  build(
+    manifestPath: string,
+    output: string,
+    opts: {
+      draft?: boolean;
+      finalQuality?: boolean;
+      noCache?: boolean;
+      crf?: number;
+      preset?: string;
+      composition?: string;
+    } = {},
+  ): unknown {
     const args = ["build", manifestPath, "-o", output, "--error-format", "json"];
     if (opts.draft) args.push("--draft");
+    if (opts.finalQuality) args.push("--final");
     if (opts.noCache) args.push("--no-cache");
+    if (opts.crf !== undefined) args.push("--crf", String(opts.crf));
+    if (opts.preset) args.push("--preset", opts.preset);
+    if (opts.composition) args.push("--composition", opts.composition);
     return this.runJson(args);
   }
 }

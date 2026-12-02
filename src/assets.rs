@@ -338,6 +338,34 @@ fn collect_image_last_use(
                 (s, e)
             }
         };
+        let mut record_use = |src: &str| {
+            let entry = out.entry(src.to_string()).or_insert(eff_end);
+            if eff_end > *entry {
+                *entry = eff_end;
+            }
+        };
+        for extra_src in [
+            layer.uv_warp.as_ref().and_then(|u| u.mask_src.as_deref()),
+            layer.relight.as_ref().and_then(|r| r.normal_src.as_deref()),
+            layer
+                .relight
+                .as_ref()
+                .and_then(|r| r.emission_src.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            record_use(extra_src);
+        }
+        if let Some(ref matte) = layer.matte_layer {
+            collect_image_last_use(
+                std::slice::from_ref(matte.as_ref()),
+                crate::schema::TimelineMode::Global,
+                eff_start,
+                eff_end,
+                out,
+            );
+        }
         match &layer.kind {
             LayerKind::Image { src, .. } => {
                 let entry = out.entry(src.clone()).or_insert(eff_end);
@@ -449,6 +477,7 @@ impl AssetStore {
         let mut captions = HashMap::new();
         collect_layer_assets(
             &scene.layers,
+            scene.canvas.duration_secs,
             cache_dir,
             base_dir,
             video_cache_bytes,
@@ -538,6 +567,7 @@ fn collect_mesh3d_models_into(
 
 fn collect_layer_assets(
     layers: &[Layer],
+    scene_duration_secs: f32,
     cache_dir: &Path,
     base_dir: Option<&Path>,
     video_cache_bytes: usize,
@@ -552,6 +582,7 @@ fn collect_layer_assets(
         if let Some(ref matte) = layer.matte_layer {
             collect_layer_assets(
                 std::slice::from_ref(matte.as_ref()),
+                scene_duration_secs,
                 cache_dir,
                 base_dir,
                 video_cache_bytes,
@@ -616,11 +647,14 @@ fn collect_layer_assets(
             }
             LayerKind::Waveform {
                 audio_src: Some(src),
+                audio_offset_sec,
                 ..
             } => {
                 if !src.is_empty() && !audio_envelopes.contains_key(src) {
                     let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
-                    let pcm = crate::encoder::decode_audio_pcm_mono(&path, 8000)?;
+                    let max_dur =
+                        (scene_duration_secs + audio_offset_sec.max(0.0) + 1.0).min(600.0);
+                    let pcm = crate::encoder::decode_audio_pcm_mono(&path, 8000, Some(max_dur))?;
                     audio_envelopes.insert(src.clone(), pcm);
                 }
             }
@@ -648,6 +682,7 @@ fn collect_layer_assets(
             LayerKind::Container { children, .. } => {
                 collect_layer_assets(
                     children,
+                    scene_duration_secs,
                     cache_dir,
                     base_dir,
                     video_cache_bytes,

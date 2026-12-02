@@ -545,7 +545,6 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
             x,
             y,
             font_size,
-            line_height,
             padding,
             radius,
             outline,
@@ -555,9 +554,6 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
             *x *= s;
             *y *= s;
             *font_size *= s;
-            if let Some(lh) = line_height {
-                *lh *= s;
-            }
             *padding *= s;
             *radius *= s;
             if let Some(o) = outline {

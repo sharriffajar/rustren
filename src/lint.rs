@@ -1493,6 +1493,11 @@ fn check_layer_assets(
             LayerKind::Svg { src, .. } => (Some(src), "svg"),
             LayerKind::Video { src, .. } => (Some(src), "video"),
             LayerKind::Lottie { src, .. } => (Some(src), "lottie"),
+            LayerKind::Caption { src: Some(src), .. } => (Some(src), "caption"),
+            LayerKind::Waveform {
+                audio_src: Some(src),
+                ..
+            } => (Some(src), "waveform audio"),
             #[cfg(feature = "exp-3d")]
             LayerKind::Mesh3d { src: Some(src), .. } => (Some(src), "3D model"),
             LayerKind::Container { children, .. } => {

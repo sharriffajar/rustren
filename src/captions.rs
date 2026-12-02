@@ -66,9 +66,21 @@ pub fn parse_srt(input: &str) -> Vec<CaptionCue> {
 
 /// Parse WebVTT (`.vtt`) content into `CaptionCue` entries.
 pub fn parse_vtt(input: &str) -> Vec<CaptionCue> {
-    let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
-    let body = normalized.strip_prefix("WEBVTT").unwrap_or(&normalized);
-    parse_srt(body)
+    let trimmed = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let normalized = trimmed.replace("\r\n", "\n").replace('\r', "\n");
+    let mut filtered = Vec::new();
+    for block in normalized.split("\n\n") {
+        let first = block.lines().next().unwrap_or("").trim();
+        if first.starts_with("WEBVTT")
+            || first.starts_with("NOTE")
+            || first.starts_with("STYLE")
+            || first.starts_with("REGION")
+        {
+            continue;
+        }
+        filtered.push(block);
+    }
+    parse_srt(&filtered.join("\n\n"))
 }
 
 /// Parse `.srt`, `.vtt`, or word-level `.json` caption files.
@@ -105,10 +117,10 @@ pub fn parse_caption_file(path: &Path) -> Result<Vec<CaptionCue>> {
     }
 }
 
-/// Return the active cue at `time_sec`, if any.
+/// Return the active cue at `time_sec`, if any (half-open `[start_sec, end_sec)` so back-to-back cues cut cleanly).
 pub fn active_cue_at(cues: &[CaptionCue], time_sec: f32) -> Option<&CaptionCue> {
     cues.iter()
-        .find(|c| time_sec >= c.start_sec && time_sec <= c.end_sec)
+        .find(|c| time_sec >= c.start_sec && time_sec < c.end_sec)
 }
 
 #[cfg(test)]

@@ -10,7 +10,21 @@ use tiny_skia::{
     RadialGradient, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
+static LOTTIE_CACHE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static ALLOW_LOTTIE_FS_READS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+pub(super) fn bump_lottie_cache_epoch() {
+    LOTTIE_CACHE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(feature = "server")]
+pub fn set_allow_lottie_fs_reads(allow: bool) {
+    ALLOW_LOTTIE_FS_READS.store(allow, std::sync::atomic::Ordering::Relaxed);
+}
+
 thread_local! {
+    static LOTTIE_THREAD_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Per-thread reusable zeroed Pixmap pool to avoid repeated 5+ MB heap alloc/zero/free per layer.
     static LOTTIE_SCRATCH_POOL: RefCell<Vec<Pixmap>> = const { RefCell::new(Vec::new()) };
     /// Scoped per-render color overrides (`sid` / `nm` / lowercase `#rrggbb` -> RGBA `[0..1]`).
@@ -24,6 +38,16 @@ thread_local! {
 fn clear_compiled_prop_caches() {
     COMPILED_VEC_CACHE.with(|c| c.borrow_mut().clear());
     COMPILED_SHAPE_CACHE.with(|c| c.borrow_mut().clear());
+}
+
+fn sync_thread_lottie_epoch() {
+    let global = LOTTIE_CACHE_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+    LOTTIE_THREAD_EPOCH.with(|cell| {
+        if cell.get() != global {
+            clear_compiled_prop_caches();
+            cell.set(global);
+        }
+    });
 }
 
 #[derive(Clone)]
@@ -471,6 +495,7 @@ pub fn render_lottie_doc_ex(
     dst_tf: Transform,
     opacity: f32,
 ) -> bool {
+    sync_thread_lottie_epoch();
     let comp_w = doc.get("w").and_then(|v| v.as_f64()).unwrap_or(512.0) as f32;
     let comp_h = doc.get("h").and_then(|v| v.as_f64()).unwrap_or(512.0) as f32;
     let fr = doc.get("fr").and_then(|v| v.as_f64()).unwrap_or(30.0) as f32;
@@ -1983,6 +2008,9 @@ fn decode_lottie_image_asset(asset: &Value) -> Option<Arc<Pixmap>> {
     });
 
     if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 64 {
+            guard.clear();
+        }
         guard.insert(key, decoded.clone());
     }
     decoded
@@ -1992,13 +2020,15 @@ fn decode_image_bytes(u: &str, p: &str) -> Option<Vec<u8>> {
     if p.starts_with("data:") {
         let (_, payload) = p.split_once(',')?;
         decode_base64(payload)
-    } else {
+    } else if ALLOW_LOTTIE_FS_READS.load(std::sync::atomic::Ordering::Relaxed) {
         let full = if u.is_empty() {
             p.to_string()
         } else {
             format!("{}{}", u, p)
         };
         std::fs::read(full).ok()
+    } else {
+        None
     }
 }
 

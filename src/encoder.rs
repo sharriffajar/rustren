@@ -6,8 +6,22 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use crate::schema::{AudioMasteringSpec, AudioTrack};
 
 pub struct FfmpegPipe {
-    child: Child,
-    stdin: ChildStdin,
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    stderr_thread: Option<std::thread::JoinHandle<String>>,
+}
+
+impl Drop for FfmpegPipe {
+    fn drop(&mut self) {
+        self.stdin.take();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(h) = self.stderr_thread.take() {
+            let _ = h.join();
+        }
+    }
 }
 
 /// Partition host vCPUs between Rayon frame rendering and FFmpeg x264 encoding
@@ -94,7 +108,7 @@ fn detect_video_encoder() -> &'static str {
     })
 }
 
-const VALID_X264_PRESETS: &[&str] = &[
+pub(crate) const VALID_X264_PRESETS: &[&str] = &[
     "ultrafast",
     "superfast",
     "veryfast",
@@ -139,6 +153,9 @@ impl FfmpegPipe {
         let mut cmd = Command::new("ffmpeg");
         cmd.args([
             "-y",
+            "-hide_banner",
+            "-loglevel",
+            "warning",
             "-f",
             "rawvideo",
             "-pix_fmt",
@@ -238,25 +255,59 @@ impl FfmpegPipe {
             .take()
             .ok_or_else(|| anyhow!("Failed to open ffmpeg stdin"))?;
 
-        Ok(Self { child, stdin })
+        // Continuously drain stderr on a helper thread (capped to last 64 KiB) so FFmpeg
+        // can never deadlock on a full OS stderr pipe during long renders.
+        let stderr_thread = child.stderr.take().map(|mut err_pipe| {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut ring = Vec::with_capacity(8192);
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = err_pipe.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    ring.extend_from_slice(&buf[..n]);
+                    if ring.len() > 65536 {
+                        let excess = ring.len() - 65536;
+                        ring.drain(..excess);
+                    }
+                }
+                String::from_utf8_lossy(&ring).into_owned()
+            })
+        });
+
+        Ok(Self {
+            child: Some(child),
+            stdin: Some(stdin),
+            stderr_thread,
+        })
     }
 
     pub fn write_frame(&mut self, rgba: &[u8]) -> Result<()> {
-        self.stdin
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| anyhow!("ffmpeg stdin already closed"))?;
+        stdin
             .write_all(rgba)
             .context("Failed to write RGBA frame to ffmpeg stdin")?;
         Ok(())
     }
 
-    pub fn finish(self) -> Result<()> {
-        drop(self.stdin);
-        let output = self
+    pub fn finish(mut self) -> Result<()> {
+        self.stdin.take();
+        let mut child = self
             .child
-            .wait_with_output()
-            .context("Failed to wait for ffmpeg process")?;
+            .take()
+            .ok_or_else(|| anyhow!("ffmpeg child already consumed"))?;
+        let status = child.wait().context("Failed to wait for ffmpeg process")?;
+        let stderr = self
+            .stderr_thread
+            .take()
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
+        if !status.success() {
             return Err(anyhow!("ffmpeg exited with error:\n{}", stderr));
         }
         Ok(())
@@ -281,13 +332,19 @@ pub fn build_audio_filter_complex(
     }
 
     // Count how many tracks duck against each source track so we can `asplit` the source cleanly.
-    let mut duck_targets: std::collections::HashMap<usize, Vec<usize>> =
-        std::collections::HashMap::new();
+    // Use BTreeMap for deterministic filtergraph ordering, and skip chained/cyclic ducking
+    // (a track that is already ducked cannot also act as a sidechain source on its raw pad).
+    let mut ducked_set = std::collections::BTreeSet::new();
+    let mut duck_targets: std::collections::BTreeMap<usize, Vec<usize>> =
+        std::collections::BTreeMap::new();
     for (i, (track, _)) in audio_tracks.iter().enumerate() {
         if let Some(src_id) = &track.duck_by
             && let Some(&src_idx) = id_to_idx.get(src_id.as_str())
             && src_idx != i
+            && !ducked_set.contains(&src_idx)
+            && !duck_targets.contains_key(&i)
         {
+            ducked_set.insert(i);
             duck_targets.entry(src_idx).or_default().push(i);
         }
     }
@@ -361,7 +418,7 @@ pub fn build_audio_filter_complex(
         }
 
         filters.push(format!(
-            "[{input_idx}:a]{tempo_prefix}adelay={delay_ms}:all=1,{}{label}",
+            "[{input_idx}:a]{tempo_prefix}adelay={delay_ms}:all=1,{},aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo{label}",
             extra_filters.join(",")
         ));
     }
@@ -427,13 +484,21 @@ pub fn build_audio_filter_complex(
 }
 
 /// Decode an audio/video file to mono f32 PCM samples at `sample_rate` Hz via FFmpeg.
-pub fn decode_audio_pcm_mono(audio_path: &Path, sample_rate: u32) -> Result<Vec<f32>> {
+/// Bounded by `max_duration_secs` (hard-capped at 600s) to prevent unbounded RAM allocation.
+pub fn decode_audio_pcm_mono(
+    audio_path: &Path,
+    sample_rate: u32,
+    max_duration_secs: Option<f32>,
+) -> Result<Vec<f32>> {
+    let cap_secs = max_duration_secs.unwrap_or(600.0).clamp(0.1, 600.0);
     let output = Command::new("ffmpeg")
         .args([
             "-v",
             "error",
             "-i",
             &audio_path.to_string_lossy(),
+            "-t",
+            &format!("{cap_secs:.3}"),
             "-ac",
             "1",
             "-ar",

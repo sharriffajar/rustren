@@ -415,16 +415,22 @@ class RustrenCLI:
         output: str | Path,
         *,
         draft: bool = False,
+        final_quality: bool = False,
         crf: Optional[int] = None,
         preset: Optional[str] = None,
+        composition: Optional[str] = None,
     ) -> Dict[str, Any]:
         args = ["render", str(scene_path), "-o", str(output), "--error-format", "json"]
         if draft:
             args.append("--draft")
+        if final_quality:
+            args.append("--final")
         if crf is not None:
             args += ["--crf", str(crf)]
         if preset is not None:
             args += ["--preset", preset]
+        if composition is not None:
+            args += ["--composition", composition]
         return self._run(args)
 
     def build(
@@ -433,11 +439,23 @@ class RustrenCLI:
         output: str | Path,
         *,
         draft: bool = False,
+        final_quality: bool = False,
         no_cache: bool = False,
+        crf: Optional[int] = None,
+        preset: Optional[str] = None,
+        composition: Optional[str] = None,
     ) -> Dict[str, Any]:
         args = ["build", str(manifest_path), "-o", str(output), "--error-format", "json"]
         if draft:
             args.append("--draft")
+        if final_quality:
+            args.append("--final")
         if no_cache:
             args.append("--no-cache")
+        if crf is not None:
+            args += ["--crf", str(crf)]
+        if preset is not None:
+            args += ["--preset", preset]
+        if composition is not None:
+            args += ["--composition", composition]
         return self._run(args)

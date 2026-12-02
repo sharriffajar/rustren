@@ -2,8 +2,8 @@
 name: rustren
 description: Render MP4 videos from declarative HTML or JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics from still images, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> render loop. Don't use for full 3D game engines (experimental CPU `mesh3d` is opt-in via `--features exp-3d`), live streaming, or editing existing video timelines frame-by-frame in a GUI.
 metadata:
-  skill_version: "1.6.0"
-  rustren_version: "0.6.0"
+  skill_version: "1.6.1"
+  rustren_version: "0.6.1"
   schema_version: "1.2"
   renderer_version: "1.2"
 ---
@@ -102,7 +102,8 @@ Rules for the loop:
 | `validate <file>` | Lint without rendering | `--strict-determinism`, `--composition <name>`, `--error-format json`, `--fix` (+`--in-place`), `--ignore-unknown`, `--check-assets` |
 | `snapshot <file>` | PNG of one or more timestamps | `--t 1.5,5` (required), `--sheet`, `--cols N`, `-o` |
 | `layout <file>` | Computed boxes + text sizes as JSON | `--t <sec>`, `--diagnose` (overlap/clip/overflow) |
-| `render <file>` | Produce MP4 | `-o`, `--draft` (480p / <=12fps / crf=28 / ultrafast), `--crf` (default 18, overrides `--draft`), `--preset` (default medium, overrides `--draft`), `--profile`, `--composition` |
+| `render <file>` | Produce MP4 | `-o`, `--draft` (480p / <=12fps / crf=28 / ultrafast), `--final` (`crf=18`, `preset=medium` mastering), `--crf` (default `22`), `--preset` (default `fast`), `--profile`, `--composition` |
+| `build <manifest>` | Multi-segment MP4 build with SHA-256 segment cache | `-o`, `--draft`, `--final`, `--no-cache`, `--crf`, `--preset`, `--composition`, `--error-format json` |
 | `capabilities` | Supported features as JSON | none |
 | `examples` | List built-in copy-ready scenes, or print one | `<name>`, `--tag <tag>`, `--error-format json` |
 | `watch <file>` | Re-render the active frame to PNG on every save | |
@@ -343,6 +344,7 @@ errors point at the offending tag (`line 2, column 3: <include> is missing a src
 
 ## Changelog
 
+- **1.6.1** (rustren 0.6.1, schema 1.2): added `rustren build` multi-segment manifest compiler + SHA-256 segment cache, native `audio_mastering` (`loudnorm`) & `duck_by` sidechain ducking, real PCM `Waveform.audio_src`, native `Caption` & morphable `Path` layers, cross-layer `parent`, official Python/TS SDK builders, and pit-of-success delivery defaults (`grain_mode="film"`, `crf=22`, `preset=fast`, `+faststart`, `--final`, `FINE_GRAIN_HIGH_BITRATE` lint, Mandatory Iteration Gate).
 - **1.6.0** (rustren 0.6.0, schema 1.2): added `rustren render --draft` (480p / <=12fps / CRF 28 / ultrafast preview via uniform scene-level scaling with `--crf`/`--preset` override precedence), documented the 6 silent-failure diagnostics (`CIRCLE_XY_ANIMATION`, `FLEX_CHILD_XY_IGNORED`, `AUDIO_MISSING_TRIM_END`, `TEXT_ANCHOR_VS_ALIGN`, `SVG_MISSING_VIEWBOX`, and HTML orphan `<path>` rejection), aligned JSON radial `gradient` (`cx`/`cy`/`r`/`fx`/`fy`) across `schema.json`/`lint.rs`/SDKs, documented global `Lottie` timing, and updated the Genre Skills Router for `stick-figure` and `dark-story` toolkits.
 - **1.5.0** (rustren 0.6.0, schema 1.2): documented the 2.5D `world` camera (presets incl. `whip_left` / `whip_right`, `space`, `depth_slot`), velocity-driven `motion_blur`, `uv_warp` / `relight` living raster, Lottie upgrades, `grain_mode`, echo `tint_colors`, and routed flat kinetic promo work to `skills/simple-motion/SKILL.md`.
 - **1.4.1** (rustren 0.5.1, schema 1.1): added longitudinal `wave_warp` axes (`stretch_x`, `stretch_y`) for rubber-band stretched typography and full `font_weight` support (`thin`..`black` and numeric `100`..`900`).
@@ -440,7 +442,7 @@ See [examples/kinetic_flat_promo_9x16.json](examples/kinetic_flat_promo_9x16.jso
 - **Chromatic Echo Text**: Add `"echo": { "count": 3, "step_sec": 0.035, "decay": 0.78, "tint_colors": ["#EEB843", "#E35B54", "#4B67D1"] }` on snappy `ease_out_back` text entries (HTML: `echo-colors="#EEB843,#E35B54,#4B67D1"`).
 - **Velocity-Driven 1D Motion Blur**: Set `"motion_blur": 1.2` (0.0–2.0; HTML: `motion-blur="1.2"`) on fast-moving `x`/`y` layers or on `scene.world` for automatic directional blur that collapses to `0px` at rest.
 - **Whip-Pan Camera Presets**: Use `"world": { "preset": "whip_left", "motion_blur": 1.4 }` or `"whip_right"` (alongside `push_in`, `pull_out`, `truck_left`, `truck_right`, `rack_focus`, `punch_cut`) for high-energy camera handoffs on `space: "world"` layers.
-- **Film Grain Mode**: Always prefer `"grain_mode": "film"` (coarse 2×2 grain at 12fps cadence — organic 16mm look and **5–10× smaller MP4**) over `"fine"` (default 1×1 per-pixel 30fps noise, which breaks H.264 inter-frame compression and inflates bitrate massively on >30s videos) alongside `"grain": 0.03..0.08` (HTML: `grain-mode="film"`).
+- **Film Grain Mode**: `"grain_mode": "film"` is the **default** (coarse 2×2 grain at 12fps cadence — organic 16mm look and **5–10× smaller MP4**). Avoid `"fine"` (1×1 per-pixel 30fps noise) on >30s videos alongside `"grain": 0.03..0.08` (HTML: `grain-mode="film"`).
 - **Shape-Driven Transitions**: Use full-bleed circle scale-throughs, inverted `track_matte` oval cutouts, and staggered tilted `rect` curtain wipes instead of hard cuts.
 - **9:16 Safe-Zone Discipline**: Text outside the **15%–78% vertical safe band** (top 15% and bottom 22% are TikTok/Reels/Shorts HUD danger zones) triggers `SAFE_ZONE_9_16` in `validate`. Aim for the **25%–70% center band** for hero copy and use the outer bands for drifting geometric accents.
 

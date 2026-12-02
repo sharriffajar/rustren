@@ -78,10 +78,15 @@ enum Commands {
         #[arg(long)]
         preset: Option<String>,
         /// Fast 480p / <=12fps preview mode (defaults to crf=28, preset=ultrafast unless explicitly overridden)
-        #[arg(long, default_value_t = false)]
+        #[arg(long, default_value_t = false, conflicts_with = "final_quality")]
         draft: bool,
         /// Mastering quality preset (defaults to crf=18, preset=medium; use only after animation is approved)
-        #[arg(long = "final", alias = "master", default_value_t = false)]
+        #[arg(
+            long = "final",
+            alias = "master",
+            default_value_t = false,
+            conflicts_with = "draft"
+        )]
         final_quality: bool,
         /// Print per-layer timing and cache hit/miss stats after render
         #[arg(long, default_value_t = false)]
@@ -113,10 +118,15 @@ enum Commands {
         #[arg(long)]
         preset: Option<String>,
         /// Fast 480p / <=12fps preview mode for every segment
-        #[arg(long, default_value_t = false)]
+        #[arg(long, default_value_t = false, conflicts_with = "final_quality")]
         draft: bool,
         /// Mastering quality preset (defaults to crf=18, preset=medium; use only after animation is approved)
-        #[arg(long = "final", alias = "master", default_value_t = false)]
+        #[arg(
+            long = "final",
+            alias = "master",
+            default_value_t = false,
+            conflicts_with = "draft"
+        )]
         final_quality: bool,
         /// Ignore cached segments and re-render all segments from scratch
         #[arg(long, default_value_t = false)]
@@ -147,14 +157,14 @@ enum Commands {
         /// Do not fail on unknown fields/JSON-schema errors (warn only)
         #[arg(long, default_value_t = false)]
         ignore_unknown: bool,
-        /// Also verify that local asset paths referenced by the scene exist
-        #[arg(long, default_value_t = true)]
+        /// Also verify that local asset paths referenced by the scene exist (pass --check-assets=false to disable)
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
         check_assets: bool,
         /// Print a fixed version of the scene to stdout instead of validating it
         #[arg(long, default_value_t = false)]
         fix: bool,
         /// With --fix, rewrite the input file in place instead of printing to stdout
-        #[arg(short = 'i', long, default_value_t = false)]
+        #[arg(short = 'i', long, default_value_t = false, requires = "fix")]
         in_place: bool,
     },
     /// Render one or more timestamp frames to PNG (or a contact sheet)

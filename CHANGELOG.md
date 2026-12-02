@@ -5,7 +5,14 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-02
+
 ### Added
+- **Multi-segment `rustren build` manifest compiler**: content-addressed SHA-256 segment caching (with streaming asset hashing), automatic stream-copy `concat` for uniform segments, allowlisted `xfade`/`acrossfade` transitions, and global audio mixing + `audio_mastering`.
+- **Native audio mastering & real audio-reactive waveform**: `scene.audio_mastering` (`loudnorm_lufs`, `true_peak_db`, `lra`), `audio[].duck_by` sidechain ducking (`sidechaincompress` with `aformat` normalization), and `Waveform.audio_src` / `audio_offset_sec` / `sensitivity` reading bounded mono PCM envelopes via FFmpeg.
+- **Native `Caption` & dynamic `Path` layers + cross-layer `parent`**: `.srt`/`.vtt`/word-JSON `Caption` layer (`pill`/`karaoke`/`clean` presets, `SAFE_ZONE_9_16` lint), `Path` layer with `morph_keyframes` + `smooth` quadratic curves, and `Layer.parent` transform inheritance.
+- **Official Authoring SDKs**: zero-dependency `sdk/python/rustren_sdk.py` and `sdk/typescript/rustren_sdk.ts` (`SceneBuilder`, `ManifestBuilder`, `ResponsiveLayout`, `lower_third`, `RustrenCLI`).
+- **Pit-of-success defaults & lint**: `grain_mode` now defaults to `"film"` (5–10× smaller MP4), `render`/`build` default to `CRF 22`, `preset=fast`, and `-movflags +faststart`, added `--final` (`--master`) for `CRF 18 / medium`, added `FINE_GRAIN_HIGH_BITRATE` lint, and added Mandatory Iteration Gate to `SKILL.md`.
 - **`lyric-video` skill**: `lrc_import.py` (plain/enhanced LRC, multi-stamp, `[offset:]`, refuses to fake word timing without `--spread`), `envelope.py` (stdlib `wave` -> normalized RMS keyframes, replacing the procedural `waveform` illusion), `tap_lrc.py` (TTY tapping with undo/nudge/interpolation, `--manual` and `--times` modes), `tests/test_toolkit.py`, and a "one card per lyric line, 1-2 centred rows (3 only as fallback)" `--style lyric` preset in `caption-clips/build.py` plus `--bg-gradient`, `--pulse` and `--credit`.
 - **`caption-clips` skill**: `ingest.py` (YouTube URL or local media -> `source.wav`, `source_720p.mp4`, per-word `words.json` from `json3`/VTT/SRT, rolling-caption dedupe, overlap clamping, QA flags) and `build.py` (measured-font 1-3 word word-pop cards, `pad`/`fill` layouts, `--loudnorm` −14 LUFS, snapshot QA) plus `tests/test_toolkit.py` and an Inter Black caption font.
 

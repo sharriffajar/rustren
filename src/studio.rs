@@ -1,4 +1,5 @@
 use anyhow::Result;
+use axum::response::IntoResponse;
 use std::path::{Path, PathBuf};
 
 use crate::assets::AssetStore;
@@ -46,10 +47,28 @@ pub async fn run_studio(
         .route(
             "/ws",
             get(
-                |ws: WebSocketUpgrade, State(state): State<StudioState>| async move {
+                |headers: axum::http::HeaderMap,
+                 ws: WebSocketUpgrade,
+                 State(state): State<StudioState>| async move {
+                    if let Some(origin) = headers
+                        .get(axum::http::header::ORIGIN)
+                        .and_then(|v| v.to_str().ok())
+                    {
+                        let ok = origin.starts_with("http://127.0.0.1")
+                            || origin.starts_with("http://localhost")
+                            || origin.starts_with("http://[::1]");
+                        if !ok {
+                            return (
+                                axum::http::StatusCode::FORBIDDEN,
+                                "Cross-origin WebSocket rejected",
+                            )
+                                .into_response();
+                        }
+                    }
                     ws.on_upgrade(move |socket| {
                         handle_studio_ws(socket, state.cache_dir, state.input_path)
                     })
+                    .into_response()
                 },
             ),
         )

@@ -26,7 +26,11 @@ fn create_math_context(time_sec: f32, current_val: f32) -> HashMapContext<Defaul
             let v: f64 = args[0].as_number()?;
             let min: f64 = args[1].as_number()?;
             let max: f64 = args[2].as_number()?;
-            Ok(Value::Float(v.clamp(min, max)))
+            if !min.is_finite() || !max.is_finite() {
+                return Ok(Value::Float(v));
+            }
+            let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
+            Ok(Value::Float(v.clamp(lo, hi)))
         }),
     );
 
@@ -145,9 +149,12 @@ pub fn eval_spring_physics(elapsed_sec: f32, cfg: SpringConfig) -> f32 {
         let exp = (-omega0 * t).exp();
         1.0 - exp * (1.0 + omega0 * t)
     } else {
-        let gamma = omega0 * (zeta * zeta - 1.0).sqrt();
-        let exp = (-zeta * omega0 * t).exp();
-        1.0 - exp * ((gamma * t).cosh() + (zeta / (zeta * zeta - 1.0).sqrt()) * (gamma * t).sinh())
+        let s = (zeta * zeta - 1.0).sqrt();
+        let gamma = omega0 * s;
+        let r1 = (-zeta * omega0 + gamma) * t;
+        let r2 = (-zeta * omega0 - gamma) * t;
+        let coeff = zeta / s;
+        1.0 - 0.5 * (r1.exp() * (1.0 + coeff) + r2.exp() * (1.0 - coeff))
     }
 }
 
@@ -436,6 +443,9 @@ pub fn eval_property(
 
 pub fn parse_rgba_u8(hex: &str) -> Option<[u8; 4]> {
     let s = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+    if !s.is_ascii() {
+        return None;
+    }
     match s.len() {
         3 => {
             let r = u8::from_str_radix(&s[0..1], 16).ok()? * 17;

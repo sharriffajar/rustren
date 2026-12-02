@@ -1085,8 +1085,8 @@ mod tests {
     #[test]
     fn test_sphere_mesh() {
         let mesh = Mesh::sphere(12, 24);
-        assert!(mesh.vertices.len() > 0);
-        assert!(mesh.indices.len() > 0);
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.indices.is_empty());
         assert_eq!(mesh.indices.len() % 3, 0);
     }
 
@@ -1100,8 +1100,8 @@ mod tests {
     #[test]
     fn test_torus_mesh() {
         let mesh = Mesh::torus(0.5, 0.2, 16, 12);
-        assert!(mesh.vertices.len() > 0);
-        assert!(mesh.indices.len() > 0);
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.indices.is_empty());
         assert_eq!(mesh.indices.len() % 3, 0);
     }
 }

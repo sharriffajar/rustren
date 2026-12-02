@@ -7,8 +7,30 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use crate::schema::{AudioTrack, Layer, LayerKind, Scene};
-use crate::{capabilities, compilers, lint};
+use crate::schema::{AudioMasteringSpec, AudioTrack, Layer, LayerKind, Scene};
+use crate::{capabilities, compilers, encoder, lint};
+
+const VALID_XFADE_TRANSITIONS: &[&str] = &[
+    "cut",
+    "fade",
+    "fadeblack",
+    "fadewhite",
+    "dissolve",
+    "wipeleft",
+    "wiperight",
+    "wipeup",
+    "wipedown",
+    "slideleft",
+    "slideright",
+    "slideup",
+    "slidedown",
+    "smoothleft",
+    "smoothright",
+    "circleopen",
+    "circleclose",
+    "radial",
+    "pixelize",
+];
 
 fn default_manifest_version() -> String {
     "1.0".to_string()
@@ -23,6 +45,7 @@ fn default_transition_duration() -> f32 {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
     #[allow(dead_code)]
     #[serde(default = "default_manifest_version")]
@@ -32,10 +55,13 @@ pub struct Manifest {
     #[serde(default)]
     pub audio: Vec<AudioTrack>,
     #[serde(default)]
+    pub audio_mastering: Option<AudioMasteringSpec>,
+    #[serde(default)]
     pub composition: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ManifestSegment {
     #[serde(default)]
     pub id: Option<String>,
@@ -46,7 +72,8 @@ pub struct ManifestSegment {
     pub transition: Option<SegmentTransition>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SegmentTransition {
     #[serde(default = "default_transition_kind")]
     pub kind: String,
@@ -112,13 +139,22 @@ fn collect_local_refs_from_layer(layer: &Layer, out: &mut BTreeSet<String>) {
                 out.insert(src.clone());
             }
         }
+        LayerKind::Waveform {
+            audio_src: Some(src),
+            ..
+        }
+        | LayerKind::Caption { src: Some(src), .. } => {
+            if !src.is_empty() && !src.starts_with("http://") && !src.starts_with("https://") {
+                out.insert(src.clone());
+            }
+        }
         LayerKind::Container { children, .. } => {
             for child in children {
                 collect_local_refs_from_layer(child, out);
             }
         }
         #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3D { src, texture, .. } => {
+        LayerKind::Mesh3d { src, texture, .. } => {
             if let Some(s) = src
                 && !s.is_empty()
                 && !s.starts_with("http://")
@@ -136,13 +172,20 @@ fn collect_local_refs_from_layer(layer: &Layer, out: &mut BTreeSet<String>) {
         }
         _ => {}
     }
-    if let Some(uv) = &layer.uv_warp
-        && let Some(mask) = &uv.mask_src
-        && !mask.is_empty()
-        && !mask.starts_with("http://")
-        && !mask.starts_with("https://")
+    for extra in [
+        layer.uv_warp.as_ref().and_then(|u| u.mask_src.as_deref()),
+        layer.relight.as_ref().and_then(|r| r.normal_src.as_deref()),
+        layer
+            .relight
+            .as_ref()
+            .and_then(|r| r.emission_src.as_deref()),
+    ]
+    .into_iter()
+    .flatten()
     {
-        out.insert(mask.clone());
+        if !extra.is_empty() && !extra.starts_with("http://") && !extra.starts_with("https://") {
+            out.insert(extra.to_string());
+        }
     }
     if let Some(matte) = &layer.matte_layer {
         collect_local_refs_from_layer(matte, out);
@@ -167,19 +210,36 @@ fn resolve_local_path(src: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
 /// covering rustren version, encoding params, canonical scene JSON, and referenced local assets.
 pub fn compute_segment_cache_key(
     scene: &Scene,
+    scene_raw_bytes: Option<&[u8]>,
     base_dir: Option<&Path>,
+    composition: Option<&str>,
     crf: u8,
     preset: &str,
     draft: bool,
 ) -> Result<String> {
     let mut hasher = Sha256::new();
-    hasher.update(b"rustren-segment-v1:");
+    hasher.update(b"rustren-segment-v2:");
     hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
-    hasher.update(format!("|crf={crf}|preset={preset}|draft={draft}|").as_bytes());
+    hasher.update(
+        format!(
+            "|comp={}|crf={crf}|preset={preset}|draft={draft}|w={}|h={}|fps={}|dur={:.4}|",
+            composition.unwrap_or(""),
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            scene.canvas.duration_secs
+        )
+        .as_bytes(),
+    );
 
-    let canonical_repr = format!("{scene:?}");
-    hasher.update((canonical_repr.len() as u64).to_le_bytes());
-    hasher.update(canonical_repr.as_bytes());
+    if let Some(raw) = scene_raw_bytes {
+        hasher.update((raw.len() as u64).to_le_bytes());
+        hasher.update(raw);
+    } else {
+        let layers_repr = format!("{:?}|{:?}|{:?}", scene.canvas, scene.audio, scene.layers);
+        hasher.update((layers_repr.len() as u64).to_le_bytes());
+        hasher.update(layers_repr.as_bytes());
+    }
 
     let mut refs = BTreeSet::new();
     for f in &scene.fonts {
@@ -201,11 +261,12 @@ pub fn compute_segment_cache_key(
         hasher.update(r.as_bytes());
         hasher.update(b"=");
         if let Some(path) = resolve_local_path(&r, base_dir) {
-            let bytes = fs::read(&path).with_context(|| {
-                format!("Failed to read local asset for hashing: {}", path.display())
+            let mut file = fs::File::open(&path).with_context(|| {
+                format!("Failed to open local asset for hashing: {}", path.display())
             })?;
             let mut asset_hasher = Sha256::new();
-            asset_hasher.update(&bytes);
+            std::io::copy(&mut file, &mut asset_hasher)
+                .with_context(|| format!("Failed to hash local asset: {}", path.display()))?;
             hasher.update(asset_hasher.finalize());
         } else {
             hasher.update(b"missing");
@@ -298,11 +359,18 @@ fn concat_with_transitions_or_audio(
     segments: &[SegmentBuildResult],
     manifest_segments: &[ManifestSegment],
     global_audio: &[AudioTrack],
+    audio_mastering: Option<&AudioMasteringSpec>,
     manifest_base: Option<&Path>,
     output: &Path,
     crf: u8,
     preset: &str,
-) -> Result<()> {
+) -> Result<f32> {
+    if !encoder::VALID_X264_PRESETS.contains(&preset) {
+        return Err(anyhow!(
+            "Invalid x264 preset '{preset}': expected one of {:?}",
+            encoder::VALID_X264_PRESETS
+        ));
+    }
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
 
@@ -314,6 +382,13 @@ fn concat_with_transitions_or_audio(
     for track in global_audio {
         let resolved = resolve_local_path(&track.src, manifest_base)
             .unwrap_or_else(|| PathBuf::from(&track.src));
+        if !resolved.exists() {
+            return Err(anyhow!(
+                "Manifest global audio file not found: {} (src: {:?})",
+                resolved.display(),
+                track.src
+            ));
+        }
         cmd.arg("-i").arg(&resolved);
         global_audio_inputs.push(track);
     }
@@ -370,11 +445,23 @@ fn concat_with_transitions_or_audio(
     for i in 1..n {
         let tr = manifest_segments[i].transition.as_ref();
         let (kind, dur) = match tr {
-            Some(t) if t.kind != "cut" && t.duration_secs > 0.0 => {
-                let max_d = (cur_dur.min(segments[i].duration_secs) - 0.05).max(0.0);
-                (t.kind.as_str(), t.duration_secs.min(max_d))
+            Some(t) => {
+                if !VALID_XFADE_TRANSITIONS.contains(&t.kind.as_str()) {
+                    return Err(anyhow!(
+                        "Unsupported manifest transition kind '{}' on segment {}; expected one of {:?}",
+                        t.kind,
+                        i,
+                        VALID_XFADE_TRANSITIONS
+                    ));
+                }
+                if t.kind != "cut" && t.duration_secs > 0.0 {
+                    let max_d = (cur_dur.min(segments[i].duration_secs) - 0.05).max(0.0);
+                    (t.kind.as_str(), t.duration_secs.min(max_d))
+                } else {
+                    ("fade", 0.0)
+                }
             }
-            _ => ("fade", 0.0),
+            None => ("fade", 0.0),
         };
         let next_v = format!("vxf{i}");
         if dur > 0.0 {
@@ -439,16 +526,31 @@ fn concat_with_transitions_or_audio(
             mix_labels.push(format!("[{label}]"));
         }
         if mix_labels.len() == 1 {
-            final_a = Some(mix_labels[0].trim_matches(&['[', ']'][..]).to_string());
+            let single = mix_labels[0].trim_matches(&['[', ']'][..]);
+            filters.push(format!(
+                "[{single}]atrim=duration={:.4},asetpts=PTS-STARTPTS[aout_pre]",
+                cur_dur.max(0.01)
+            ));
+            final_a = Some("aout_pre".to_string());
         } else {
             let mix_count = mix_labels.len();
             filters.push(format!(
-                "{}amix=inputs={mix_count}:duration=longest:normalize=0,atrim=duration={:.4}[aout]",
+                "{}amix=inputs={mix_count}:duration=longest:normalize=0,atrim=duration={:.4}[aout_pre]",
                 mix_labels.join(""),
                 cur_dur.max(0.01)
             ));
-            final_a = Some("aout".to_string());
+            final_a = Some("aout_pre".to_string());
         }
+    }
+
+    if let (Some(fa), Some(m)) = (&final_a, audio_mastering) {
+        filters.push(format!(
+            "[{fa}]loudnorm=I={:.1}:TP={:.1}:LRA={:.1}[aout_master]",
+            m.loudnorm_lufs.clamp(-70.0, -5.0),
+            m.true_peak_db.clamp(-9.0, 0.0),
+            m.lra.clamp(1.0, 20.0)
+        ));
+        final_a = Some("aout_master".to_string());
     }
 
     cmd.args(["-filter_complex", &filters.join(";")]);
@@ -479,7 +581,7 @@ fn concat_with_transitions_or_audio(
             "ffmpeg manifest assembly failed with status {status}"
         ));
     }
-    Ok(())
+    Ok(cur_dur)
 }
 
 /// Render all segments in a manifest JSON (with content-addressed segment caching)
@@ -537,6 +639,21 @@ pub fn build_manifest(
             ));
         }
 
+        if seg_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            && let Ok(seg_raw) = fs::read_to_string(&seg_path)
+        {
+            lint::validate_no_unknown_fields(&seg_raw).with_context(|| {
+                format!(
+                    "Segment '{seg_id}' ({}) has unknown fields",
+                    seg_path.display()
+                )
+            })?;
+        }
+
+        let seg_raw_bytes = fs::read(&seg_path).ok();
         let compiler = compilers::detect(&seg_path)?;
         let mut compiled = compiler.compile(&seg_path)?;
         let scene = compiled.as_static_mut();
@@ -559,7 +676,9 @@ pub fn build_manifest(
 
         let cache_key = compute_segment_cache_key(
             scene,
+            seg_raw_bytes.as_deref(),
             seg_path.parent(),
+            comp,
             opts.crf,
             &opts.preset,
             opts.draft,
@@ -655,29 +774,37 @@ pub fn build_manifest(
     });
     let uniform_audio = results.iter().all(|r| r.has_audio == results[0].has_audio);
 
-    if results.len() == 1 && manifest.audio.is_empty() {
-        fs::copy(&results[0].path, output).with_context(|| {
-            format!(
-                "Failed to copy single segment {} -> {}",
-                results[0].path.display(),
-                output.display()
-            )
-        })?;
-    } else if uniform_video && uniform_audio && !has_transitions && manifest.audio.is_empty() {
-        concat_stream_copy(&results, output, &seg_cache_dir)?;
-    } else {
-        concat_with_transitions_or_audio(
-            &results,
-            &manifest.segments,
-            &manifest.audio,
-            manifest_dir,
-            output,
-            opts.crf,
-            &opts.preset,
-        )?;
-    }
+    let total_duration_secs =
+        if results.len() == 1 && manifest.audio.is_empty() && manifest.audio_mastering.is_none() {
+            fs::copy(&results[0].path, output).with_context(|| {
+                format!(
+                    "Failed to copy single segment {} -> {}",
+                    results[0].path.display(),
+                    output.display()
+                )
+            })?;
+            results[0].duration_secs
+        } else if uniform_video
+            && uniform_audio
+            && !has_transitions
+            && manifest.audio.is_empty()
+            && manifest.audio_mastering.is_none()
+        {
+            concat_stream_copy(&results, output, &seg_cache_dir)?;
+            results.iter().map(|r| r.duration_secs).sum()
+        } else {
+            concat_with_transitions_or_audio(
+                &results,
+                &manifest.segments,
+                &manifest.audio,
+                manifest.audio_mastering.as_ref(),
+                manifest_dir,
+                output,
+                opts.crf,
+                &opts.preset,
+            )?
+        };
 
-    let total_duration_secs: f32 = results.iter().map(|r| r.duration_secs).sum();
     Ok(BuildReport {
         ok: true,
         output: output.to_path_buf(),
@@ -735,17 +862,22 @@ mod tests {
         let s1_path = dir.join("s1.json");
         write_minimal_scene(&s1_path, "#112233", 0.5);
         let scene1: Scene = serde_json::from_str(&fs::read_to_string(&s1_path).unwrap()).unwrap();
-        let k1 = compute_segment_cache_key(&scene1, Some(&dir), 18, "medium", false).unwrap();
-        let k1_again = compute_segment_cache_key(&scene1, Some(&dir), 18, "medium", false).unwrap();
+        let k1 = compute_segment_cache_key(&scene1, None, Some(&dir), None, 18, "medium", false)
+            .unwrap();
+        let k1_again =
+            compute_segment_cache_key(&scene1, None, Some(&dir), None, 18, "medium", false)
+                .unwrap();
         assert_eq!(k1, k1_again);
 
         let k_draft =
-            compute_segment_cache_key(&scene1, Some(&dir), 28, "ultrafast", true).unwrap();
+            compute_segment_cache_key(&scene1, None, Some(&dir), None, 28, "ultrafast", true)
+                .unwrap();
         assert_ne!(k1, k_draft);
 
         write_minimal_scene(&s1_path, "#334455", 0.5);
         let scene2: Scene = serde_json::from_str(&fs::read_to_string(&s1_path).unwrap()).unwrap();
-        let k2 = compute_segment_cache_key(&scene2, Some(&dir), 18, "medium", false).unwrap();
+        let k2 = compute_segment_cache_key(&scene2, None, Some(&dir), None, 18, "medium", false)
+            .unwrap();
         assert_ne!(k1, k2);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1366,6 +1366,8 @@ fn test_v1_1_frozen_golden_regression_and_phase0_primitives() {
         audio_paths: Vec::new(),
         audio_envelopes: std::collections::HashMap::new(),
         captions: std::collections::HashMap::new(),
+        #[cfg(feature = "exp-3d")]
+        mesh3d: std::collections::HashMap::new(),
     };
     let evicted = store.evict_images_before(&shot_scene, 11.0);
     assert_eq!(
