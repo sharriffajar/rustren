@@ -57,7 +57,7 @@ fn default_duck_release_ms() -> f32 {
 }
 
 /// Film grain rendering mode:
-/// - `film` (default): coarse 2x2 grain at 12fps cadence (organic 16mm look, much faster libx264 encode & 5-10x smaller MP4)
+/// - `film` (default): coarse 2x2 grain held as one static plate (organic 16mm look, no per-frame entropy, much smaller MP4)
 /// - `fine`: 1x1 per-pixel noise at 30fps (highest detail, very high H.264 bitrate; avoid on >30s videos)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -259,6 +259,13 @@ impl Scene {
         let max_fps = max_fps.max(1);
         self.canvas.fps = self.canvas.fps.clamp(1, max_fps);
 
+        // Draft previews are for judging motion and timing, so drop grain
+        // entirely: it is texture only, and per-pixel noise dominates the
+        // bitrate of a fast test render.
+        for layer in &mut self.layers {
+            strip_grain(layer);
+        }
+
         let w = self.canvas.width;
         let h = self.canvas.height;
         let short_side = w.min(h);
@@ -282,6 +289,18 @@ impl Scene {
         }
         for layer in &mut self.layers {
             scale_layer_spatial(layer, eff_scale);
+        }
+    }
+}
+
+fn strip_grain(layer: &mut Layer) {
+    layer.grain = 0.0;
+    if let Some(matte) = layer.matte_layer.as_mut() {
+        strip_grain(matte);
+    }
+    if let LayerKind::Container { children, .. } = &mut layer.kind {
+        for child in children {
+            strip_grain(child);
         }
     }
 }

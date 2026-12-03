@@ -77,7 +77,7 @@ enum Commands {
         /// libx264 encoding preset (ultrafast..veryslow; defaults to "fast", "ultrafast" with --draft, or "medium" with --final)
         #[arg(long)]
         preset: Option<String>,
-        /// Fast 480p / <=12fps preview mode (defaults to crf=28, preset=ultrafast unless explicitly overridden)
+        /// Fast 480p / <=12fps preview mode with grain disabled (defaults to crf=28, preset=ultrafast unless explicitly overridden)
         #[arg(long, default_value_t = false, conflicts_with = "final_quality")]
         draft: bool,
         /// Mastering quality preset (defaults to crf=18, preset=medium; use only after animation is approved)
@@ -117,7 +117,7 @@ enum Commands {
         /// libx264 encoding preset (ultrafast..veryslow; defaults to "fast", "ultrafast" with --draft, or "medium" with --final)
         #[arg(long)]
         preset: Option<String>,
-        /// Fast 480p / <=12fps preview mode for every segment
+        /// Fast 480p / <=12fps preview mode with grain disabled for every segment
         #[arg(long, default_value_t = false, conflicts_with = "final_quality")]
         draft: bool,
         /// Mastering quality preset (defaults to crf=18, preset=medium; use only after animation is approved)

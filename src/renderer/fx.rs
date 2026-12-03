@@ -454,7 +454,10 @@ pub(super) fn apply_surface_effects_cropped(
     let is_film_grain = grain_mode == crate::schema::GrainMode::Film;
 
     let frame_seed = if is_film_grain {
-        (time_sec * 12.0).floor() as i64 as u64
+        // Temporal hold: keep one grain plate for the whole render. After the
+        // first frame the plate adds no new entropy, so libx264 only pays for
+        // motion; at this amplitude the fixed pattern is imperceptible.
+        0
     } else {
         (time_sec * 30.0).round() as i64 as u64
     };
@@ -462,6 +465,9 @@ pub(super) fn apply_surface_effects_cropped(
     let grain_ox = (frame_hash & 255) as i32;
     let grain_oy = ((frame_hash >> 8) & 255) as i32;
     let lut = &*GRAIN_LUT_256;
+    // Film grain uses a softer amplitude so the held plate stays cheap to
+    // encode; fine grain keeps the original higher amplitude.
+    let grain_amp = if is_film_grain { 26.0 } else { 48.0 };
 
     let cell = if has_ht {
         if halftone <= 1.0 {
@@ -485,7 +491,7 @@ pub(super) fn apply_surface_effects_cropped(
 
         // Pure-integer fast path when only film grain is active.
         if vig <= 0.0 && !has_ht && gr > 0.0 {
-            let scale_q8 = (gr * 48.0 * 65536.0 / (127.0 * 255.0)).round() as i32;
+            let scale_q8 = (gr * grain_amp * 65536.0 / (127.0 * 255.0)).round() as i32;
             for y in 0..h {
                 let gy = if is_film_grain {
                     (by + y as i32) >> 1
@@ -518,7 +524,7 @@ pub(super) fn apply_surface_effects_cropped(
         if vig > 0.0 && !has_ht {
             let half_h = (h as f32 * 0.5).max(1.0);
             let scale_q8 = if gr > 0.0 {
-                (gr * 48.0 * 65536.0 / (127.0 * 255.0)).round() as i32
+                (gr * grain_amp * 65536.0 / (127.0 * 255.0)).round() as i32
             } else {
                 0
             };
@@ -561,7 +567,7 @@ pub(super) fn apply_surface_effects_cropped(
 
         let half_h = (h as f32 * 0.5).max(1.0);
         let wx0 = bx as f32 + 0.5;
-        let gr_amp = gr * (48.0 / (127.0 * 255.0));
+        let gr_amp = gr * (grain_amp / (127.0 * 255.0));
 
         for y in 0..h {
             let ny = (y as f32 + 0.5 - half_h) / half_h;
