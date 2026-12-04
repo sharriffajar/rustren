@@ -355,6 +355,141 @@ fn concat_stream_copy(
     Ok(())
 }
 
+/// Build the per-track filter chain for a manifest-level audio track.
+fn global_audio_chain(track: &AudioTrack, input_idx: usize) -> (String, String) {
+    let mut chain = Vec::new();
+    let trim_start = track.trim_start_sec.unwrap_or(0.0);
+    if trim_start > 0.0 || track.trim_end_sec.is_some() {
+        let mut trim = format!("atrim=start={:.4}", trim_start.max(0.0));
+        if let Some(te) = track.trim_end_sec {
+            trim.push_str(&format!(":end={:.4}", te.max(trim_start)));
+        }
+        chain.push(trim);
+        chain.push("asetpts=PTS-STARTPTS".to_string());
+    }
+    if (track.volume - 1.0).abs() > 1e-4 {
+        chain.push(format!("volume={:.4}", track.volume.max(0.0)));
+    }
+    if track.fade_in_secs > 0.0 {
+        chain.push(format!("afade=t=in:st=0:d={:.4}", track.fade_in_secs));
+    }
+    if track.start_sec > 0.0 {
+        let ms = (track.start_sec * 1000.0).round() as u64;
+        chain.push(format!("adelay={ms}|{ms}"));
+    }
+    chain.push("aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo".to_string());
+    (chain.join(","), format!("gaud{input_idx}copy"))
+}
+
+/// Concatenate cut-only segments with a stream copy, then mux a manifest-level
+/// audio bed over them. Avoids a second full video encode (and its generation
+/// loss) when the only work left is audio.
+fn concat_copy_with_audio(
+    segments: &[SegmentBuildResult],
+    global_audio: &[AudioTrack],
+    audio_mastering: Option<&AudioMasteringSpec>,
+    manifest_base: Option<&Path>,
+    output: &Path,
+    work_dir: &Path,
+) -> Result<f32> {
+    let total_duration: f32 = segments.iter().map(|r| r.duration_secs).sum();
+    let pid = std::process::id();
+    let video_tmp = work_dir.join(format!("assembly_video_{pid}.mp4"));
+    let audio_tmp = work_dir.join(format!("assembly_audio_{pid}.m4a"));
+
+    concat_stream_copy(segments, &video_tmp, work_dir)?;
+
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    for track in global_audio {
+        let resolved = resolve_local_path(&track.src, manifest_base)
+            .unwrap_or_else(|| PathBuf::from(&track.src));
+        if !resolved.exists() {
+            let _ = fs::remove_file(&video_tmp);
+            return Err(anyhow!(
+                "Manifest global audio file not found: {} (src: {:?})",
+                resolved.display(),
+                track.src
+            ));
+        }
+        cmd.arg("-i").arg(&resolved);
+    }
+
+    let mut filters = Vec::new();
+    let mut mix_labels = Vec::new();
+    for (idx, track) in global_audio.iter().enumerate() {
+        let (chain, label) = global_audio_chain(track, idx);
+        filters.push(format!("[{idx}:a]{chain}[{label}]"));
+        mix_labels.push(format!("[{label}]"));
+    }
+    let mut final_a = if mix_labels.len() == 1 {
+        let single = mix_labels[0].trim_matches(&['[', ']'][..]).to_string();
+        filters.push(format!(
+            "[{single}]atrim=duration={:.4},asetpts=PTS-STARTPTS[aout]",
+            total_duration.max(0.01)
+        ));
+        "aout".to_string()
+    } else {
+        let mix_count = mix_labels.len();
+        filters.push(format!(
+            "{}amix=inputs={mix_count}:duration=longest:normalize=0,atrim=duration={:.4}[aout]",
+            mix_labels.join(""),
+            total_duration.max(0.01)
+        ));
+        "aout".to_string()
+    };
+    if let Some(m) = audio_mastering {
+        filters.push(format!(
+            "[{final_a}]loudnorm=I={:.1}:TP={:.1}:LRA={:.1}[aout_master]",
+            m.loudnorm_lufs.clamp(-70.0, -5.0),
+            m.true_peak_db.clamp(-9.0, 0.0),
+            m.lra.clamp(1.0, 20.0)
+        ));
+        final_a = "aout_master".to_string();
+    }
+
+    cmd.args(["-filter_complex", &filters.join(";")]);
+    cmd.args(["-map", &format!("[{final_a}]")]);
+    cmd.args(["-c:a", "aac", "-b:a", "192k"]);
+    cmd.arg(&audio_tmp);
+
+    let status = cmd
+        .status()
+        .context("Failed to spawn ffmpeg for global audio mix")?;
+    if !status.success() {
+        let _ = fs::remove_file(&video_tmp);
+        return Err(anyhow!("ffmpeg global audio mix failed with status {status}"));
+    }
+
+    let mut mux = Command::new("ffmpeg");
+    mux.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(&video_tmp)
+        .arg("-i")
+        .arg(&audio_tmp)
+        .args([
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(output);
+    let status = mux
+        .status()
+        .context("Failed to spawn ffmpeg for audio mux")?;
+    let _ = fs::remove_file(&video_tmp);
+    let _ = fs::remove_file(&audio_tmp);
+    if !status.success() {
+        return Err(anyhow!("ffmpeg audio mux failed with status {status}"));
+    }
+    Ok(total_duration)
+}
+
 fn concat_with_transitions_or_audio(
     segments: &[SegmentBuildResult],
     manifest_segments: &[ManifestSegment],
@@ -792,6 +927,20 @@ pub fn build_manifest(
         {
             concat_stream_copy(&results, output, &seg_cache_dir)?;
             results.iter().map(|r| r.duration_secs).sum()
+        } else if uniform_video
+            && uniform_audio
+            && !has_transitions
+            && !results[0].has_audio
+            && !manifest.audio.is_empty()
+        {
+            concat_copy_with_audio(
+                &results,
+                &manifest.audio,
+                manifest.audio_mastering.as_ref(),
+                manifest_dir,
+                output,
+                &seg_cache_dir,
+            )?
         } else {
             concat_with_transitions_or_audio(
                 &results,
