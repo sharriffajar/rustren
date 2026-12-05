@@ -117,6 +117,10 @@ pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
                     "{} circle layers animate `x`/`y` instead of `cx`/`cy` (e.g.: {preview})",
                     items.len()
                 ),
+                "POSITION_KEYFRAME_AT_ORIGIN" => format!(
+                    "{} layers animate `x`/`y` toward the canvas origin while their static position is elsewhere (e.g.: {preview})",
+                    items.len()
+                ),
                 "FLEX_CHILD_XY_IGNORED" => format!(
                     "{} relative container children specify static x/y (or cx/cy) ignored by flex layout (e.g.: {preview})",
                     items.len()
@@ -293,6 +297,10 @@ fn fix_for(code: &str) -> Option<String> {
             "animate `cx`/`cy` instead of `x`/`y` for absolute Circle center motion, or wrap the circle in a <container> if animating relative offsets"
                 .to_string(),
         ),
+        "POSITION_KEYFRAME_AT_ORIGIN" => Some(
+            "position keyframes are absolute: for an offset of d px, animate base+d -> base instead of d -> 0"
+                .to_string(),
+        ),
         "FLEX_CHILD_XY_IGNORED" => Some(
             "set position=\"absolute\" on the child to honor static x/y (or cx/cy), or remove static coordinates and use flex alignment/gap/padding"
                 .to_string(),
@@ -345,6 +353,8 @@ fn lint_layers(
                 format!("{path} outside canvas bounds ({lx:.0},{ly:.0} {lw:.0}x{lh:.0})"),
             ));
         }
+
+        check_position_origin_keyframes(layer, &path, groups);
 
         if in_container
             && layer.position == PositionSpec::Relative
@@ -506,6 +516,73 @@ fn has_xy_animation(layer: &Layer) -> bool {
             AnimProperty::X | AnimProperty::Y | AnimProperty::Cx | AnimProperty::Cy
         )
     })
+}
+
+/// `x`/`y` keyframes are absolute canvas (or container) coordinates, never
+/// offsets from the static layer position. A settle written as offsets
+/// (`6 -> 0` on a layer whose `y` is 78) is schema-legal and renders, but
+/// teleports the layer to the canvas edge. No other check catches it.
+const POSITION_ORIGIN_SNAP_PX: f32 = 24.0;
+
+fn check_position_origin_keyframes(
+    layer: &Layer,
+    path: &str,
+    groups: &mut BTreeMap<&'static str, Vec<(String, String)>>,
+) {
+    // Circle `x`/`y` are additive offsets (see CIRCLE_XY_ANIMATION), so only
+    // its `cx`/`cy` are absolute; every other kind keeps `x`/`y` absolute.
+    let is_circle = matches!(layer.kind, LayerKind::Circle { .. });
+    let Some((sx, sy)) = static_layer_xy(layer) else {
+        return;
+    };
+    for anim in &layer.animations {
+        let (name, base) = match anim.property {
+            AnimProperty::X if !is_circle => ("x", sx),
+            AnimProperty::Y if !is_circle => ("y", sy),
+            AnimProperty::Cx if is_circle => ("cx", sx),
+            AnimProperty::Cy if is_circle => ("cy", sy),
+            _ => continue,
+        };
+        if anim.expr.is_some() || base.abs() <= POSITION_ORIGIN_SNAP_PX {
+            continue;
+        }
+        // `from`/`to` default to 0 for keyframe-only animations, so they are
+        // only trusted when no explicit keyframes exist.
+        let values: Vec<f32> = if anim.keyframes.is_empty() {
+            match (&anim.from, &anim.to) {
+                (AnimValue::Number(f), AnimValue::Number(t)) => vec![*f, *t],
+                _ => continue,
+            }
+        } else {
+            let numeric: Option<Vec<f32>> = anim
+                .keyframes
+                .iter()
+                .map(|k| match &k.value {
+                    AnimValue::Number(n) => Some(*n),
+                    AnimValue::Color(_) => None,
+                })
+                .collect();
+            let Some(v) = numeric else { continue };
+            v
+        };
+        if values.len() < 2 || !values.iter().all(|v| v.abs() <= POSITION_ORIGIN_SNAP_PX) {
+            continue;
+        }
+        let first = values[0];
+        let last = values[values.len() - 1];
+        let delta = last - first;
+        groups
+            .entry("POSITION_KEYFRAME_AT_ORIGIN")
+            .or_default()
+            .push((
+                path.to_string(),
+                format!(
+                    "{path} animates `{name}` {first:.0} -> {last:.0} while the layer's static {name} is {base:.0}; position keyframes are absolute coordinates, not offsets, so this places the layer at the canvas edge instead of nudging it ({:.0}px settle on this layer is {:.0} -> {base:.0})",
+                    delta.abs(),
+                    base - delta,
+                ),
+            ));
+    }
 }
 
 fn static_layer_xy(layer: &Layer) -> Option<(f32, f32)> {
@@ -1589,6 +1666,80 @@ mod tests {
         );
         let ws_clean = collect_lint_warnings_structured(&clean);
         assert!(!ws_clean.iter().any(|w| w.code == "CIRCLE_XY_ANIMATION"));
+    }
+
+    #[test]
+    fn test_position_keyframe_at_origin_warning_and_clean() {
+        // Offset settle on a layer placed elsewhere -> warn with the absolute pair.
+        let bad = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "text", "position": "absolute", "x": 96, "y": 78,
+                "content": "BERKAS", "font_size": 26, "color": "#FFFFFF",
+                "animations": [{ "property": "y", "from": 6, "to": 0, "start_sec": 0, "end_sec": 0.11 }]
+            }]
+        }"##,
+        );
+        let ws = collect_lint_warnings_structured(&bad);
+        let w = ws
+            .iter()
+            .find(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN")
+            .expect("expected POSITION_KEYFRAME_AT_ORIGIN");
+        assert!(w.message.contains("absolute coordinates"));
+        assert!(w.message.contains("84 -> 78"));
+        assert!(w.fix.as_deref().unwrap_or("").contains("base+d"));
+
+        // Absolute settle around the static position -> clean.
+        let clean = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "text", "position": "absolute", "x": 96, "y": 78,
+                "content": "BERKAS", "font_size": 26, "color": "#FFFFFF",
+                "animations": [{ "property": "y", "keyframes": [
+                    { "time": 0.0, "value": 84 }, { "time": 0.11, "value": 78 }
+                ] }]
+            }]
+        }"##,
+        );
+        assert!(
+            !collect_lint_warnings_structured(&clean)
+                .iter()
+                .any(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN")
+        );
+
+        // Circle `x`/`y` are additive offsets -> not this rule's business.
+        let circle_offset = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "circle", "cx": 200, "cy": 200, "r": 40, "color": "#FFFFFF",
+                "animations": [{ "property": "x", "from": 0, "to": 20, "start_sec": 0, "end_sec": 0.2 }]
+            }]
+        }"##,
+        );
+        assert!(
+            !collect_lint_warnings_structured(&circle_offset)
+                .iter()
+                .any(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN")
+        );
+
+        // Circle `cx`/`cy` are absolute -> same trap, same warning.
+        let circle_center = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "circle", "cx": 200, "cy": 200, "r": 40, "color": "#FFFFFF",
+                "animations": [{ "property": "cy", "from": 6, "to": 0, "start_sec": 0, "end_sec": 0.2 }]
+            }]
+        }"##,
+        );
+        assert!(
+            collect_lint_warnings_structured(&circle_center)
+                .iter()
+                .any(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN")
+        );
     }
 
     #[test]

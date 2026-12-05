@@ -458,7 +458,9 @@ fn concat_copy_with_audio(
         .context("Failed to spawn ffmpeg for global audio mix")?;
     if !status.success() {
         let _ = fs::remove_file(&video_tmp);
-        return Err(anyhow!("ffmpeg global audio mix failed with status {status}"));
+        return Err(anyhow!(
+            "ffmpeg global audio mix failed with status {status}"
+        ));
     }
 
     let mut mux = Command::new("ffmpeg");

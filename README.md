@@ -104,6 +104,9 @@ rustren render examples/showreel.json -o preview.mp4 --draft
 
 # Visual regression test: compare two scenes at timestamp t and fail if MAE > threshold
 rustren diff baseline.json current.json -t 1.5 --threshold 0.01 --out diff.png
+
+# Structural regression: what changed in the scene graph (no render), exit 1 on any diff
+rustren diff before.json after.json --structural
 ```
 
 ## Architecture & Why Browserless?
@@ -139,7 +142,7 @@ rustren render examples/cuboid_carousel.html -o cuboid.mp4
 - **Composition Profiles & Timelines**: Multi-aspect-ratio `profiles` (`--composition <name>`) and global, local, or `series` timelines with overlap.
 - **Anti-OOM Media & A/V Sync**: Windowed LRU `video` decoder for long clips (`playback_rate` including reverse, `loop`, animatable `focal_x`/`focal_y`, `luma_key`, trim/volume) and multi-track `audio` with fades and ducking.
 - **Advanced Motion**: Multi-stop `keyframes[]`, precompiled math `expr`, custom `spring` physics, `cubic_bezier` + Penner easings, color interpolation, and SVG path/stroke animation.
-- **AI Authoring & Debugging**: Zero-encode `snapshot` & `layout` diagnostics (CLI, MCP, and HTTP API), `validate` linting (`--strict-determinism`, `--fix`, `--error-format json`), `--profile` timing breakdown, and `SKILL.md` auto-installed to `~/.claude/skills/rustren/SKILL.md` by the 1-liner installers.
+- **AI Authoring & Debugging**: Zero-encode `snapshot` & `layout` diagnostics (CLI, MCP, and HTTP API), `validate` linting (`--strict-determinism`, `--fix`, `--error-format json`), a single `gate` command (schema + capabilities + lint + blank-frame probes + optional video QA), `diff --structural` scene-graph comparison, `--profile` timing breakdown, and `SKILL.md` auto-installed to `~/.claude/skills/rustren/SKILL.md` by the 1-liner installers.
 
 ## Prerequisites & Installation
 - **`ffmpeg`** (and `ffprobe` for `video` layers) available in `PATH`
@@ -175,6 +178,10 @@ git clone https://github.com/sharriffajar/rustren.git
 cd rustren
 cargo build --release
 # Binary will be at ./target/release/rustren
+
+# Iteration build: no LTO and opt-level 2, so rebuilds are roughly 2x faster
+cargo build --profile release-fast
+# Binary will be at ./target/release-fast/rustren
 ```
 
 ## Quick Start
@@ -227,6 +234,17 @@ rustren capabilities
 # Validate, auto-repair, and lint a scene before rendering
 rustren validate scene.json --strict-determinism --error-format json
 rustren validate scene.json --fix --in-place
+
+# One-command gate: schema + capabilities + lint + frame probes, plus optional MP4 audit
+rustren gate scene.json
+rustren gate scene.json --video out.mp4 --allow-warnings
+
+# Build a multi-segment composition from a manifest (content-addressed segment cache)
+rustren build manifest.json -o final.mp4
+rustren build manifest.json -o preview.mp4 --draft --no-cache
+
+# Structural diff: path-level scene-graph comparison with no render (exit 1 on any diff)
+rustren diff before.json after.json --structural
 
 # Render a single frame or contact sheet to PNG (no FFmpeg encode)
 rustren snapshot scene.json -t 1.5,5.6,14.5 --sheet -o sheet.png

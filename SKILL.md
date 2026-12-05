@@ -2,7 +2,7 @@
 name: rustren
 description: Render MP4 videos from declarative HTML or JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics from still images, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> render loop. Don't use for full 3D game engines (experimental CPU `mesh3d` is opt-in via `--features exp-3d`), live streaming, or editing existing video timelines frame-by-frame in a GUI.
 metadata:
-  skill_version: "1.6.1"
+  skill_version: "1.7.1"
   rustren_version: "0.6.1"
   schema_version: "1.2"
   renderer_version: "1.2"
@@ -35,7 +35,7 @@ them in an editor to catch a misspelled field before running `validate`).
 > 5. `text_animator` uses `mode: "char" | "word"` (not `unit`).
 > 6. `matte_layer` is an **inline Layer object** (not a string ID).
 
-> **Key capabilities in current engine:** `scale_x`/`scale_y` + custom `pivot_x`/`pivot_y`, `text_animator` (per-char/word stagger), multiline `line_height` & `anchor: "center"` without `max_width`, `clip_feather`, `wave_warp`, windowed anti-OOM `video` decoder (`playback_rate`, `loop`, `focal_x`/`focal_y`, `luma_key`), `rustren qa` automated MP4 audit, and HTTP API `POST /snapshot` + `POST /layout`.
+> **Source of truth — `rustren capabilities`:** run it for the machine-readable list of supported elements, styles, layout, animation and HTTP API contracts. Do not copy that list from memory. Highlights in the current engine: `scale_x`/`scale_y` + custom `pivot_x`/`pivot_y`, `text_animator` (per-char/word stagger), multiline `line_height` & `anchor: "center"` without `max_width`, `clip_feather`, `wave_warp`, windowed anti-OOM `video` decoder (`playback_rate`, `loop`, `focal_x`/`focal_y`, `luma_key`), `rustren qa` automated MP4 audit, and HTTP API `POST /snapshot` + `POST /layout`.
 
 ```bash
 rustren --version          # binary present?
@@ -64,14 +64,14 @@ Versioning scheme of this file (`skill_version`): bump the patch for wording fix
 
 ## 2. The golden loop (always follow this order)
 
-Never go straight to `render`. A render can take many seconds; `validate` and `snapshot` take milliseconds.
+Never go straight to `render`. A render can take many seconds; `gate` and `snapshot` take milliseconds.
 
 ```bash
 # 0. Start from a known-good template instead of guessing the scene shape
 rustren examples --tag basics && rustren examples minimal-html > scene.html
 
-# 1. Lint: schema errors, unknown fields, low contrast, tiny fonts, out-of-bounds
-rustren validate scene.html
+# 1. One gate: schema, capabilities, lint, and 3 blank-frame probes (exit 1 on FAIL)
+rustren gate scene.html
 
 # 2. Look at key moments as PNG (cheap). Use a contact sheet for several timestamps.
 rustren snapshot scene.html --t 0.5,3,6 --sheet -o sheet.png
@@ -87,9 +87,12 @@ rustren render scene.html -o out.mp4 --profile
 
 # 6. Audit final MP4 (black frames, frozen frames, EBU R128 loudness & clipping)
 rustren qa out.mp4 --json
+# (or fold this into the gate: rustren gate scene.html --video out.mp4)
 ```
 
 Rules for the loop:
+- `gate` is the fast green light: it checks schema + capabilities + lint and renders `--frames` probes for blank output. It exits `1` on any FAIL.
+- `gate` fails on **any** lint warning by default; pass `--allow-warnings` to downgrade lint to WARN while iterating.
 - `validate` exit code `0` means valid. Warnings do not fail it. Read them anyway and fix those that affect the result (see section 6).
 - `snapshot` requires `--t` (comma-separated seconds). Without `--sheet` and with several timestamps, `-o` is treated as a directory/prefix.
 - Look at the PNG (open the image) after every meaningful change. Do not claim a scene "looks right" without viewing a snapshot.
@@ -100,6 +103,7 @@ Rules for the loop:
 | Command | Purpose | Key flags |
 |---|---|---|
 | `validate <file>` | Lint without rendering | `--strict-determinism`, `--composition <name>`, `--error-format json`, `--fix` (+`--in-place`), `--ignore-unknown`, `--check-assets` |
+| `gate <file>` | One-command gate: schema + capabilities + lint + frame probes, optional video QA | `--frames N`, `--allow-warnings`, `--video <mp4>`, `--composition`, `--error-format json` |
 | `snapshot <file>` | PNG of one or more timestamps | `--t 1.5,5` (required), `--sheet`, `--cols N`, `-o` |
 | `layout <file>` | Computed boxes + text sizes as JSON | `--t <sec>`, `--diagnose` (overlap/clip/overflow) |
 | `render <file>` | Produce MP4 | `-o`, `--draft` (480p / <=12fps / crf=28 / ultrafast), `--final` (`crf=18`, `preset=medium` mastering), `--crf` (default `22`), `--preset` (default `fast`), `--profile`, `--composition` |
@@ -107,7 +111,7 @@ Rules for the loop:
 | `capabilities` | Supported features as JSON | none |
 | `examples` | List built-in copy-ready scenes, or print one | `<name>`, `--tag <tag>`, `--error-format json` |
 | `watch <file>` | Re-render the active frame to PNG on every save | |
-| `diff <a> <b>` | Visual regression between two scenes at time `t` | |
+| `diff <a> <b>` | Pixel MAE at time `t`, or a path-level scene-graph diff with `--structural` (no render) | `-t`, `--threshold`, `--structural`, `--out`, `--error-format json` |
 | `qa <video>` | Audit rendered MP4 (black/frozen frames, EBU R128 loudness & peak) | `--json` |
 | `beats <audio>` | Detect beat timestamps in seconds | use to sync cuts to music |
 | `serve` / `mcp` / `studio` / `preview` | HTTP API, MCP stdio server, browser studio | see README |
@@ -119,7 +123,7 @@ Fetch `https://nvm.web.id/rustren/studio/assets/catalog/catalog.json` to discove
 - **20 CC0 1.0 Audio Assets** (`16 SFX + 4 Music Beds`, MP3) — add to `audio[]` synced to transition timestamps for instant broadcast polish.
 
 ### Modular Rig Kit & Curated Lottie Authoring Rules
-- **Modular Rigs (`IncludeLayer` + `ContainerLayer`)**: Avoid stuffing an entire character or diagram into one static `<svg>`. Split moving parts (head, eyes, arms, wave nodes) into nested unclipped `<container>`s with `pivot_x`/`pivot_y` and `expr` (`sin`/`cos`) — unclipped containers propagate `parent_transform` directly without clipping or bilinear blur. See reusable templates in `examples/components/rig_*.html`.
+- **Modular Rigs (`include` components + `Container`)**: Avoid stuffing an entire character or diagram into one static `<svg>`. Split moving parts (head, eyes, arms, wave nodes) into nested unclipped `<container>`s with `pivot_x`/`pivot_y` and `expr` (`sin`/`cos`) — unclipped containers propagate `parent_transform` directly without clipping or bilinear blur. JSON components use `{"type": "include", "src": "part.json"}` (optional `vars`); HTML uses `<include src="part.html">`. See reusable templates in `examples/components/rig_*.html`.
 - **Curated Lottie Policy (Read-Only)**: Never hand-author or edit raw Bodymovin Lottie JSON. Reference curated `.json` assets (or export via **LottieFiles Creator MCP** `https://creator.mcp.lottiefiles.com/mcp`) and customize them via `progress` (animatable `0.0..1.0` to scrub/sync to beats) and `color_overrides` (`{ "sid_or_nm_or_#rrggbb": "#38BDF8" }`).
 - **Radial Gradients & Series Transitions**: Use `radial-gradient(circle at X% Y%, ...)` (or `cx`/`cy`/`fx`/`fy`/`r`) on `Circle`/`Rect`/`Container`, and `<container timeline="series" transition="fade|pan-up|pan-left|iris" transition-duration="0.6">` for one-line inter-scene transitions.
 
@@ -174,8 +178,9 @@ copying one is cheaper than guessing and cheaper than recovering from a schema e
 8. **Missing assets fail the render** with a non-zero exit code (`image`, `video`, `svg`, `audio`, `fonts`). Prefer local paths. Remote URLs are fetched with SSRF protection and are flagged by `validate --strict-determinism`.
 9. **Cache-friendly authoring** (faster renders): see the "Cache-aware authoring" section below for the full checklist. Short version: static backgrounds first, animate `opacity`/`x`/`y`/`rotation`, reuse identical `src` strings, and check `render --profile`.
 10. **Safe sizes for 9:16 (1080x1920)**: keep body text >= 28px and keep raw `y` inside the 15%–78% vertical safe band (`SAFE_ZONE_9_16`). `validate` warns on `font_size < 14` (landscape) or `< 26` (9:16).
-11. **Avoid the 6 silent DSL traps (caught by `validate` & HTML compiler)**:
+11. **Avoid the 7 silent DSL traps (caught by `validate` & HTML compiler)**:
     - `Circle`: animate `cx`/`cy` for absolute center motion (`x`/`y` on `Circle` is an additive offset; triggers `CIRCLE_XY_ANIMATION`).
+    - `x`/`y` keyframes are **absolute**, not offsets: a 6 px settle on a layer at `y: 78` is `84 -> 78`, never `6 -> 0`, or the layer snaps to the canvas edge (`POSITION_KEYFRAME_AT_ORIGIN`).
     - `Container` flex children: set `position: "absolute"` if using static `x`/`y` (`cx`/`cy`), or flex layout ignores them (`FLEX_CHILD_XY_IGNORED`).
     - `audio[]`: always set `trim_end_sec <= canvas.duration_secs` (`trim-end` in HTML) or muxed container duration can extend past the canvas (`AUDIO_MISSING_TRIM_END`).
     - Centered `Text` with `max_width`: pair centered `anchor` (`center` / `top_center` / `bottom_center`) with `text_align: "center"` (`TEXT_ANCHOR_VS_ALIGN`).
@@ -195,6 +200,7 @@ Typical warnings and the fix:
 | out-of-canvas bounds | Run `layout --diagnose`, then move or resize. |
 | remote URL / empty `fonts` / `repeat=infinite` (only with `--strict-determinism`) | Use local assets, bundle fonts, use finite repeats. |
 | `CIRCLE_XY_ANIMATION` | Animate `cx`/`cy` instead of `x`/`y` for absolute `Circle` center motion (or wrap in a `<container>` for relative offsets). |
+| `POSITION_KEYFRAME_AT_ORIGIN` | `x`/`y` keyframes are absolute: for an offset of `d` px animate `base+d -> base`, not `d -> 0`. |
 | `FLEX_CHILD_XY_IGNORED` | Add `position="absolute"` on the container child to honor static `x`/`y` (`cx`/`cy`), or remove static coords and use flex alignment/gap. |
 | `AUDIO_MISSING_TRIM_END` | Set `trim_end_sec <= canvas.duration_secs` (`trim-end` in HTML) on every audio track. |
 | `TEXT_ANCHOR_VS_ALIGN` | Add `text_align: "center"` (`text-align="center"` in HTML) when using a centered `anchor` with `max_width`. |
@@ -306,13 +312,16 @@ rustren validate scene.json --fix --in-place # rewrite the file
 rustren validate scene.html --fix --in-place # same for HTML scenes (attributes only)
 
 # JSON-scope unknown fields fail with exit code 2 (and an {valid:false,error:{...}} payload)
-# render/snapshot/layout/diff enforce the same unknown-field gate, so a green
-# validate cannot turn into a silently wrong render.
+# render/snapshot/layout and pixel `diff` enforce the same unknown-field gate, so a green
+# validate cannot turn into a silently wrong render. `diff --structural` compares raw JSON
+# trees and intentionally skips schema field checks.
 
 # render / snapshot / diff also take --error-format json:
 #   render   -> {ok, output, canvas, frames, elapsed_secs} (progress moves to stderr)
 #   snapshot -> {ok, output, times, count, elapsed_secs}
 #   diff     -> {ok, t, mae, rmse, changed_pixels_pct, threshold, out}
+#   gate     -> {ok, verdict, elapsed_secs, stages:[{stage,status,detail}]} (exit 1 on FAIL)
+#   diff --structural -> {ok, changed, added, removed, total} (no render; exit 1 if any)
 # layout already prints JSON; its flag only switches error payloads.
 # Error payload shape on every command: {ok:false, valid:false, error:{code,message}}.
 # Scene errors exit 2 (invalid_scene, unsupported_format, unknown_example*);
@@ -320,6 +329,8 @@ rustren validate scene.html --fix --in-place # same for HTML scenes (attributes 
 rustren render scene.json -o out.mp4 --error-format json
 rustren snapshot scene.json -t 1,3 -o frames/ --error-format json
 rustren diff a.json b.json --error-format json
+rustren gate scene.json --error-format json
+rustren diff a.json b.json --structural --error-format json
 
 # Example catalog as JSON: {count, tags, examples:[{name,description,format,tags}]}
 rustren examples --error-format json
@@ -344,6 +355,8 @@ errors point at the offending tag (`line 2, column 3: <include> is missing a src
 
 ## Changelog
 
+- **1.7.1** (rustren 0.6.1, schema 1.2): added the `POSITION_KEYFRAME_AT_ORIGIN` lint. `x`/`y` keyframes are absolute coordinates, but a settle is easy to write as an offset (`6 -> 0` on a layer whose `y` is 78) — legal per schema, renders, and silently teleports the layer to the canvas edge. `validate`/`gate` now warn and print the absolute pair to use. Documented as the seventh silent DSL trap.
+- **1.7.0** (rustren 0.6.1, schema 1.2): added `rustren gate` (schema + capabilities + lint + blank-frame probes + optional video QA in one command; lint warnings FAIL by default, `--allow-warnings` downgrades to WARN) and `rustren diff --structural` (path-level scene-graph diff with no render, exit 1 on any change). README now documents `build`, `gate`, `--structural` and the `release-fast` iteration build; corrected the rig note to `include` components (there is no `IncludeLayer`).
 - **1.6.1** (rustren 0.6.1, schema 1.2): added `rustren build` multi-segment manifest compiler + SHA-256 segment cache, native `audio_mastering` (`loudnorm`) & `duck_by` sidechain ducking, real PCM `Waveform.audio_src`, native `Caption` & morphable `Path` layers, cross-layer `parent`, official Python/TS SDK builders, and pit-of-success delivery defaults (`grain_mode="film"`, `crf=22`, `preset=fast`, `+faststart`, `--final`, `FINE_GRAIN_HIGH_BITRATE` lint, Mandatory Iteration Gate).
 - **1.6.0** (rustren 0.6.0, schema 1.2): added `rustren render --draft` (480p / <=12fps / CRF 28 / ultrafast preview via uniform scene-level scaling with `--crf`/`--preset` override precedence), documented the 6 silent-failure diagnostics (`CIRCLE_XY_ANIMATION`, `FLEX_CHILD_XY_IGNORED`, `AUDIO_MISSING_TRIM_END`, `TEXT_ANCHOR_VS_ALIGN`, `SVG_MISSING_VIEWBOX`, and HTML orphan `<path>` rejection), aligned JSON radial `gradient` (`cx`/`cy`/`r`/`fx`/`fy`) across `schema.json`/`lint.rs`/SDKs, documented global `Lottie` timing, and updated the Genre Skills Router for `stick-figure` and `dark-story` toolkits.
 - **1.5.0** (rustren 0.6.0, schema 1.2): documented the 2.5D `world` camera (presets incl. `whip_left` / `whip_right`, `space`, `depth_slot`), velocity-driven `motion_blur`, `uv_warp` / `relight` living raster, Lottie upgrades, `grain_mode`, echo `tint_colors`, and routed flat kinetic promo work to `skills/simple-motion/SKILL.md`.

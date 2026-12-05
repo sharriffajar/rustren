@@ -32,6 +32,7 @@ mod security;
 #[cfg(feature = "server")]
 mod server;
 mod source_map;
+mod structdiff;
 #[cfg(feature = "server")]
 mod studio;
 
@@ -304,6 +305,9 @@ enum Commands {
         /// Maximum allowed normalized pixel MAE (0.0 - 1.0)
         #[arg(long, default_value_t = 0.01)]
         threshold: f32,
+        /// Compare scene graphs node-by-node instead of rasterizing at -t (no render)
+        #[arg(long, default_value_t = false)]
+        structural: bool,
         /// Optional output path for highlighted diff PNG
         #[arg(short, long)]
         out: Option<PathBuf>,
@@ -324,6 +328,29 @@ enum Commands {
         /// Emit machine-readable JSON report
         #[arg(long)]
         json: bool,
+    },
+    /// One-command gate: validate, lint, capability check and frame probes, plus optional video QA
+    Gate {
+        /// Scene JSON/HTML file to check
+        input: PathBuf,
+        /// Downgrade lint warnings from FAIL to WARN
+        #[arg(long, default_value_t = false)]
+        allow_warnings: bool,
+        /// Number of frames to render as a blank-output probe
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
+        frames: u32,
+        /// Also audit this already-rendered MP4/WebM with `qa`
+        #[arg(long)]
+        video: Option<PathBuf>,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
+        #[arg(long)]
+        composition: Option<String>,
+        /// Emit a machine-readable JSON report
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
     },
     /// Launch browser-based live studio UI with interactive timeline, scrubber and preview
     #[cfg(feature = "server")]
@@ -1013,73 +1040,335 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
         }
+        Commands::Gate {
+            input,
+            allow_warnings,
+            frames,
+            video,
+            cache_dir,
+            composition,
+            error_format,
+        } => {
+            require_input(&input, &error_format);
+            check_json_unknown_fields(&input, &error_format);
+            let started = Instant::now();
+            let mut stages: Vec<GateStage> = Vec::new();
+
+            let compiler = match compilers::detect(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "unsupported_format", &format!("{e:#}"), 2),
+            };
+            let mut compiled = match compiler.compile(&input) {
+                Ok(c) => c,
+                Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
+            };
+            if let Some(name) = composition.as_deref() {
+                let scene = compiled.as_static_mut();
+                if let Err(e) = scene.apply_profile(name) {
+                    fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+                }
+            }
+            let scene = compiled.as_static();
+            if let Err(e) = capabilities::validate_scene_capabilities(scene) {
+                fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+            }
+            stages.push(GateStage {
+                name: "schema",
+                status: "PASS",
+                detail: format!(
+                    "{}x{} @ {}fps, {:.2}s, {} layers",
+                    scene.canvas.width,
+                    scene.canvas.height,
+                    scene.canvas.fps,
+                    scene.canvas.duration_secs,
+                    scene.layers.len()
+                ),
+            });
+
+            // Lint warnings gate by default; `--allow-warnings` keeps them advisory.
+            let warnings = lint::collect_lint_warnings_structured(scene);
+            if warnings.is_empty() {
+                stages.push(GateStage {
+                    name: "lint",
+                    status: "PASS",
+                    detail: "0 warnings".to_string(),
+                });
+            } else {
+                let mut preview: Vec<String> =
+                    warnings.iter().take(3).map(|w| w.to_text()).collect();
+                if warnings.len() > 3 {
+                    preview.push(format!("(+{} more)", warnings.len() - 3));
+                }
+                stages.push(GateStage {
+                    name: "lint",
+                    status: if allow_warnings { "WARN" } else { "FAIL" },
+                    detail: format!("{} warning(s): {}", warnings.len(), preview.join("; ")),
+                });
+            }
+
+            // Frame probe: a scene that rasterizes blank everywhere cannot pass.
+            match AssetStore::load_for_scene_with_budget(
+                scene,
+                Path::new(&cache_dir),
+                input.parent(),
+                None,
+            ) {
+                Ok(assets) => {
+                    let n = frames.max(1) as usize;
+                    let fps = scene.canvas.fps.max(1) as f32;
+                    let duration = scene.canvas.duration_secs.max(1.0 / fps);
+                    let last_t = (duration - 1.0 / fps).max(0.0);
+                    let mut probe_times: Vec<f32> = Vec::new();
+                    let mut blank: Vec<f32> = Vec::new();
+                    let mut rendered = 0usize;
+                    let mut error: Option<String> = None;
+                    for i in 0..n {
+                        let t = (duration * (i as f32 + 0.5) / n as f32).min(last_t);
+                        probe_times.push(t);
+                        match renderer::render_frame_at_time(scene, &assets, t) {
+                            Ok(rgba) => {
+                                rendered += 1;
+                                if frame_luma_std(&rgba) < 1.0 {
+                                    blank.push(t);
+                                }
+                            }
+                            Err(e) => {
+                                error = Some(format!("t={t:.2}s: {e:#}"));
+                                break;
+                            }
+                        }
+                    }
+                    let all_blank = rendered > 0 && blank.len() == rendered;
+                    let status = if error.is_some() || all_blank {
+                        "FAIL"
+                    } else if !blank.is_empty() {
+                        "WARN"
+                    } else {
+                        "PASS"
+                    };
+                    let times = probe_times
+                        .iter()
+                        .map(|t| format!("{t:.2}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    stages.push(GateStage {
+                        name: "frames",
+                        status,
+                        detail: match error {
+                            Some(e) => format!("render failed: {e}"),
+                            None => format!(
+                                "{rendered}/{n} rendered (t={times}), {} blank",
+                                blank.len()
+                            ),
+                        },
+                    });
+                }
+                Err(e) => stages.push(GateStage {
+                    name: "assets",
+                    status: "FAIL",
+                    detail: format!("{e:#}"),
+                }),
+            }
+
+            if let Some(video_path) = video.as_deref() {
+                match qa::run_qa(video_path, false) {
+                    Ok(report) => {
+                        let status = match report.verdict {
+                            "FAIL" => "FAIL",
+                            "WARN" => "WARN",
+                            _ => "PASS",
+                        };
+                        stages.push(GateStage {
+                            name: "video",
+                            status,
+                            detail: format!(
+                                "{} ({}x{}, {:.2}s{})",
+                                report.verdict,
+                                report.width,
+                                report.height,
+                                report.duration_sec,
+                                if report.has_audio { ", audio" } else { "" }
+                            ),
+                        });
+                    }
+                    Err(e) => stages.push(GateStage {
+                        name: "video",
+                        status: "FAIL",
+                        detail: format!("{e:#}"),
+                    }),
+                }
+            }
+
+            let verdict = if stages.iter().any(|s| s.status == "FAIL") {
+                "FAIL"
+            } else if stages.iter().any(|s| s.status == "WARN") {
+                "WARN"
+            } else {
+                "PASS"
+            };
+            let elapsed = started.elapsed().as_secs_f32();
+            match error_format {
+                ErrorFormat::Text => {
+                    println!("rustren gate: {verdict} in {elapsed:.2}s");
+                    for stage in &stages {
+                        println!("  {:<5} {:<8} {}", stage.status, stage.name, stage.detail);
+                    }
+                }
+                ErrorFormat::Json => {
+                    let payload = serde_json::json!({
+                        "ok": verdict != "FAIL",
+                        "verdict": verdict,
+                        "elapsed_secs": elapsed,
+                        "stages": stages.iter().map(|s| serde_json::json!({
+                            "stage": s.name,
+                            "status": s.status,
+                            "detail": s.detail,
+                        })).collect::<Vec<_>>(),
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+                }
+            }
+            if verdict == "FAIL" {
+                std::process::exit(1);
+            }
+        }
         Commands::Diff {
             baseline,
             current,
             t,
             threshold,
+            structural,
             out,
             cache_dir,
             max_video_cache_mb,
             error_format,
         } => {
-            check_json_unknown_fields(&baseline, &error_format);
-            check_json_unknown_fields(&current, &error_format);
             require_input(&baseline, &error_format);
             require_input(&current, &error_format);
-            let video_cache_bytes =
-                max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
-            match run_diff_with_budget(
-                &baseline,
-                &current,
-                t,
-                threshold,
-                out.as_deref(),
-                &cache_dir,
-                video_cache_bytes,
-            ) {
-                Ok(report) => {
-                    let regressed = report.mae as f32 > threshold;
-                    match error_format {
-                        ErrorFormat::Text => {
-                            println!(
-                                "Diff at t={:.2}s: MAE={:.6} RMSE={:.6} changed_pixels={:.2}% (threshold={:.6})",
-                                t, report.mae, report.rmse, report.changed_pct, threshold
-                            );
-                            if regressed {
-                                fail(
-                                    &error_format,
-                                    "visual_regression",
-                                    &format!(
-                                        "Visual regression detected: MAE {:.6} > threshold {:.6}",
-                                        report.mae, threshold
-                                    ),
-                                    1,
-                                );
+            if structural {
+                let a = match structdiff::load(&baseline) {
+                    Ok(v) => v,
+                    Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
+                };
+                let b = match structdiff::load(&current) {
+                    Ok(v) => v,
+                    Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
+                };
+                let report = structdiff::compare(&a, &b);
+                let differing = !report.is_empty();
+                match error_format {
+                    ErrorFormat::Text => {
+                        println!(
+                            "Structural diff: {} changed, {} added, {} removed ({} total)",
+                            report.changed.len(),
+                            report.added.len(),
+                            report.removed.len(),
+                            report.total()
+                        );
+                        const MAX_LINES: usize = 40;
+                        let mut shown = 0usize;
+                        for path in &report.changed {
+                            if shown == MAX_LINES {
+                                break;
                             }
+                            println!("  ~ {path}");
+                            shown += 1;
                         }
-                        ErrorFormat::Json => {
-                            // One JSON document: `ok: false` already carries the verdict,
-                            // so a regression does not need a second error payload.
-                            // Round f32s so 0.01 does not leak as 0.009999999776482582.
-                            let round = |v: f32| ((v as f64) * 1e6).round() / 1e6;
-                            let payload = serde_json::json!({
-                                "ok": !regressed,
-                                "t": round(t),
-                                "mae": report.mae,
-                                "rmse": report.rmse,
-                                "changed_pixels_pct": report.changed_pct,
-                                "threshold": round(threshold),
-                                "out": out,
-                            });
-                            println!("{}", serde_json::to_string_pretty(&payload).unwrap());
-                            if regressed {
-                                std::process::exit(1);
+                        for path in &report.added {
+                            if shown == MAX_LINES {
+                                break;
                             }
+                            println!("  + {path}");
+                            shown += 1;
+                        }
+                        for path in &report.removed {
+                            if shown == MAX_LINES {
+                                break;
+                            }
+                            println!("  - {path}");
+                            shown += 1;
+                        }
+                        if report.total() > shown {
+                            println!(
+                                "  ... and {} more (rerun with --error-format json)",
+                                report.total() - shown
+                            );
+                        }
+                        if differing {
+                            std::process::exit(1);
+                        }
+                    }
+                    ErrorFormat::Json => {
+                        let payload = serde_json::json!({
+                            "ok": !differing,
+                            "changed": report.changed,
+                            "added": report.added,
+                            "removed": report.removed,
+                            "total": report.total(),
+                        });
+                        println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+                        if differing {
+                            std::process::exit(1);
                         }
                     }
                 }
-                Err(e) => fail(&error_format, "diff_failed", &format!("{e:#}"), 1),
+            } else {
+                check_json_unknown_fields(&baseline, &error_format);
+                check_json_unknown_fields(&current, &error_format);
+                let video_cache_bytes =
+                    max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+                match run_diff_with_budget(
+                    &baseline,
+                    &current,
+                    t,
+                    threshold,
+                    out.as_deref(),
+                    &cache_dir,
+                    video_cache_bytes,
+                ) {
+                    Ok(report) => {
+                        let regressed = report.mae as f32 > threshold;
+                        match error_format {
+                            ErrorFormat::Text => {
+                                println!(
+                                    "Diff at t={:.2}s: MAE={:.6} RMSE={:.6} changed_pixels={:.2}% (threshold={:.6})",
+                                    t, report.mae, report.rmse, report.changed_pct, threshold
+                                );
+                                if regressed {
+                                    fail(
+                                        &error_format,
+                                        "visual_regression",
+                                        &format!(
+                                            "Visual regression detected: MAE {:.6} > threshold {:.6}",
+                                            report.mae, threshold
+                                        ),
+                                        1,
+                                    );
+                                }
+                            }
+                            ErrorFormat::Json => {
+                                // One JSON document: `ok: false` already carries the verdict,
+                                // so a regression does not need a second error payload.
+                                // Round f32s so 0.01 does not leak as 0.009999999776482582.
+                                let round = |v: f32| ((v as f64) * 1e6).round() / 1e6;
+                                let payload = serde_json::json!({
+                                    "ok": !regressed,
+                                    "t": round(t),
+                                    "mae": report.mae,
+                                    "rmse": report.rmse,
+                                    "changed_pixels_pct": report.changed_pct,
+                                    "threshold": round(threshold),
+                                    "out": out,
+                                });
+                                println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+                                if regressed {
+                                    std::process::exit(1);
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => fail(&error_format, "diff_failed", &format!("{e:#}"), 1),
+                }
             }
         }
         #[cfg(feature = "server")]
@@ -1906,4 +2195,30 @@ pub(crate) fn run_diff_with_budget(
         rmse,
         changed_pct,
     })
+}
+
+#[derive(Debug, Clone)]
+struct GateStage {
+    name: &'static str,
+    status: &'static str, // "PASS" | "WARN" | "FAIL"
+    detail: String,
+}
+
+/// Standard deviation of per-pixel luma (0..255). Used by `gate` to catch a
+/// frame that rasterized to a single flat colour, i.e. nothing visible.
+fn frame_luma_std(rgba: &[u8]) -> f64 {
+    let n = rgba.len() / 4;
+    if n == 0 {
+        return 0.0;
+    }
+    let mut sum = 0.0f64;
+    let mut sum_sq = 0.0f64;
+    for px in rgba.chunks_exact(4) {
+        let luma = 0.2126 * px[0] as f64 + 0.7152 * px[1] as f64 + 0.0722 * px[2] as f64;
+        sum += luma;
+        sum_sq += luma * luma;
+    }
+    let n = n as f64;
+    let mean = sum / n;
+    (sum_sq / n - mean * mean).max(0.0).sqrt()
 }
