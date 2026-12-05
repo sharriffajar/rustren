@@ -721,8 +721,8 @@ fn test_schema_md_examples_parse_and_validate() {
         "schema.json missing properties"
     );
 
-    let md = include_str!("../SCHEMA.md");
-    let mut rest = md;
+    let md = include_str!("../SCHEMA.md").replace("\r\n", "\n");
+    let mut rest = md.as_str();
     let mut checked = 0usize;
     while let Some(start) = rest.find("```json\n") {
         let after = &rest[start + "```json\n".len()..];
@@ -1323,13 +1323,27 @@ fn test_all_examples_compile_and_validate() {
             crate::capabilities::validate_scene_capabilities(&scene)
                 .unwrap_or_else(|e| panic!("Capabilities failed for {:?}: {}", path, e));
         } else {
-            let val: serde_json::Value = serde_json::from_str(&content)
-                .unwrap_or_else(|e| panic!("Invalid JSON in {:?}: {}", path, e));
+            let val: serde_json::Value = match serde_json::from_str(&content) {
+                Ok(val) => val,
+                Err(e) => {
+                    // Include fragments are templates: unquoted `{{var}}` placeholders
+                    // only become valid JSON after substitution, so they are not
+                    // standalone scenes.
+                    if content.contains("{{") {
+                        continue;
+                    }
+                    panic!("Invalid JSON in {:?}: {}", path, e);
+                }
+            };
             if val.get("canvas").is_none() {
                 continue; // component or non-scene JSON
             }
-            let scene: crate::schema::Scene = serde_json::from_value(val)
-                .unwrap_or_else(|e| panic!("Failed to parse {:?}: {}", path, e));
+            let scene = crate::compilers::json::parse_json_scene_with_base(
+                &content,
+                path.parent(),
+                &path,
+            )
+            .unwrap_or_else(|e| panic!("Failed to parse {:?}: {}", path, e));
             crate::capabilities::validate_scene_capabilities(&scene)
                 .unwrap_or_else(|e| panic!("Capabilities failed for {:?}: {}", path, e));
         }

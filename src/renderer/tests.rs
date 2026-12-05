@@ -1853,14 +1853,15 @@ fn test_video_windowed_decode_is_bounded_and_deterministic() {
         "ffmpeg failed to generate the windowed test clip"
     );
 
+    let video_src_json = serde_json::to_string(&video_path.display().to_string()).unwrap();
     let json = format!(
         r##"{{
         "canvas": {{ "width": 32, "height": 32, "fps": 10, "duration_secs": 15.0, "background": "#000000" }},
         "layers": [
-            {{ "type": "video", "x": 0, "y": 0, "width": 32, "height": 32, "src": "{}" }}
+            {{ "type": "video", "x": 0, "y": 0, "width": 32, "height": 32, "src": {} }}
         ]
     }}"##,
-        video_path.display()
+        video_src_json
     );
     let scene: Scene = serde_json::from_str(&json).unwrap();
     let assets = AssetStore::load_for_scene(&scene, &dir).unwrap();
