@@ -18,17 +18,17 @@
     },
     {
       "type": "include",
-      "src": "components/rig_hoplite.json",
+      "src": "rig_hoplite_component.json",
       "vars": { "label": "a", "x": 150, "y": 150, "w": 318, "h": 500, "phase": 0.0 }
     },
     {
       "type": "include",
-      "src": "components/rig_hoplite.json",
+      "src": "rig_hoplite_component.json",
       "vars": { "label": "b", "x": 520, "y": 120, "w": 337, "h": 530, "phase": 1.1, "amp_head": 3.0 }
     },
     {
       "type": "include",
-      "src": "components/rig_hoplite.json",
+      "src": "rig_hoplite_component.json",
       "vars": { "label": "c", "x": 900, "y": 170, "w": 305, "h": 480, "phase": 2.3, "amp_spear": 2.4 }
     },
     {
