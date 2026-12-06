@@ -25,6 +25,8 @@ jobs:
         run: cargo test
       - name: Run dark-story Python toolkit tests
         run: python3 -m unittest discover -s skills/dark-story/tests -v
+      - name: Run reanimate Python toolkit tests
+        run: python3 -m unittest discover -s skills/reanimate/tests -v
       - name: Build release binary
         run: cargo build --release
       - name: Validate showcase example

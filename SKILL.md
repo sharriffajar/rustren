@@ -2,7 +2,7 @@
 name: rustren
 description: Render MP4 videos from declarative HTML or JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics from still images, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> render loop. Don't use for full 3D game engines (experimental CPU `mesh3d` is opt-in via `--features exp-3d`), live streaming, or editing existing video timelines frame-by-frame in a GUI.
 metadata:
-  skill_version: "1.7.1"
+  skill_version: "1.8.0"
   rustren_version: "0.6.1"
   schema_version: "1.2"
   renderer_version: "1.2"
@@ -355,6 +355,7 @@ errors point at the offending tag (`line 2, column 3: <include> is missing a src
 
 ## Changelog
 
+- **1.8.0** (rustren 0.6.1, schema 1.2): added `skills/reanimate/` — a style-dissection toolkit (`probe.py`: cuts, per-shot palette, motion, beat BPM, labelled contact sheet; `style.md` + `style-check.md` templates) that turns a local reference into an original scene in the same style. Orthogonal to the genre skills: it supplies style, a genre skill supplies form. Also added a reanimate test step to CI.
 - **1.7.1** (rustren 0.6.1, schema 1.2): added the `POSITION_KEYFRAME_AT_ORIGIN` lint. `x`/`y` keyframes are absolute coordinates, but a settle is easy to write as an offset (`6 -> 0` on a layer whose `y` is 78) — legal per schema, renders, and silently teleports the layer to the canvas edge. `validate`/`gate` now warn and print the absolute pair to use. Documented as the seventh silent DSL trap.
 - **1.7.0** (rustren 0.6.1, schema 1.2): added `rustren gate` (schema + capabilities + lint + blank-frame probes + optional video QA in one command; lint warnings FAIL by default, `--allow-warnings` downgrades to WARN) and `rustren diff --structural` (path-level scene-graph diff with no render, exit 1 on any change). README now documents `build`, `gate`, `--structural` and the `release-fast` iteration build; corrected the rig note to `include` components (there is no `IncludeLayer`).
 - **1.6.1** (rustren 0.6.1, schema 1.2): added `rustren build` multi-segment manifest compiler + SHA-256 segment cache, native `audio_mastering` (`loudnorm`) & `duck_by` sidechain ducking, real PCM `Waveform.audio_src`, native `Caption` & morphable `Path` layers, cross-layer `parent`, official Python/TS SDK builders, and pit-of-success delivery defaults (`grain_mode="film"`, `crf=22`, `preset=fast`, `+faststart`, `--final`, `FINE_GRAIN_HIGH_BITRATE` lint, Mandatory Iteration Gate).
@@ -445,6 +446,10 @@ Before authoring a scene, pick **at most one** genre skill matching the user's r
 | [skills/stick-figure/SKILL.md](skills/stick-figure/SKILL.md) | Native browserless stick-figure cartoon explainers (~25-line semantic spec -> Lottie + Schema 1.2 via `scripts/compile.py`) |
 | [skills/caption-clips/SKILL.md](skills/caption-clips/SKILL.md) | Vertical podcast/interview clips with word-level karaoke captions (`ingest.py` from a URL, measured-font 3-word cards, `--loudnorm`, pad/fill layouts) |
 | [skills/lyric-video/SKILL.md](skills/lyric-video/SKILL.md) | 9:16 lyric/karaoke videos from `.lrc`: `tap_lrc.py` for word stamps, `envelope.py` for a real RMS pulse, one-card-per-line wrapping and `--credit` attribution |
+| [skills/reanimate/SKILL.md](skills/reanimate/SKILL.md) | **Style modifier, not a genre**: "make it feel like this reference" from a local video/GIF/still. Load it *alongside* the one genre skill above — it supplies palette/type/motion/pacing, the genre skill supplies the form |
+
+`reanimate` is the only row that pairs with another skill: it is orthogonal to
+genre craft and never replaces the genre row above it.
 
 ## 9:16 Kinetic Flat Promo Grammar (Agency-Grade Pattern)
 
