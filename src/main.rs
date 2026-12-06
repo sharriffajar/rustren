@@ -35,6 +35,7 @@ mod source_map;
 mod structdiff;
 #[cfg(feature = "server")]
 mod studio;
+mod update;
 
 pub use lint::collect_lint_warnings;
 
@@ -395,6 +396,12 @@ enum Commands {
         #[arg(long, default_value_t = 1.5)]
         sensitivity: f32,
     },
+    /// Check GitHub Releases for a newer version of rustren
+    Update {
+        /// Emit machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -512,6 +519,10 @@ fn main() -> Result<()> {
             .build_global();
     }
     let cli = Cli::parse();
+
+    if !matches!(cli.command, Commands::Mcp { .. } | Commands::Update { .. }) {
+        update::maybe_print_update_notice();
+    }
 
     match cli.command {
         Commands::Capabilities => {
@@ -1406,6 +1417,9 @@ fn main() -> Result<()> {
         Commands::Beats { input, sensitivity } => {
             let beats = encoder::detect_audio_beats(&input, sensitivity)?;
             println!("{}", serde_json::to_string_pretty(&beats)?);
+        }
+        Commands::Update { json } => {
+            update::run_update_command(json)?;
         }
     }
 
