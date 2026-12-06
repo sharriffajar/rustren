@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::schema::{AudioMasteringSpec, AudioTrack, Layer, LayerKind, Scene};
@@ -316,18 +317,44 @@ fn probe_has_audio_stream(mp4: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// A temporary artifact removed on drop, so early returns cannot leak partial
+/// files and concurrent builds in one process cannot share a name.
+struct TempPath(PathBuf);
+
+impl TempPath {
+    fn new(work_dir: &Path, stem: &str, ext: &str) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        Self(work_dir.join(format!("{stem}_{}_{id}.{ext}", std::process::id())))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempPath {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 fn concat_stream_copy(
     segments: &[SegmentBuildResult],
     output: &Path,
     work_dir: &Path,
 ) -> Result<()> {
-    let list_path = work_dir.join(format!("concat_{}.txt", std::process::id()));
+    let list_path = TempPath::new(work_dir, "concat", "txt");
     let mut content = String::new();
     for seg in segments {
         content.push_str(&format!("file '{}'\n", escape_concat_path(&seg.path)));
     }
-    fs::write(&list_path, content)
-        .with_context(|| format!("Failed to write concat list: {}", list_path.display()))?;
+    fs::write(list_path.path(), content).with_context(|| {
+        format!(
+            "Failed to write concat list: {}",
+            list_path.path().display()
+        )
+    })?;
 
     let status = Command::new("ffmpeg")
         .args([
@@ -341,12 +368,11 @@ fn concat_stream_copy(
             "0",
             "-i",
         ])
-        .arg(&list_path)
+        .arg(list_path.path())
         .args(["-c", "copy", "-movflags", "+faststart"])
         .arg(output)
         .status()
         .context("Failed to spawn ffmpeg concat")?;
-    let _ = fs::remove_file(&list_path);
     if !status.success() {
         return Err(anyhow!(
             "ffmpeg concat stream-copy failed with status {status}"
@@ -393,11 +419,17 @@ fn concat_copy_with_audio(
     work_dir: &Path,
 ) -> Result<f32> {
     let total_duration: f32 = segments.iter().map(|r| r.duration_secs).sum();
-    let pid = std::process::id();
-    let video_tmp = work_dir.join(format!("assembly_video_{pid}.mp4"));
-    let audio_tmp = work_dir.join(format!("assembly_audio_{pid}.m4a"));
+    let video_tmp = TempPath::new(work_dir, "assembly_video", "mp4");
+    let audio_tmp = TempPath::new(work_dir, "assembly_audio", "m4a");
 
-    concat_stream_copy(segments, &video_tmp, work_dir)?;
+    // A single segment can be muxed directly; concatenating it first would only
+    // remux the same file into a temporary copy.
+    let video_input = if segments.len() == 1 {
+        segments[0].path.clone()
+    } else {
+        concat_stream_copy(segments, video_tmp.path(), work_dir)?;
+        video_tmp.path().to_path_buf()
+    };
 
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
@@ -405,7 +437,6 @@ fn concat_copy_with_audio(
         let resolved = resolve_local_path(&track.src, manifest_base)
             .unwrap_or_else(|| PathBuf::from(&track.src));
         if !resolved.exists() {
-            let _ = fs::remove_file(&video_tmp);
             return Err(anyhow!(
                 "Manifest global audio file not found: {} (src: {:?})",
                 resolved.display(),
@@ -451,13 +482,12 @@ fn concat_copy_with_audio(
     cmd.args(["-filter_complex", &filters.join(";")]);
     cmd.args(["-map", &format!("[{final_a}]")]);
     cmd.args(["-c:a", "aac", "-b:a", "192k"]);
-    cmd.arg(&audio_tmp);
+    cmd.arg(audio_tmp.path());
 
     let status = cmd
         .status()
         .context("Failed to spawn ffmpeg for global audio mix")?;
     if !status.success() {
-        let _ = fs::remove_file(&video_tmp);
         return Err(anyhow!(
             "ffmpeg global audio mix failed with status {status}"
         ));
@@ -465,9 +495,9 @@ fn concat_copy_with_audio(
 
     let mut mux = Command::new("ffmpeg");
     mux.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
-        .arg(&video_tmp)
+        .arg(&video_input)
         .arg("-i")
-        .arg(&audio_tmp)
+        .arg(audio_tmp.path())
         .args([
             "-map",
             "0:v:0",
@@ -484,8 +514,6 @@ fn concat_copy_with_audio(
     let status = mux
         .status()
         .context("Failed to spawn ffmpeg for audio mux")?;
-    let _ = fs::remove_file(&video_tmp);
-    let _ = fs::remove_file(&audio_tmp);
     if !status.success() {
         return Err(anyhow!("ffmpeg audio mux failed with status {status}"));
     }
@@ -635,31 +663,8 @@ fn concat_with_transitions_or_audio(
         }
         for (idx, track) in global_audio_inputs.iter().enumerate() {
             let input_idx = n + idx;
-            let mut chain = Vec::new();
-            let trim_start = track.trim_start_sec.unwrap_or(0.0);
-            if trim_start > 0.0 || track.trim_end_sec.is_some() {
-                let mut trim = format!("atrim=start={:.4}", trim_start.max(0.0));
-                if let Some(te) = track.trim_end_sec {
-                    trim.push_str(&format!(":end={:.4}", te.max(trim_start)));
-                }
-                chain.push(trim);
-                chain.push("asetpts=PTS-STARTPTS".to_string());
-            }
-            if (track.volume - 1.0).abs() > 1e-4 {
-                chain.push(format!("volume={:.4}", track.volume.max(0.0)));
-            }
-            if track.fade_in_secs > 0.0 {
-                chain.push(format!("afade=t=in:st=0:d={:.4}", track.fade_in_secs));
-            }
-            if track.start_sec > 0.0 {
-                let ms = (track.start_sec * 1000.0).round() as u64;
-                chain.push(format!("adelay={ms}|{ms}"));
-            }
-            chain.push(
-                "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo".to_string(),
-            );
-            let label = format!("gaud{idx}");
-            filters.push(format!("[{input_idx}:a]{}[{label}]", chain.join(",")));
+            let (chain, label) = global_audio_chain(track, input_idx);
+            filters.push(format!("[{input_idx}:a]{chain}[{label}]"));
             mix_labels.push(format!("[{label}]"));
         }
         if mix_labels.len() == 1 {
@@ -862,14 +867,11 @@ pub fn build_manifest(
                     len = manifest.segments.len()
                 );
             }
-            let tmp_mp4 = seg_cache_dir.join(format!(
-                "{}.tmp.{}.mp4",
-                &cache_key[..16],
-                std::process::id()
-            ));
+            let tmp_mp4 =
+                TempPath::new(&seg_cache_dir, &format!("{}.tmp", &cache_key[..16]), "mp4");
             crate::render_scene_to_file_with_budget(
                 scene,
-                &tmp_mp4,
+                tmp_mp4.path(),
                 &opts.cache_dir,
                 seg_path.parent(),
                 opts.crf,
@@ -877,10 +879,10 @@ pub fn build_manifest(
                 false,
                 opts.max_video_cache_bytes,
             )?;
-            fs::rename(&tmp_mp4, &cached_mp4).with_context(|| {
+            fs::rename(tmp_mp4.path(), &cached_mp4).with_context(|| {
                 format!(
                     "Failed to commit cached segment {} -> {}",
-                    tmp_mp4.display(),
+                    tmp_mp4.path().display(),
                     cached_mp4.display()
                 )
             })?;
@@ -981,6 +983,19 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn temp_paths_are_unique_and_removed_on_drop() {
+        let dir = temp_dir("temp_path");
+        let a = TempPath::new(&dir, "assembly_video", "mp4");
+        let b = TempPath::new(&dir, "assembly_video", "mp4");
+        assert_ne!(a.path(), b.path());
+        fs::write(a.path(), b"partial").unwrap();
+        let leaked = a.path().to_path_buf();
+        drop(a);
+        assert!(!leaked.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn write_minimal_scene(path: &Path, bg: &str, dur: f32) {

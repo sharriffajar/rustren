@@ -354,7 +354,7 @@ fn lint_layers(
             ));
         }
 
-        check_position_origin_keyframes(layer, &path, groups);
+        check_position_origin_keyframes(layer, &path, in_container, groups);
 
         if in_container
             && layer.position == PositionSpec::Relative
@@ -527,8 +527,15 @@ const POSITION_ORIGIN_SNAP_PX: f32 = 24.0;
 fn check_position_origin_keyframes(
     layer: &Layer,
     path: &str,
+    in_container: bool,
     groups: &mut BTreeMap<&'static str, Vec<(String, String)>>,
 ) {
+    // Flex layout ignores a relative child's static x/y, so the rule's premise
+    // (a static position elsewhere that the keyframe jumps away from) is false;
+    // FLEX_CHILD_XY_IGNORED already reports the real mistake.
+    if in_container && layer.position == PositionSpec::Relative {
+        return;
+    }
     // Circle `x`/`y` are additive offsets (see CIRCLE_XY_ANIMATION), so only
     // its `cx`/`cy` are absolute; every other kind keeps `x`/`y` absolute.
     let is_circle = matches!(layer.kind, LayerKind::Circle { .. });
@@ -1740,6 +1747,27 @@ mod tests {
                 .iter()
                 .any(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN")
         );
+    }
+
+    #[test]
+    fn test_position_keyframe_at_origin_skips_flex_children() {
+        // A relative child of a container is positioned by flex, so its static
+        // x/y is ignored and the origin-keyframe rule must not fire.
+        let scene = parse_scene(
+            r##"{
+            "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+            "layers": [{
+                "type": "container", "x": 0, "y": 0, "width": 800, "height": 400,
+                "children": [{
+                    "type": "rect", "x": 120, "y": 40, "width": 100, "height": 100, "color": "#FFFFFF",
+                    "animations": [{ "property": "y", "from": 6, "to": 0, "start_sec": 0, "end_sec": 0.2 }]
+                }]
+            }]
+        }"##,
+        );
+        let ws = collect_lint_warnings_structured(&scene);
+        assert!(!ws.iter().any(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN"));
+        assert!(ws.iter().any(|w| w.code == "FLEX_CHILD_XY_IGNORED"));
     }
 
     #[test]

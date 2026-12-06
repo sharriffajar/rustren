@@ -46,7 +46,7 @@ pub fn load(path: &Path) -> Result<Value> {
 
 pub fn compare(a: &Value, b: &Value) -> StructuralDiff {
     let mut out = StructuralDiff::default();
-    walk("", a, b, &mut out);
+    walk("", a, b, 0, &mut out);
     out
 }
 
@@ -58,13 +58,24 @@ fn child(path: &str, key: &str) -> String {
     }
 }
 
-fn walk(path: &str, a: &Value, b: &Value, out: &mut StructuralDiff) {
+/// Deeper documents are summarized instead of recursed so a hostile or
+/// accidental deep nesting cannot overflow the stack.
+const MAX_DEPTH: usize = 128;
+
+fn walk(path: &str, a: &Value, b: &Value, depth: usize, out: &mut StructuralDiff) {
+    if depth > MAX_DEPTH {
+        if a != b && !same_number(a, b) {
+            out.changed
+                .push(format!("{path}: nesting deeper than {MAX_DEPTH}"));
+        }
+        return;
+    }
     match (a, b) {
         (Value::Object(oa), Value::Object(ob)) => {
             for (key, va) in oa {
                 let p = child(path, key);
                 match ob.get(key) {
-                    Some(vb) => walk(&p, va, vb, out),
+                    Some(vb) => walk(&p, va, vb, depth + 1, out),
                     None => out.removed.push(p),
                 }
             }
@@ -77,7 +88,7 @@ fn walk(path: &str, a: &Value, b: &Value, out: &mut StructuralDiff) {
         (Value::Array(aa), Value::Array(ab)) => {
             let common = aa.len().min(ab.len());
             for i in 0..common {
-                walk(&format!("{path}[{i}]"), &aa[i], &ab[i], out);
+                walk(&format!("{path}[{i}]"), &aa[i], &ab[i], depth + 1, out);
             }
             for i in common..aa.len() {
                 out.removed.push(format!("{path}[{i}]"));
@@ -96,12 +107,25 @@ fn walk(path: &str, a: &Value, b: &Value, out: &mut StructuralDiff) {
 }
 
 /// `1` and `1.0` are the same number written two ways; do not report them.
+/// Integers are compared as integers so values beyond f64's 2^53 exact range
+/// are not collapsed into a false match.
 fn same_number(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Number(x), Value::Number(y)) => match (x.as_f64(), y.as_f64()) {
-            (Some(x), Some(y)) => x == y,
-            _ => false,
-        },
+        (Value::Number(x), Value::Number(y)) => {
+            if x == y {
+                return true;
+            }
+            if let (Some(xi), Some(yi)) = (x.as_i64(), y.as_i64()) {
+                return xi == yi;
+            }
+            if let (Some(xu), Some(yu)) = (x.as_u64(), y.as_u64()) {
+                return xu == yu;
+            }
+            match (x.as_f64(), y.as_f64()) {
+                (Some(x), Some(y)) => x == y,
+                _ => false,
+            }
+        }
         _ => false,
     }
 }
@@ -142,5 +166,29 @@ mod tests {
         let a: Value = serde_json::from_str(r#"{"x": 1.0, "y": 2}"#).unwrap();
         let b: Value = serde_json::from_str(r#"{"y": 2, "x": 1}"#).unwrap();
         assert!(compare(&a, &b).is_empty());
+    }
+
+    #[test]
+    fn keeps_integer_precision_beyond_f64_range() {
+        let a: Value = serde_json::from_str(r#"{"n": 9007199254740993}"#).unwrap();
+        let b: Value = serde_json::from_str(r#"{"n": 9007199254740992}"#).unwrap();
+        let diff = compare(&a, &b);
+        assert_eq!(
+            diff.changed,
+            vec!["n: 9007199254740993 -> 9007199254740992"]
+        );
+    }
+
+    #[test]
+    fn summarises_instead_of_overflowing_on_deep_nesting() {
+        let mut a = json!(1);
+        let mut b = json!(2);
+        for _ in 0..(MAX_DEPTH + 10) {
+            a = json!([a]);
+            b = json!([b]);
+        }
+        let diff = compare(&a, &b);
+        assert_eq!(diff.changed.len(), 1);
+        assert!(diff.changed[0].contains("nesting deeper than"));
     }
 }
