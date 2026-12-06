@@ -736,6 +736,7 @@ pub(super) fn render_text_layer(
     pixmap: &mut Pixmap,
     layout_override: Option<LayoutBox>,
     parent_opacity: f32,
+    parent_transform: Transform,
 ) -> Result<()> {
     let LayerKind::Text {
         x,
@@ -1186,7 +1187,8 @@ pub(super) fn render_text_layer(
                     .post_concat(scale_t)
                     .post_concat(Transform::from_translate(-ox, -oy))
                     .post_concat(text_xform)
-                    .post_concat(Transform::from_translate(base_x + off_x, base_y + off_y));
+                    .post_concat(Transform::from_translate(base_x + off_x, base_y + off_y))
+                    .post_concat(parent_transform);
                 let paint = PixmapPaint {
                     opacity: unit_op,
                     quality: FilterQuality::Bilinear,
@@ -1214,9 +1216,11 @@ pub(super) fn render_text_layer(
             && (scale_x - 1.0).abs() < 1e-6
             && (scale_y - 1.0).abs() < 1e-6
         {
-            Transform::from_translate(base_x, base_y)
+            Transform::from_translate(base_x, base_y).post_concat(parent_transform)
         } else {
-            Transform::from_translate(base_x, base_y).post_concat(text_xform)
+            Transform::from_translate(base_x, base_y)
+                .post_concat(text_xform)
+                .post_concat(parent_transform)
         };
         let paint = PixmapPaint {
             opacity: if needs_op { op.clamp(0.0, 1.0) } else { 1.0 },

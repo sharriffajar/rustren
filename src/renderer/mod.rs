@@ -2309,6 +2309,7 @@ fn render_layer_inner(
                 pixmap,
                 layout_override,
                 parent_opacity,
+                parent_transform,
             )?;
         }
         LayerKind::Caption {
@@ -2482,6 +2483,7 @@ fn render_layer_inner(
                         pixmap,
                         layout_override,
                         parent_opacity,
+                        parent_transform,
                     )?;
                 }
             }
