@@ -12,7 +12,8 @@ metadata:
 
 `rustren` turns a text scene file into an MP4. No browser, no Chromium. You write the scene, check it cheaply, then render once.
 
-Full field reference: [SCHEMA.md](SCHEMA.md) (human-readable) and [schema.json](schema.json) (machine-readable JSON Schema).
+Full field reference: [SCHEMA.md](SCHEMA.md) (JSON, human-readable), [schema.json](schema.json) (JSON Schema), and [HTML.md](HTML.md) (HTML DSL attribute reference).
+- **Format choice**: prefer **JSON** as the primary format when you need 100% feature parity (2.5D world `camera`, `uv_warp`, `relight`, `depth_slot`, or typed SDKs); use **HTML** ([HTML.md](HTML.md)) for concise, token-efficient UI cards, explainers, captions, modular rigs, and Lottie scenes.
 Working examples: [examples/](examples/).
 Typed scene shapes: [sdk/typescript/rustren.d.ts](sdk/typescript/rustren.d.ts) and
 [sdk/python/rustren_types.py](sdk/python/rustren_types.py) (both generated from `schema.json`; use
@@ -139,7 +140,7 @@ Faster renders: `--preset veryfast` (or `ultrafast`) trades file size for speed.
 
 ## 4. Minimal scene (HTML)
 
-The root tag is `<scene>`, **not** `<html>`. Layout uses attributes (`x`, `y`, `width`, `layout`, `padding`, `gap`...), **not** CSS `style="..."`.
+The root tag is `<scene>`, **not** `<html>`. Layout uses attributes (`x`, `y`, `width`, `layout`, `padding`, `gap`...), **not** CSS `style="..."`. See [HTML.md](HTML.md) for the full attribute table and JSON-only features.
 
 ```html
 <scene width="1280" height="720" fps="30" duration="5.0" background="#0F172A">
