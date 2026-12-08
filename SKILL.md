@@ -2,7 +2,7 @@
 name: rustren
 description: Render MP4 videos from declarative HTML or JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics from still images, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> render loop. Don't use for full 3D game engines (experimental CPU `mesh3d` is opt-in via `--features exp-3d`), live streaming, or editing existing video timelines frame-by-frame in a GUI.
 metadata:
-  skill_version: "1.8.0"
+  skill_version: "1.9.0"
   rustren_version: "0.6.1"
   schema_version: "1.2"
   renderer_version: "1.2"
@@ -20,10 +20,11 @@ them in an editor to catch a misspelled field before running `validate`).
 
 ## 1. Prerequisites & Guardrails (read first)
 
-> **MANDATORY ITERATION GATE — Never burn time on master renders before animation approval:**
-> 1. **Always preview fast first**: run `rustren validate` → `rustren snapshot --sheet` → `rustren render --draft` (or `rustren build manifest.json --draft`, 480p / ≤12fps / CRF 28 / ultrafast) so the user can review motion, timing, and pacing in seconds.
-> 2. **Do NOT run `--final` (or `--crf 18 --preset medium`) unless the user explicitly asks for a final/master render** after approving the animation.
-> 3. **Safe defaults**: plain `rustren render` / `rustren build` now defaults to fast web-ready delivery (`CRF 22`, `preset=fast`, `+faststart`, and `grain_mode="film"`). Never set `grain_mode: "fine"` on >30s videos (it explodes H.264 bitrate 5–10×).
+> **MANDATORY 3-PHASE ITERATION GATE — Never burn time on full renders or polish before approval:**
+> 1. **Phase 1 — Style & Layout (no MP4 render, no `grain`)**: run `rustren validate` (or `rustren gate --allow-warnings`) → `rustren snapshot --sheet` (3–6 key timestamps). Inspect the contact sheet and confirm style/composition with the user first.
+> 2. **Phase 2 — Motion Draft (`--draft`)**: once style looks right, run `rustren render --draft` (or `rustren build manifest.json --draft`, 480p / ≤12fps / CRF 28 / ultrafast, grain auto-stripped) to verify motion, timing, and pacing in seconds.
+> 3. **Phase 3 — Final Render (only after approval)**: do NOT run full-res render or `--final` (`--crf 18 --preset medium`) unless the user explicitly asks for final delivery. Add `grain` **only in Phase 3 and only if the visual style genuinely needs it** (e.g., retro/film/editorial)—not all animations need grain. Never set `grain_mode: "fine"` on >30s videos (it explodes H.264 bitrate 5–10×).
+> 4. **Anti-Metric-Chasing & Hard Stop**: `gate`, `qa`, and `luma` checks are **smoke tests for fatal defects only** (blank/black frames, frozen frames, schema errors)—passing numeric checks does **NOT** mean the animation looks good. Never loop trying to optimize `luma` or numeric scores. Cap automated technical fixes at **1–2 iterations**, then judge visually from the PNG/draft or ask the user.
 
 > **CRITICAL GUARDRAIL — Always check the latest schema first:** Do NOT guess field names from memory. Before authoring a scene, check [schema.json](schema.json) / [SCHEMA.md](SCHEMA.md) or run `rustren capabilities` (for remote API, fetch `https://nvm.web.id/rustren/llms.txt`).
 >
@@ -70,8 +71,9 @@ Never go straight to `render`. A render can take many seconds; `gate` and `snaps
 # 0. Start from a known-good template instead of guessing the scene shape
 rustren examples --tag basics && rustren examples minimal-html > scene.html
 
-# 1. One gate: schema, capabilities, lint, and 3 blank-frame probes (exit 1 on FAIL)
-rustren gate scene.html
+# --- PHASE 1: Style & Layout (no grain, no MP4 render yet) ---
+# 1. Smoke test: schema, capabilities, lint, and blank-frame probes (exit 1 on FAIL)
+rustren gate scene.html --allow-warnings
 
 # 2. Look at key moments as PNG (cheap). Use a contact sheet for several timestamps.
 rustren snapshot scene.html --t 0.5,3,6 --sheet -o sheet.png
@@ -79,19 +81,23 @@ rustren snapshot scene.html --t 0.5,3,6 --sheet -o sheet.png
 # 3. If something looks wrong, get exact geometry instead of guessing
 rustren layout scene.html --t 3 --diagnose
 
-# 4. Fast motion/cadence preview (480p / <=12fps / CRF 28 / ultrafast — ~5-12x faster)
+# --- PHASE 2: Motion Draft (after style/layout looks right) ---
+# 4. Fast motion/cadence preview (480p / <=12fps / CRF 28 / ultrafast / grain stripped)
 rustren render scene.html -o preview.mp4 --draft
 
-# 5. Only now render full quality
+# --- PHASE 3: Final Render (only after user approves style & motion) ---
+# 5. Add optional `grain` only if the style needs it, then render full quality
 rustren render scene.html -o out.mp4 --profile
 
-# 6. Audit final MP4 (black frames, frozen frames, EBU R128 loudness & clipping)
+# 6. Smoke-test final MP4 (black frames, frozen frames, EBU R128 loudness & clipping)
 rustren qa out.mp4 --json
 # (or fold this into the gate: rustren gate scene.html --video out.mp4)
 ```
 
 Rules for the loop:
-- `gate` is the fast green light: it checks schema + capabilities + lint and renders `--frames` probes for blank output. It exits `1` on any FAIL.
+- **Stop at Phase 1 first**: confirm style, typography, and composition from the PNG contact sheet before rendering any MP4.
+- **`grain` is Phase 3 opt-in only**: do not add `grain` during testing/style preview, and do not add `grain` to clean/flat animations that do not need film texture.
+- **Never chase numbers (`luma` / `gate` / `qa`)**: `gate` and `qa` only catch fatal defects (blank/black frames, frozen frames, broken schema). Passing them does **not** mean the animation looks good. Cap technical fix loops at **1–2 tries**, then evaluate visually or show the user.
 - `gate` fails on **any** lint warning by default; pass `--allow-warnings` to downgrade lint to WARN while iterating.
 - `validate` exit code `0` means valid. Warnings do not fail it. Read them anyway and fix those that affect the result (see section 6).
 - `snapshot` requires `--t` (comma-separated seconds). Without `--sheet` and with several timestamps, `-o` is treated as a directory/prefix.
