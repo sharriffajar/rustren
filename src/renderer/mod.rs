@@ -1247,7 +1247,13 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
             scale,
             ..
         } => (*x, *y, *rotation, *scale),
-        LayerKind::Svg { x, y, rotation, .. } => (*x, *y, *rotation, 1.0),
+        LayerKind::Svg {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        } => (*x, *y, *rotation, *scale),
         LayerKind::Text { x, y, scale, .. } | LayerKind::Caption { x, y, scale, .. } => {
             (*x, *y, 0.0, *scale)
         }
@@ -2915,6 +2921,7 @@ fn render_layer_inner(
             stroke_dasharray,
             opacity,
             rotation,
+            scale,
         } => {
             let svg_bytes = assets
                 .svgs
@@ -2993,18 +3000,20 @@ fn render_layer_inner(
                     time_sec,
                     layer.skew_y,
                 );
+                let uniform_scale =
+                    eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
                 let scale_x = eval_property(
                     &layer.animations,
                     AnimProperty::ScaleX,
                     time_sec,
                     layer.scale_x,
-                );
+                ) * uniform_scale;
                 let scale_y = eval_property(
                     &layer.animations,
                     AnimProperty::ScaleY,
                     time_sec,
                     layer.scale_y,
-                );
+                ) * uniform_scale;
                 let sx = w / svg_size.width().max(1.0);
                 let sy = h / svg_size.height().max(1.0);
                 let animated_stroke =

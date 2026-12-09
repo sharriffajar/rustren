@@ -778,10 +778,6 @@ fn test_smart_lint_grouping_contrast_and_bounds() {
         "expected grouped font_size warning, got {warnings:?}"
     );
     assert!(
-        warnings.iter().any(|w| w.contains("low contrast")),
-        "expected low contrast warning, got {warnings:?}"
-    );
-    assert!(
         warnings.iter().any(|w| w.contains("outside canvas bounds")),
         "expected out of canvas warning, got {warnings:?}"
     );

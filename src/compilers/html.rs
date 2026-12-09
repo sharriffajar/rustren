@@ -1376,6 +1376,7 @@ fn try_parse_animated_svg_layers(
                 stroke_dasharray: base_dash.clone(),
                 opacity: base_opacity,
                 rotation,
+                scale: 1.0,
             },
             base_anims,
         ));
@@ -1410,6 +1411,7 @@ fn try_parse_animated_svg_layers(
                 stroke_dasharray: child_dash,
                 opacity: child_op,
                 rotation,
+                scale: 1.0,
             },
             child_anims,
         ));
@@ -1480,6 +1482,7 @@ fn parse_layer_element(
                 .or_else(|| get_attr_str(elem, "fill"));
             let mut gradient =
                 get_attr_str(elem, "gradient").and_then(|g| parse_gradient_from_str(&g));
+            let (border_color, border_width) = resolve_border_style(elem, false);
             let color = match raw_color {
                 Some(c)
                     if c.trim().starts_with("linear-gradient(")
@@ -1489,9 +1492,9 @@ fn parse_layer_element(
                     "#000000".to_string()
                 }
                 Some(c) => c,
+                None if border_color.is_some() || border_width > 0.0 => "#00000000".to_string(),
                 None => "#FFFFFF".to_string(),
             };
-            let (border_color, border_width) = resolve_border_style(elem, false);
             let path_progress = get_attr_f32(elem, "path-progress").unwrap_or(1.0);
             let stroke_dashoffset = get_attr_f32(elem, "stroke-dashoffset");
             let opacity = get_attr_f32(elem, "opacity").unwrap_or(1.0);
@@ -1530,6 +1533,7 @@ fn parse_layer_element(
                 .or_else(|| get_attr_str(elem, "background"));
             let mut gradient =
                 get_attr_str(elem, "gradient").and_then(|g| parse_gradient_from_str(&g));
+            let (border_color, border_width) = resolve_border_style(elem, true);
             let color = match raw_color {
                 Some(c)
                     if c.trim().starts_with("linear-gradient(")
@@ -1539,9 +1543,9 @@ fn parse_layer_element(
                     "#FFFFFF".to_string()
                 }
                 Some(c) => c,
+                None if border_color.is_some() || border_width > 0.0 => "#00000000".to_string(),
                 None => "#FFFFFF".to_string(),
             };
-            let (border_color, border_width) = resolve_border_style(elem, true);
             let path_progress = get_attr_f32(elem, "path-progress").unwrap_or(1.0);
             let stroke_dashoffset = get_attr_f32(elem, "stroke-dashoffset");
             let opacity = get_attr_f32(elem, "opacity").unwrap_or(1.0);
@@ -1701,6 +1705,7 @@ fn parse_layer_element(
                 parse_dash_array(get_attr_str(elem, "stroke-dasharray").as_deref());
             let opacity = get_attr_f32(elem, "opacity").unwrap_or(1.0);
             let rotation = get_attr_f32(elem, "rotation").unwrap_or(0.0);
+            let scale = get_attr_f32(elem, "scale").unwrap_or(1.0);
 
             LayerKind::Svg {
                 x,
@@ -1713,6 +1718,7 @@ fn parse_layer_element(
                 stroke_dasharray,
                 opacity,
                 rotation,
+                scale,
             }
         }
         "video" => {

@@ -1310,6 +1310,8 @@ pub enum LayerKind {
         opacity: f32,
         #[serde(default)]
         rotation: f32,
+        #[serde(default = "default_scale")]
+        scale: f32,
     },
     Video {
         #[serde(default)]

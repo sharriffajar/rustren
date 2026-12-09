@@ -56,7 +56,10 @@ if [ "${RUSTREN_NO_SKILLS:-0}" != "1" ]; then
   SKILL_DIR="${HOME}/.claude/skills/rustren"
   SKILL_URL="https://raw.githubusercontent.com/${REPO}/main/SKILL.md"
   if mkdir -p "$SKILL_DIR" 2>/dev/null && curl -fsSL "$SKILL_URL" -o "${SKILL_DIR}/SKILL.md" 2>/dev/null; then
-    echo "Installed agent skill to ${SKILL_DIR}/SKILL.md"
+    for DOC in REFERENCE.md HTML.md; do
+      curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/${DOC}" -o "${SKILL_DIR}/${DOC}" 2>/dev/null || true
+    done
+    echo "Installed agent skill to ${SKILL_DIR}/SKILL.md (+ REFERENCE.md, HTML.md)"
     for GENRE in simple-motion living-diorama editorial-data product-showcase sketch-explainer retro-print dark-story; do
       G_URL="https://raw.githubusercontent.com/${REPO}/main/skills/${GENRE}/SKILL.md"
       if mkdir -p "${SKILL_DIR}/skills/${GENRE}" 2>/dev/null && curl -fsSL "$G_URL" -o "${SKILL_DIR}/skills/${GENRE}/SKILL.md" 2>/dev/null; then

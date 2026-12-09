@@ -328,13 +328,11 @@ Browse [examples/](examples) for full scenes you can validate or render directly
 - [examples/showreel.json](examples/showreel.json) — 60-second, 16-scene v1.1 showreel (2.5D perspective, surface shaders, `dynamic` typewriter & timecode, `skew_x`, `anchor`, `stagger_secs`)
 - [examples/showreel.html](examples/showreel.html) — declarative HTML showreel scene
 - [examples/cuboid_carousel.html](examples/cuboid_carousel.html) — 200-frame 1080p declarative HTML card carousel
-- [examples/rustren_showcase_15s.json](examples/rustren_showcase_15s.json) — 15-second multi-scene showcase
-- [examples/benchmark_scene.json](examples/benchmark_scene.json) — animation benchmark scene
-- [examples/demo.json](examples/demo.json) — minimal starter scene
 
 ## Documentation & Testing
 - Full schema reference: [SCHEMA.md](SCHEMA.md) & [schema.json](schema.json)
-- AI agent skill (workflow, rules, recipes): [SKILL.md](SKILL.md)
+- HTML DSL attribute reference: [HTML.md](HTML.md)
+- AI agent skill (workflow, rules): [SKILL.md](SKILL.md) & [REFERENCE.md](REFERENCE.md)
 - Run unit & conformance tests:
 ```bash
 cargo test --release

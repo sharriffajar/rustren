@@ -987,10 +987,10 @@ pub(super) fn layer_base_scale(kind: &LayerKind) -> f32 {
         | LayerKind::Particles { scale, .. }
         | LayerKind::Caption { scale, .. }
         | LayerKind::Path { scale, .. }
+        | LayerKind::Svg { scale, .. }
         | LayerKind::Container { scale, .. } => *scale,
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { scale, .. } => *scale,
-        LayerKind::Svg { .. } => 1.0,
     }
 }
 
@@ -1006,10 +1006,10 @@ pub(super) fn set_layer_base_scale(kind: &mut LayerKind, val: f32) {
         | LayerKind::Particles { scale, .. }
         | LayerKind::Caption { scale, .. }
         | LayerKind::Path { scale, .. }
+        | LayerKind::Svg { scale, .. }
         | LayerKind::Container { scale, .. } => *scale = val,
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { scale, .. } => *scale = val,
-        LayerKind::Svg { .. } => {}
     }
 }
 
