@@ -1,0 +1,358 @@
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+use crate::cli::ErrorFormat;
+
+#[derive(Parser)]
+#[command(
+    name = "rustren",
+    version,
+    about = "Browserless 2D Video Render Engine in Rust"
+)]
+pub(crate) struct Cli {
+    #[command(subcommand)]
+    pub(crate) command: Commands,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum Commands {
+    /// Render a declarative JSON scene into an MP4 video
+    Render {
+        /// Path to the scene JSON file
+        input: PathBuf,
+        /// Output MP4 file path
+        #[arg(short, long, default_value = "output.mp4")]
+        output: PathBuf,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Constant Rate Factor for libx264 (0-51, lower is higher quality; defaults to 22, 28 with --draft, or 18 with --final)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=51))]
+        crf: Option<u8>,
+        /// libx264 encoding preset (ultrafast..veryslow; defaults to "fast", "ultrafast" with --draft, or "medium" with --final)
+        #[arg(long)]
+        preset: Option<String>,
+        /// Fast 480p / <=12fps preview mode with grain disabled (defaults to crf=28, preset=ultrafast unless explicitly overridden)
+        #[arg(long, default_value_t = false, conflicts_with = "final_quality")]
+        draft: bool,
+        /// Mastering quality preset (defaults to crf=18, preset=medium; use only after animation is approved)
+        #[arg(
+            long = "final",
+            alias = "master",
+            default_value_t = false,
+            conflicts_with = "draft"
+        )]
+        final_quality: bool,
+        /// Print per-layer timing and cache hit/miss stats after render
+        #[arg(long, default_value_t = false)]
+        profile: bool,
+        /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
+        #[arg(long)]
+        composition: Option<String>,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
+        /// Emit a machine-readable JSON summary (progress moves to stderr)
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+    },
+    /// Build a multi-segment composition from a manifest JSON with content-addressed segment caching
+    Build {
+        /// Path to the manifest JSON file
+        input: PathBuf,
+        /// Output MP4 file path
+        #[arg(short, long, default_value = "output.mp4")]
+        output: PathBuf,
+        /// Directory for caching downloaded assets and rendered segments
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Constant Rate Factor for libx264 (0-51, lower is higher quality; defaults to 22, 28 with --draft, or 18 with --final)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=51))]
+        crf: Option<u8>,
+        /// libx264 encoding preset (ultrafast..veryslow; defaults to "fast", "ultrafast" with --draft, or "medium" with --final)
+        #[arg(long)]
+        preset: Option<String>,
+        /// Fast 480p / <=12fps preview mode with grain disabled for every segment
+        #[arg(long, default_value_t = false, conflicts_with = "final_quality")]
+        draft: bool,
+        /// Mastering quality preset (defaults to crf=18, preset=medium; use only after animation is approved)
+        #[arg(
+            long = "final",
+            alias = "master",
+            default_value_t = false,
+            conflicts_with = "draft"
+        )]
+        final_quality: bool,
+        /// Ignore cached segments and re-render all segments from scratch
+        #[arg(long, default_value_t = false)]
+        no_cache: bool,
+        /// Override composition profile for all segments
+        #[arg(long)]
+        composition: Option<String>,
+        /// Maximum per-video decoded frame cache budget in MiB
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
+        /// Emit a machine-readable JSON summary (progress moves to stderr)
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+    },
+    /// Validate and lint a scene JSON file without rendering
+    Validate {
+        /// Path to the scene JSON file
+        input: PathBuf,
+        /// Also flag non-deterministic patterns (remote URLs, missing bundled fonts, repeat=infinite)
+        #[arg(long, default_value_t = false)]
+        strict_determinism: bool,
+        /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
+        #[arg(long)]
+        composition: Option<String>,
+        /// Emit machine-readable JSON instead of plain text
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+        /// Do not fail on unknown fields/JSON-schema errors (warn only)
+        #[arg(long, default_value_t = false)]
+        ignore_unknown: bool,
+        /// Also verify that local asset paths referenced by the scene exist (pass --check-assets=false to disable)
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        check_assets: bool,
+        /// Print a fixed version of the scene to stdout instead of validating it
+        #[arg(long, default_value_t = false)]
+        fix: bool,
+        /// With --fix, rewrite the input file in place instead of printing to stdout
+        #[arg(short = 'i', long, default_value_t = false, requires = "fix")]
+        in_place: bool,
+    },
+    /// Render one or more timestamp frames to PNG (or a contact sheet)
+    Snapshot {
+        /// Path to the scene JSON file
+        input: PathBuf,
+        /// Comma-separated timestamps in seconds (e.g. "1.5" or "1.5,5.6,14.5")
+        #[arg(short, long, value_delimiter = ',', required = true)]
+        t: Vec<f32>,
+        /// Output PNG file path (or directory/prefix when multiple -t without --sheet)
+        #[arg(short, long, default_value = "snapshot.png")]
+        output: PathBuf,
+        /// Combine multiple timestamps into a single contact sheet PNG
+        #[arg(long, default_value_t = false)]
+        sheet: bool,
+        /// Number of columns for contact sheet (default: auto up to 4)
+        #[arg(long)]
+        cols: Option<u32>,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
+        #[arg(long)]
+        composition: Option<String>,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
+        /// Emit a machine-readable JSON summary (progress moves to stderr)
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+    },
+    /// Inspect computed bounding boxes and measured text sizes at a given timestamp
+    Layout {
+        /// Path to the scene JSON file
+        input: PathBuf,
+        /// Timestamp in seconds to evaluate layout and animations
+        #[arg(short, long, default_value_t = 0.0)]
+        t: f32,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
+        #[arg(long)]
+        composition: Option<String>,
+        /// Run automated layout troubleshooting diagnostics (overlaps, clipping, overflow)
+        #[arg(long, default_value_t = false)]
+        diagnose: bool,
+        /// Emit a machine-readable JSON error payload instead of plain text
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+    },
+    /// Print supported renderer and schema capabilities as JSON
+    Capabilities,
+    /// List built-in copy-ready scene examples, or print one to stdout
+    Examples {
+        /// Example name (omit to list every example)
+        name: Option<String>,
+        /// Only list examples carrying this tag
+        #[arg(long)]
+        tag: Option<String>,
+        /// Emit a machine-readable JSON listing instead of plain text
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+    },
+    /// Start the HTTP render service and job queue (Phase 3 VPS API)
+    #[cfg(feature = "server")]
+    Serve {
+        /// Bind address
+        #[arg(long, default_value = "0.0.0.0")]
+        host: String,
+        /// Listen port
+        #[arg(short, long, default_value_t = 8080)]
+        port: u16,
+        /// Maximum concurrent render workers
+        #[arg(short, long, default_value_t = 2)]
+        workers: usize,
+        /// Directory to store rendered MP4 outputs
+        #[arg(long, default_value = ".rustren_jobs")]
+        output_dir: PathBuf,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Output file TTL in seconds before auto-cleanup
+        #[arg(long, default_value_t = 3600)]
+        ttl_secs: u64,
+        /// Max job submissions per IP per minute
+        #[arg(long, default_value_t = 30)]
+        rate_limit: usize,
+        /// Optional API key (or set RUSTREN_API_KEY env var)
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Allow local filesystem paths in asset src (unsafe for public VPS)
+        #[arg(long, default_value_t = false)]
+        allow_local_paths: bool,
+        /// Maximum allowed video duration in seconds
+        #[arg(long, default_value_t = 60.0)]
+        max_duration_secs: f32,
+        /// Maximum allowed canvas width in px
+        #[arg(long, default_value_t = 1920)]
+        max_width: u32,
+        /// Maximum allowed canvas height in px
+        #[arg(long, default_value_t = 1920)]
+        max_height: u32,
+        /// Maximum allowed pixel count (width * height, default 1080*1920)
+        #[arg(long, default_value_t = 1080 * 1920)]
+        max_pixels: u64,
+        /// Maximum allowed FPS
+        #[arg(long, default_value_t = 60)]
+        max_fps: u32,
+    },
+    /// Watch a scene JSON file and re-render the active frame to PNG on every save
+    Watch {
+        /// Input scene JSON file
+        input: PathBuf,
+        /// Timestamp in seconds to render on each save
+        #[arg(short, long, default_value_t = 0.0)]
+        t: f32,
+        /// Output preview PNG path
+        #[arg(short, long, default_value = "preview.png")]
+        output: PathBuf,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
+        #[arg(long)]
+        composition: Option<String>,
+    },
+    /// Compare two scene JSON files visually at timestamp t (visual regression test)
+    Diff {
+        /// Baseline scene JSON file
+        baseline: PathBuf,
+        /// Current scene JSON file
+        current: PathBuf,
+        /// Timestamp in seconds to compare
+        #[arg(short, long, default_value_t = 0.0)]
+        t: f32,
+        /// Maximum allowed normalized pixel MAE (0.0 - 1.0)
+        #[arg(long, default_value_t = 0.01)]
+        threshold: f32,
+        /// Compare scene graphs node-by-node instead of rasterizing at -t (no render)
+        #[arg(long, default_value_t = false)]
+        structural: bool,
+        /// Optional output path for highlighted diff PNG
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
+        /// Emit a machine-readable JSON summary (progress moves to stderr)
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+    },
+    /// Audit a rendered MP4 video for visual & audio defects (black frames, frozen frames, EBU R128 loudness)
+    Qa {
+        /// Path to the rendered MP4/WebM video file
+        video: PathBuf,
+        /// Emit machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+    },
+    /// One-command gate: validate, lint, capability check and frame probes, plus optional video QA
+    Gate {
+        /// Scene JSON/HTML file to check
+        input: PathBuf,
+        /// Downgrade lint warnings from FAIL to WARN
+        #[arg(long, default_value_t = false)]
+        allow_warnings: bool,
+        /// Number of frames to render as a blank-output probe
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
+        frames: u32,
+        /// Also audit this already-rendered MP4/WebM with `qa`
+        #[arg(long)]
+        video: Option<PathBuf>,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+        /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
+        #[arg(long)]
+        composition: Option<String>,
+        /// Emit a machine-readable JSON report
+        #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
+        error_format: ErrorFormat,
+    },
+    /// Launch browser-based live studio UI with interactive timeline, scrubber and preview
+    #[cfg(feature = "server")]
+    Studio {
+        /// Optional path to scene file (JSON or HTML) to open in studio
+        input: Option<PathBuf>,
+        /// Listen host
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// Listen port
+        #[arg(short, long, default_value_t = 8080)]
+        port: u16,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+    },
+    /// Alias for Studio: preview a scene file in browser with live scrubber
+    #[cfg(feature = "server")]
+    Preview {
+        /// Path to scene file (JSON or HTML) to preview
+        input: PathBuf,
+        /// Listen host
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// Listen port
+        #[arg(short, long, default_value_t = 3000)]
+        port: u16,
+        /// Directory for caching downloaded assets
+        #[arg(long, default_value = ".rustren_cache")]
+        cache_dir: PathBuf,
+    },
+    /// Start MCP (Model Context Protocol) stdio JSON-RPC server for AI agents
+    Mcp {
+        /// Path to the scene JSON file to inspect/edit
+        input: PathBuf,
+    },
+    /// Detect audio beat timestamps (in seconds) from an audio or video file
+    Beats {
+        /// Path to the audio/video file
+        input: PathBuf,
+        /// Peak sensitivity multiplier (default: 1.5, higher = fewer beats)
+        #[arg(long, default_value_t = 1.5)]
+        sensitivity: f32,
+    },
+    /// Check GitHub Releases for a newer version of rustren
+    Update {
+        /// Emit machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+    },
+}

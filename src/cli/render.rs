@@ -1,0 +1,861 @@
+use anyhow::{Context, Result};
+use rayon::prelude::*;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use crate::assets::AssetStore;
+use crate::cli::{ErrorFormat, check_json_unknown_fields, fail, require_input};
+use crate::encoder::FfmpegPipe;
+use crate::schema::Scene;
+use crate::{capabilities, compilers, lint, manifest, renderer, schema};
+
+pub(crate) fn cmd_render(
+    input: PathBuf,
+    output: PathBuf,
+    cache_dir: PathBuf,
+    crf: Option<u8>,
+    preset: Option<String>,
+    draft: bool,
+    final_quality: bool,
+    profile: bool,
+    composition: Option<String>,
+    max_video_cache_mb: Option<u64>,
+    error_format: ErrorFormat,
+) -> Result<()> {
+    require_input(&input, &error_format);
+    check_json_unknown_fields(&input, &error_format);
+    let start_time = Instant::now();
+    let compiler = match compilers::detect(&input) {
+        Ok(c) => c,
+        Err(e) => fail(&error_format, "unsupported_format", &format!("{e:#}"), 2),
+    };
+    let mut compiled = match compiler.compile(&input) {
+        Ok(c) => c,
+        Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
+    };
+    let scene = compiled.as_static_mut();
+    if let Some(comp_name) = composition
+        && let Err(e) = scene.apply_profile(&comp_name)
+    {
+        fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+    }
+    let crf = crf.unwrap_or(if draft {
+        28
+    } else if final_quality {
+        18
+    } else {
+        22
+    });
+    let preset = preset.unwrap_or_else(|| {
+        if draft {
+            "ultrafast"
+        } else if final_quality {
+            "medium"
+        } else {
+            "fast"
+        }
+        .to_string()
+    });
+    if draft {
+        scene.apply_draft_preview(480, 12);
+    }
+    if let Err(e) = capabilities::validate_scene_capabilities(scene) {
+        fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+    }
+
+    // Catch missing local assets before the (expensive) render starts,
+    // instead of after ffmpeg has been spawned. Paths resolve exactly
+    // the way the asset loader resolves them: relative to the scene
+    // file first, then the working directory.
+    if let Some(warning) = lint::check_local_assets(scene, input.parent()).first() {
+        fail(&error_format, "missing_asset", &warning.message, 1);
+    }
+
+    let total_frames = (scene.canvas.duration_secs * scene.canvas.fps as f32).ceil() as u32;
+    match error_format {
+        ErrorFormat::Text => println!(
+            "rustren: rendering {}x{} @ {}fps ({} frames, crf={}, preset={}) -> {}",
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            total_frames,
+            crf,
+            preset,
+            output.display()
+        ),
+        ErrorFormat::Json => eprintln!(
+            "rustren: rendering {}x{} @ {}fps ({} frames) -> {}",
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            total_frames,
+            output.display()
+        ),
+    }
+
+    let video_cache_bytes =
+        max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+    if let Err(e) = render_scene_to_file_with_budget(
+        scene,
+        &output,
+        Path::new(&cache_dir),
+        input.parent(),
+        crf,
+        &preset,
+        profile,
+        video_cache_bytes,
+    ) {
+        fail(&error_format, "render_failed", &format!("{e:#}"), 1);
+    }
+
+    let elapsed = start_time.elapsed().as_secs_f32();
+    match error_format {
+        ErrorFormat::Text => {
+            println!("rustren: done in {:.2}s -> {}", elapsed, output.display())
+        }
+        ErrorFormat::Json => {
+            let payload = serde_json::json!({
+                "ok": true,
+                "output": output,
+                "canvas": {
+                    "width": scene.canvas.width,
+                    "height": scene.canvas.height,
+                    "fps": scene.canvas.fps,
+                    "duration_secs": scene.canvas.duration_secs,
+                },
+                "frames": total_frames,
+                "elapsed_secs": elapsed,
+            });
+            println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn cmd_build(
+    input: PathBuf,
+    output: PathBuf,
+    cache_dir: PathBuf,
+    crf: Option<u8>,
+    preset: Option<String>,
+    draft: bool,
+    final_quality: bool,
+    no_cache: bool,
+    composition: Option<String>,
+    max_video_cache_mb: Option<u64>,
+    error_format: ErrorFormat,
+) -> Result<()> {
+    require_input(&input, &error_format);
+    let crf = crf.unwrap_or(if draft {
+        28
+    } else if final_quality {
+        18
+    } else {
+        22
+    });
+    let preset = preset.unwrap_or_else(|| {
+        if draft {
+            "ultrafast"
+        } else if final_quality {
+            "medium"
+        } else {
+            "fast"
+        }
+        .to_string()
+    });
+    let opts = manifest::BuildOptions {
+        cache_dir,
+        crf,
+        preset,
+        draft,
+        no_cache,
+        composition,
+        max_video_cache_bytes: max_video_cache_mb
+            .map(|mb| (mb as usize).saturating_mul(1024 * 1024)),
+        quiet_stdout: matches!(error_format, ErrorFormat::Json),
+    };
+    let report = match manifest::build_manifest(&input, &output, &opts) {
+        Ok(r) => r,
+        Err(e) => fail(&error_format, "build_failed", &format!("{e:#}"), 1),
+    };
+    match error_format {
+        ErrorFormat::Text => println!(
+            "rustren build: done in {:.2}s ({} total, {} cached, {} rendered) -> {}",
+            report.elapsed_secs,
+            report.segments_total,
+            report.segments_cached,
+            report.segments_rendered,
+            report.output.display()
+        ),
+        ErrorFormat::Json => {
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn cmd_snapshot(
+    input: PathBuf,
+    t: Vec<f32>,
+    output: PathBuf,
+    sheet: bool,
+    cols: Option<u32>,
+    cache_dir: PathBuf,
+    composition: Option<String>,
+    max_video_cache_mb: Option<u64>,
+    error_format: ErrorFormat,
+) -> Result<()> {
+    require_input(&input, &error_format);
+    check_json_unknown_fields(&input, &error_format);
+    let start_time = Instant::now();
+    let compiler = match compilers::detect(&input) {
+        Ok(c) => c,
+        Err(e) => fail(&error_format, "unsupported_format", &format!("{e:#}"), 2),
+    };
+    let mut compiled = match compiler.compile(&input) {
+        Ok(c) => c,
+        Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
+    };
+    let scene = compiled.as_static_mut();
+    if let Some(comp_name) = composition
+        && let Err(e) = scene.apply_profile(&comp_name)
+    {
+        fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+    }
+    if let Err(e) = capabilities::validate_scene_capabilities(scene) {
+        fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+    }
+    let base_dir = input.parent();
+    let video_cache_bytes =
+        max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+    let assets = match AssetStore::load_for_scene_with_budget(
+        scene,
+        Path::new(&cache_dir),
+        base_dir,
+        video_cache_bytes,
+    ) {
+        Ok(a) => a,
+        Err(e) => fail(&error_format, "missing_asset", &format!("{e:#}"), 1),
+    };
+    if let Err(e) = render_snapshots(scene, &assets, &t, &output, sheet, cols) {
+        fail(&error_format, "snapshot_failed", &format!("{e:#}"), 1);
+    }
+    let elapsed = start_time.elapsed().as_secs_f32();
+    match error_format {
+        ErrorFormat::Text => println!(
+            "rustren: snapshot(s) rendered in {:.2}s -> {}",
+            elapsed,
+            output.display()
+        ),
+        ErrorFormat::Json => {
+            let payload = serde_json::json!({
+                "ok": true,
+                "output": output,
+                "times": t,
+                "count": t.len(),
+                "elapsed_secs": elapsed,
+            });
+            println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+        }
+    }
+    Ok(())
+}
+
+fn collect_video_audio_tracks(
+    layers: &[schema::Layer],
+    timeline: schema::TimelineMode,
+    time_offset: f32,
+    parent_duration: f32,
+    assets: &AssetStore,
+    out: &mut Vec<(schema::AudioTrack, PathBuf)>,
+) {
+    let mut series_cursor = 0.0f32;
+    for layer in layers {
+        let local_start = match timeline {
+            schema::TimelineMode::Series => {
+                (series_cursor + layer.start_sec - layer.overlap_secs).max(0.0)
+            }
+            _ => layer.start_sec,
+        };
+        let layer_dur = layer
+            .duration_secs
+            .or_else(|| layer.end_sec.map(|e| (e - layer.start_sec).max(0.0)))
+            .unwrap_or((parent_duration - local_start).max(0.0));
+        if timeline == schema::TimelineMode::Series {
+            series_cursor = local_start + layer_dur;
+        }
+        let global_start = time_offset + local_start;
+        match &layer.kind {
+            schema::LayerKind::Video {
+                src,
+                trim_start_sec,
+                trim_end_sec,
+                playback_rate,
+                volume,
+                muted,
+                ..
+            } if !*muted && *volume > 0.0 => {
+                if let Some(va) = assets.videos.get(src)
+                    && va.has_audio
+                {
+                    let effective_trim_end = trim_end_sec
+                        .or_else(|| Some(trim_start_sec + layer_dur * playback_rate.max(0.1)));
+                    out.push((
+                        schema::AudioTrack {
+                            id: None,
+                            src: src.clone(),
+                            start_sec: global_start,
+                            volume: *volume,
+                            trim_start_sec: Some(*trim_start_sec),
+                            trim_end_sec: effective_trim_end,
+                            playback_rate: *playback_rate,
+                            fade_in_secs: 0.0,
+                            fade_out_secs: 0.0,
+                            duck_by: None,
+                            duck_db: -10.0,
+                            duck_attack_ms: 25.0,
+                            duck_release_ms: 250.0,
+                            animations: Vec::new(),
+                        },
+                        va.path.clone(),
+                    ));
+                }
+            }
+            schema::LayerKind::Container {
+                timeline: child_tl,
+                children,
+                ..
+            } => {
+                let child_offset = match child_tl {
+                    schema::TimelineMode::Global => time_offset,
+                    schema::TimelineMode::Local | schema::TimelineMode::Series => global_start,
+                };
+                collect_video_audio_tracks(
+                    children,
+                    *child_tl,
+                    child_offset,
+                    layer_dur,
+                    assets,
+                    out,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn render_scene_to_file(scene: &Scene, output: &Path, cache_dir: &Path) -> Result<()> {
+    render_scene_to_file_with_base(scene, output, cache_dir, None, 18, "medium", false)
+}
+
+#[allow(dead_code)]
+pub fn render_scene_to_file_with_options(
+    scene: &Scene,
+    output: &Path,
+    cache_dir: &Path,
+    crf: u8,
+    preset: &str,
+) -> Result<()> {
+    render_scene_to_file_with_base(scene, output, cache_dir, None, crf, preset, false)
+}
+
+#[allow(dead_code)]
+pub fn render_scene_to_file_with_profile(
+    scene: &Scene,
+    output: &Path,
+    cache_dir: &Path,
+    crf: u8,
+    preset: &str,
+    profile: bool,
+) -> Result<()> {
+    render_scene_to_file_with_base(scene, output, cache_dir, None, crf, preset, profile)
+}
+
+/// Render a scene whose assets resolve against `base_dir` (the scene file's
+/// directory) first, then the working directory.
+#[allow(clippy::too_many_arguments)]
+pub fn render_scene_to_file_with_base(
+    scene: &Scene,
+    output: &Path,
+    cache_dir: &Path,
+    base_dir: Option<&Path>,
+    crf: u8,
+    preset: &str,
+    profile: bool,
+) -> Result<()> {
+    render_scene_to_file_with_budget(
+        scene, output, cache_dir, base_dir, crf, preset, profile, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_scene_to_file_with_budget(
+    scene: &Scene,
+    output: &Path,
+    cache_dir: &Path,
+    base_dir: Option<&Path>,
+    crf: u8,
+    preset: &str,
+    profile: bool,
+    max_video_cache_bytes: Option<usize>,
+) -> Result<()> {
+    if profile {
+        renderer::reset_cache_stats();
+    } else {
+        renderer::clear_render_caches();
+    }
+    let mut assets =
+        AssetStore::load_for_scene_with_budget(scene, cache_dir, base_dir, max_video_cache_bytes)?;
+    let mut audio_tracks: Vec<_> = scene
+        .audio
+        .iter()
+        .cloned()
+        .zip(assets.audio_paths.iter().cloned())
+        .collect();
+    collect_video_audio_tracks(
+        &scene.layers,
+        schema::TimelineMode::Global,
+        0.0,
+        scene.canvas.duration_secs,
+        &assets,
+        &mut audio_tracks,
+    );
+
+    let (static_prefix_len, static_base) = renderer::build_static_prefix_pixmap(scene, &assets)?;
+
+    let total_frames = (scene.canvas.duration_secs * scene.canvas.fps as f32).ceil() as u32;
+    let mut pipe = FfmpegPipe::spawn(
+        scene.canvas.width,
+        scene.canvas.height,
+        scene.canvas.fps,
+        &audio_tracks,
+        scene.audio_mastering.as_ref(),
+        output,
+        crf,
+        preset,
+    )?;
+
+    let mut total_layer_ns = if profile {
+        vec![0u64; scene.layers.len()]
+    } else {
+        Vec::new()
+    };
+
+    // Render batches in parallel with Rayon while streaming encoded frames over a bounded channel.
+    let batch_size = (rayon::current_num_threads() * 8).clamp(16, 64) as u32;
+    let (tx, rx) =
+        std::sync::mpsc::sync_channel::<std::sync::Arc<Vec<u8>>>((batch_size as usize) * 2);
+    let writer_handle = std::thread::spawn(move || -> Result<()> {
+        for frame in rx {
+            pipe.write_frame(&frame)?;
+            if let Ok(buf) = std::sync::Arc::try_unwrap(frame) {
+                renderer::recycle_frame_buffer(buf);
+            }
+        }
+        pipe.finish()
+    });
+
+    let mut render_err: Option<anyhow::Error> = None;
+    'batches: for batch_start in (0..total_frames).step_by(batch_size as usize) {
+        if assets.images.len() > 8 {
+            let batch_start_sec = batch_start as f32 / scene.canvas.fps as f32;
+            assets.evict_images_before(scene, batch_start_sec - 0.5);
+        }
+        let batch_end = (batch_start + batch_size).min(total_frames);
+        let mut batch_sigs: Vec<(u32, Option<u64>)> =
+            Vec::with_capacity((batch_end - batch_start) as usize);
+        let mut unique_to_render: Vec<(u32, Option<u64>)> =
+            Vec::with_capacity((batch_end - batch_start) as usize);
+        let mut seen_sigs: Vec<u64> = Vec::with_capacity((batch_end - batch_start) as usize);
+
+        for idx in batch_start..batch_end {
+            let t = idx as f32 / scene.canvas.fps as f32;
+            let sig = renderer::compute_frame_temporal_signature(scene, t, static_prefix_len);
+            if let Some(s) = sig {
+                if seen_sigs.contains(&s) {
+                    batch_sigs.push((idx, Some(s)));
+                    continue;
+                }
+                seen_sigs.push(s);
+            }
+            batch_sigs.push((idx, sig));
+            unique_to_render.push((idx, sig));
+        }
+
+        let skipped_in_batch = batch_sigs.len() - unique_to_render.len();
+        if skipped_in_batch > 0 {
+            renderer::record_frame_dedup_hits(skipped_in_batch as u64);
+        }
+
+        let frames_res: Result<Vec<(u32, Option<u64>, std::sync::Arc<Vec<u8>>, Vec<u64>)>> =
+            unique_to_render
+                .into_par_iter()
+                .map(|(idx, sig)| {
+                    renderer::render_frame_arc_with_base_profiled(
+                        scene,
+                        &assets,
+                        idx,
+                        static_prefix_len,
+                        static_base.as_ref(),
+                        profile,
+                    )
+                    .map(|(arc, lns)| (idx, sig, arc, lns))
+                })
+                .collect();
+
+        match frames_res {
+            Ok(rendered) => {
+                let mut by_idx: Vec<(u32, std::sync::Arc<Vec<u8>>)> =
+                    Vec::with_capacity(rendered.len());
+                let mut by_sig: Vec<(u64, std::sync::Arc<Vec<u8>>)> =
+                    Vec::with_capacity(rendered.len());
+                for (idx, sig, arc, lns) in rendered {
+                    if profile {
+                        for (i, ns) in lns.into_iter().enumerate() {
+                            total_layer_ns[i] += ns;
+                        }
+                    }
+                    if let Some(s) = sig {
+                        by_sig.push((s, arc.clone()));
+                    }
+                    by_idx.push((idx, arc));
+                }
+                for (idx, sig) in batch_sigs {
+                    let frame = if let Some(s) = sig {
+                        by_sig
+                            .iter()
+                            .find(|(ks, _)| *ks == s)
+                            .map(|(_, a)| a.clone())
+                    } else {
+                        None
+                    }
+                    .or_else(|| {
+                        by_idx
+                            .iter()
+                            .find(|(ki, _)| *ki == idx)
+                            .map(|(_, a)| a.clone())
+                    })
+                    .expect("rendered frame must exist for batch index");
+                    if tx.send(frame).is_err() {
+                        break 'batches;
+                    }
+                }
+            }
+            Err(e) => {
+                render_err = Some(e);
+                break 'batches;
+            }
+        }
+    }
+
+    drop(tx);
+    let writer_res = writer_handle
+        .join()
+        .map_err(|_| anyhow::anyhow!("FFmpeg writer thread panicked"))?;
+
+    if let Some(e) = render_err {
+        renderer::clear_render_caches();
+        return Err(e);
+    }
+    writer_res?;
+    renderer::clear_render_caches();
+
+    if profile {
+        let (svg_hits, svg_misses, blur_hits, blur_misses) = renderer::get_cache_stats();
+        let (text_hits, text_misses) = renderer::get_text_cache_stats();
+        let (dedup_hits, dedup_misses) = renderer::get_frame_dedup_stats();
+        let pct = |h: u64, m: u64| {
+            if h + m > 0 {
+                h as f64 * 100.0 / (h + m) as f64
+            } else {
+                0.0
+            }
+        };
+        println!("--- rustren profile ---");
+        println!(
+            "static_prefix_skipped: {static_prefix_len}/{} root layers",
+            scene.layers.len()
+        );
+        println!(
+            "svg_raster_cache:  hits={svg_hits}, misses={svg_misses} ({:.1}% hit)",
+            pct(svg_hits, svg_misses)
+        );
+        println!(
+            "blur_cache:        hits={blur_hits}, misses={blur_misses} ({:.1}% hit)",
+            pct(blur_hits, blur_misses)
+        );
+        println!(
+            "text_raster_cache: hits={text_hits}, misses={text_misses} ({:.1}% hit)",
+            pct(text_hits, text_misses)
+        );
+        println!(
+            "frame_dedup_cache: hits={dedup_hits}, misses={dedup_misses} ({:.1}% hit)",
+            pct(dedup_hits, dedup_misses)
+        );
+        let mut ranked: Vec<(usize, u64)> = total_layer_ns.into_iter().enumerate().collect();
+        ranked.sort_by_key(|b| std::cmp::Reverse(b.1));
+        println!("top root layers (cumulative CPU time across {total_frames} frames):");
+        for (idx, ns) in ranked.into_iter().filter(|(_, ns)| *ns > 0).take(10) {
+            let name = scene.layers[idx].name.as_deref().unwrap_or("(unnamed)");
+            println!("  layers[{idx}] ({name}): {:.2}ms", ns as f64 / 1_000_000.0);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn premul_to_rgba_image(w: u32, h: u32, mut data: Vec<u8>) -> Result<image::RgbaImage> {
+    for px in data.as_chunks_mut::<4>().0 {
+        let a = px[3];
+        if a > 0 && a < 255 {
+            let af = 255.0 / a as f32;
+            px[0] = ((px[0] as f32) * af).round().min(255.0) as u8;
+            px[1] = ((px[1] as f32) * af).round().min(255.0) as u8;
+            px[2] = ((px[2] as f32) * af).round().min(255.0) as u8;
+        }
+    }
+    image::RgbaImage::from_raw(w, h, data)
+        .ok_or_else(|| anyhow::anyhow!("Failed to construct RGBA image {w}x{h}"))
+}
+
+#[allow(dead_code)]
+pub(crate) fn render_snapshots_to_png_bytes(
+    scene: &Scene,
+    assets: &AssetStore,
+    times: &[f32],
+    sheet: bool,
+    cols_opt: Option<u32>,
+) -> Result<Vec<u8>> {
+    let w = scene.canvas.width;
+    let h = scene.canvas.height;
+    let frames: Vec<(f32, image::RgbaImage)> = times
+        .par_iter()
+        .map(|&ts| {
+            let raw = renderer::render_frame_at_time(scene, assets, ts)?;
+            Ok((ts, premul_to_rgba_image(w, h, raw)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let img = if !sheet && frames.len() == 1 {
+        frames.into_iter().next().unwrap().1
+    } else {
+        let count = frames.len() as u32;
+        let cols = cols_opt.unwrap_or_else(|| count.min(4)).max(1);
+        let rows = count.div_ceil(cols);
+        let max_thumb_w = 640u32;
+        let (tw, th) = if w > max_thumb_w {
+            let scale = max_thumb_w as f32 / w as f32;
+            (max_thumb_w, ((h as f32) * scale).round().max(1.0) as u32)
+        } else {
+            (w, h)
+        };
+        let pad = 16u32;
+        let sheet_w = cols * tw + (cols + 1) * pad;
+        let sheet_h = rows * th + (rows + 1) * pad;
+        let mut canvas =
+            image::RgbaImage::from_pixel(sheet_w, sheet_h, image::Rgba([24, 24, 24, 255]));
+        for (idx, (_, frame_img)) in frames.into_iter().enumerate() {
+            let col = (idx as u32) % cols;
+            let row = (idx as u32) / cols;
+            let thumb = if tw != w || th != h {
+                image::imageops::resize(&frame_img, tw, th, image::imageops::FilterType::Triangle)
+            } else {
+                frame_img
+            };
+            let ox = pad + col * (tw + pad);
+            let oy = pad + row * (th + pad);
+            image::imageops::overlay(&mut canvas, &thumb, ox as i64, oy as i64);
+        }
+        canvas
+    };
+
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img).write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+pub(crate) fn render_snapshots(
+    scene: &Scene,
+    assets: &AssetStore,
+    times: &[f32],
+    output: &Path,
+    sheet: bool,
+    cols_opt: Option<u32>,
+) -> Result<()> {
+    let w = scene.canvas.width;
+    let h = scene.canvas.height;
+    let frames: Vec<(f32, image::RgbaImage)> = times
+        .par_iter()
+        .map(|&ts| {
+            let raw = renderer::render_frame_at_time(scene, assets, ts)?;
+            Ok((ts, premul_to_rgba_image(w, h, raw)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    if sheet
+        || frames.len() > 1 && output.extension().and_then(|e| e.to_str()) == Some("png") && sheet
+    {
+        // handled below
+    }
+
+    if !sheet && frames.len() == 1 {
+        if let Some(parent) = output.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        frames[0].1.save(output)?;
+        return Ok(());
+    }
+
+    if !sheet {
+        let is_dir = output.is_dir() || output.extension().is_none();
+        if is_dir {
+            fs::create_dir_all(output)?;
+            for (ts, img) in frames {
+                let p = output.join(format!("frame_{ts:.2}s.png"));
+                img.save(p)?;
+            }
+        } else {
+            let stem = output
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("snapshot");
+            let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("png");
+            let parent = output.parent().unwrap_or_else(|| Path::new("."));
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+            for (ts, img) in frames {
+                let p = parent.join(format!("{stem}_{ts:.2}s.{ext}"));
+                img.save(p)?;
+            }
+        }
+        return Ok(());
+    }
+
+    let count = frames.len() as u32;
+    let cols = cols_opt.unwrap_or_else(|| count.min(4)).max(1);
+    let rows = count.div_ceil(cols);
+    let max_thumb_w = 640u32;
+    let (tw, th) = if w > max_thumb_w {
+        let scale = max_thumb_w as f32 / w as f32;
+        (max_thumb_w, ((h as f32) * scale).round().max(1.0) as u32)
+    } else {
+        (w, h)
+    };
+    let pad = 16u32;
+    let sheet_w = cols * tw + (cols + 1) * pad;
+    let sheet_h = rows * th + (rows + 1) * pad;
+    let mut canvas = image::RgbaImage::from_pixel(sheet_w, sheet_h, image::Rgba([24, 24, 24, 255]));
+    for (idx, (_, img)) in frames.into_iter().enumerate() {
+        let col = (idx as u32) % cols;
+        let row = (idx as u32) / cols;
+        let thumb = if tw != w || th != h {
+            image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle)
+        } else {
+            img
+        };
+        let ox = pad + col * (tw + pad);
+        let oy = pad + row * (th + pad);
+        image::imageops::overlay(&mut canvas, &thumb, ox as i64, oy as i64);
+    }
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    canvas.save(output)?;
+    Ok(())
+}
+
+fn render_preview_once(
+    input: &Path,
+    t: f32,
+    output: &Path,
+    cache_dir: &Path,
+    composition: Option<&str>,
+) -> Result<()> {
+    let start = std::time::Instant::now();
+    let compiler = compilers::detect(input)?;
+    let mut compiled = compiler.compile(input)?;
+    let scene = compiled.as_static_mut();
+    if let Some(comp_name) = composition {
+        scene.apply_profile(comp_name)?;
+    }
+    capabilities::validate_scene_capabilities(scene)?;
+    let assets = AssetStore::load_for_scene_with_base(scene, cache_dir, input.parent())?;
+    let rgba = renderer::render_frame_at_time(scene, &assets, t)?;
+    let img = premul_to_rgba_image(scene.canvas.width, scene.canvas.height, rgba)?;
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    img.save(output)?;
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "Rendered t={:.2}s -> {} ({}x{}) in {:.1}ms",
+        t,
+        output.display(),
+        scene.canvas.width,
+        scene.canvas.height,
+        elapsed_ms
+    );
+    Ok(())
+}
+
+pub(crate) fn run_watch(
+    input: &Path,
+    t: f32,
+    output: &Path,
+    cache_dir: &Path,
+    composition: Option<&str>,
+) -> Result<()> {
+    use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
+    use std::sync::mpsc::channel;
+    use std::time::{Duration, Instant};
+
+    let abs_input = fs::canonicalize(input)
+        .with_context(|| format!("Failed to resolve path: {}", input.display()))?;
+    let watch_dir = abs_input
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    println!(
+        "Watching {} (t={:.2}s -> {}). Press Ctrl+C to stop.",
+        abs_input.display(),
+        t,
+        output.display()
+    );
+    if let Err(e) = render_preview_once(&abs_input, t, output, cache_dir, composition) {
+        eprintln!("Initial render error: {:#}", e);
+    }
+
+    let (tx, rx) = channel();
+    let mut watcher = RecommendedWatcher::new(tx, Config::default())
+        .context("Failed to initialize file watcher")?;
+    watcher
+        .watch(&watch_dir, RecursiveMode::NonRecursive)
+        .with_context(|| format!("Failed to watch directory: {}", watch_dir.display()))?;
+
+    let mut last_render = Instant::now() - Duration::from_secs(1);
+    for res in rx {
+        match res {
+            Ok(event) => {
+                let touches_target = event.paths.iter().any(|p| p == &abs_input);
+                if touches_target && last_render.elapsed() >= Duration::from_millis(80) {
+                    last_render = Instant::now();
+                    if let Err(e) =
+                        render_preview_once(&abs_input, t, output, cache_dir, composition)
+                    {
+                        eprintln!("Render error: {:#}", e);
+                    }
+                }
+            }
+            Err(e) => eprintln!("Watch error: {:?}", e),
+        }
+    }
+    Ok(())
+}
