@@ -11,7 +11,7 @@ Declarative HTML authoring reference for `rustren` (compiled by `src/compilers/h
 | `<scene>` | `width`, `height`, `fps`, `duration`, `background`, `schema-version` | Root tag (not `<html>`). |
 | `<profiles>` / `<profile>` | `name`, `width`, `height`, `fps`, `duration`, `background` | Responsive compositions (`--composition <name>`). |
 | `<fonts>` / `<font>` | `src` (or `path`) | Local `.ttf` / `.otf` font files. |
-| `<audio-tracks>` / `<audio>` | `src`, `start`, `trim-start`, `trim-end`, `volume`, `fade-in`, `fade-out` | Always set `trim-end <= duration`. |
+| `<audio-tracks>` / `<audio>` | `src`, `id`, `start`, `trim-start`, `trim-end`, `volume`, `playback-rate`, `fade-in`, `fade-out`, `duck-by`, `duck-db` | Always set `trim-end <= duration`. |
 | `<include>` | `src` | Inline another `.html` component (max depth 8). |
 
 ## Common Layer Attributes (All Visual Layers)
@@ -21,7 +21,7 @@ Attributes accept `kebab-case` (preferred) or `snake_case`:
 - **Identity & Timing:** `id` (or `name`), `start`, `end`, `parent`
 - **Layout:** `position` (`relative` \| `absolute`), `anchor` (`top_left` \| `center` \| `top_center` \| `bottom_center` \| ...), `margin`, `margin-top`/`right`/`bottom`/`left`
 - **Transform:** `opacity`, `scale`, `scale-x`, `scale-y`, `rotation`, `rotate-x`, `rotate-y`, `pivot-x`, `pivot-y`
-- **Compositing & FX:** `blend-mode`, `motion-blur`, `blur`, `grain`, `grain-mode` (`film` \| `fine`), `vignette`, `halftone`, `clip-feather`, `wave-warp` (`wave-amplitude`, `wave-wavelength`, `wave-speed`, `wave-direction`), `track-matte` (`alpha` \| `alpha-inverted` \| `luma` \| `luma-inverted`), `<matte>` child layer
+- **Compositing & FX:** `blend-mode`, `motion-blur`, `blur`, `grain`, `grain-mode` (`film` \| `fine`), `vignette`, `halftone`, `clip-feather`, `wave-warp-amplitude`, `wave-warp-wavelength`, `wave-warp-speed`, `wave-warp-phase`, `wave-warp-axis` (`x` \| `y` \| `stretch_x` \| `stretch_y`), `echo-count`, `echo-step`, `echo-decay`, `echo-colors`, `track-matte` (`alpha` \| `alpha-inverted` \| `luma` \| `luma-inverted`), `<matte>` child layer
 
 ## Visual Layer Tags
 
@@ -30,12 +30,14 @@ Attributes accept `kebab-case` (preferred) or `snake_case`:
 | `<container>` | `x`, `y`, `width`, `height`, `radius`, `background`, `border-color`, `border-width`, `layout` (`row` \| `column`), `justify-content`, `align-items`, `gap`, `padding`, `cascade-opacity`, `clip`, `timeline` (`global` \| `local` \| `series`), `transition` (`fade` \| `pan-up` \| `pan-left` \| `iris`), `transition-duration` |
 | `<rect>` | `x`, `y`, `width`, `height`, `radius`, `color`, `border-color`, `border-width` |
 | `<circle>` | `cx`, `cy`, `r`, `color`, `border-color`, `border-width` *(animate `cx`/`cy`, not `x`/`y`)* |
-| `<text>` | `x`, `y`, `content` (or inner text), `font-size`, `line-height` (multiplier, e.g. `1.35`), `letter-spacing`, `font-family`, `font-weight`, `text-align`, `direction`, `max-width`, `color`, `text-animator` (`mode="char\|word"`, `stagger`, `from-y`, `from-opacity`, `from-scale`) |
+| `<text>` | `x`, `y`, `content` (or inner text), `font-size`, `line-height` (multiplier, e.g. `1.35`), `letter-spacing`, `font-family`, `font-weight`, `text-align`, `direction`, `max-width`, `color`, `outline-color`, `outline-width`, `dynamic` (`typewriter` \| `counter` \| `timecode`), `text-animator-mode` (`char` \| `word`), `text-animator-start`, `text-animator-stagger`, `text-animator-duration`, `text-animator-x-offset`, `text-animator-y-offset`, `text-animator-opacity-from`, `text-animator-scale-from`, `text-animator-easing` |
 | `<image>` | `x`, `y`, `width`, `height`, `src`, `fit` (`cover` \| `contain` \| `fill`) |
-| `<svg>` | `x`, `y`, `width`, `height`, `src` (file path or inline `<svg viewBox="0 0 W H">`), `path-progress`, `stroke-dashoffset` |
+| `<svg>` | `x`, `y`, `width`, `height`, `src` (file path or inline `<svg viewBox="0 0 W H">`), `scale`, `path-progress`, `stroke-dashoffset`, `stroke-dasharray` |
 | `<video>` | `x`, `y`, `width`, `height`, `src`, `fit`, `trim-start`, `trim-end`, `playback-rate`, `loop`, `focal-x`, `focal-y`, `luma-key`, `volume`, `muted` |
-| `<waveform>` | `x`, `y`, `width`, `height`, `bars`, `bar-gap`, `color`, `seed`, `speed` |
+| `<waveform>` | `x`, `y`, `width`, `height`, `bars`, `bar-gap`, `color`, `seed`, `speed`, `audio-src`, `audio-offset-sec`, `sensitivity` |
 | `<lottie>` | `x`, `y`, `width`, `height`, `src`, `loop`, `speed`, `progress`, `color-overrides` (JSON map string) |
+| `<particles>` | `x`, `y`, `width`, `height`, `shape` (`circle` \| `rect` \| `confetti`), `count`, `seed`, `speed`, `gravity`, `spread`, `angle`, `size`, `color`, `colors` |
+| `<mesh3d>` | `x`, `y`, `width`, `height`, `primitive` (`cube` \| `sphere` \| `pyramid` \| `torus`), `src` (`.glb`/`.gltf`), `texture`, `rotate-x`, `rotate-y`, `rotate-z`, `fov`, `color`, `light-dir`, `wireframe` *(requires `--features exp-3d`)* |
 
 ## Animation Tag (`<animate>` / `<animation>`)
 
@@ -53,4 +55,5 @@ Place `<animate>` inside a layer or as a sibling with `target="<id>"`:
 Use JSON ([SCHEMA.md](SCHEMA.md)) when you need:
 - 2.5D world `camera` (`space`, `camera` keyframes)
 - `depth_slot`, `uv_warp`, `relight` (living diorama / 2.5D photo relighting)
-- Experimental `mesh3d` (`--features exp-3d`)
+- Native `caption` (`.srt`/`.vtt` cues) and morphable `path` (`morph_keyframes`)
+- `audio_mastering` (`loudnorm_lufs`, `true_peak_db`, `lra`)

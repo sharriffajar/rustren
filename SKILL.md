@@ -105,6 +105,8 @@ Root tag is `<scene>` (not `<html>`). Use attributes (`kebab-case`), not CSS `st
 - `skills/sketch-explainer/SKILL.md` — whiteboard/marker stroke-draw explainers
 - `skills/stick-figure/SKILL.md` — stick-figure explainers & stories
 - `skills/dark-story/SKILL.md` — shadow-puppet / cut-out rigging stories
+- `skills/caption-clips/SKILL.md` — vertical karaoke caption clips
+- `skills/lyric-video/SKILL.md` — LRC-synced lyric videos
 - `skills/reanimate/SKILL.md` — reference video style dissection
 
 ## Changelog
