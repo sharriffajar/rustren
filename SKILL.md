@@ -13,7 +13,7 @@ metadata:
 `rustren` turns a text scene file (HTML or JSON) into an MP4 with zero browser/Chromium overhead.
 
 - **References (read only when needed, do NOT read upfront):** [HTML.md](HTML.md) (HTML DSL attributes), [SCHEMA.md](SCHEMA.md) (JSON reference), [schema.json](schema.json) (JSON Schema), [REFERENCE.md](REFERENCE.md) (public 44-asset catalog, `validate` warning fixes, cache-aware authoring, MCP/HTTP API), [examples/](examples/).
-- **Format choice:** Use **HTML** ([HTML.md](HTML.md)) for concise, token-efficient UI cards, explainers, captions, modular rigs, and Lottie scenes. Use **JSON** ([SCHEMA.md](SCHEMA.md)) when you need 100% feature parity (2.5D world `camera`, `uv_warp`, `relight`, `depth_slot`, or typed Python/TS SDKs).
+- **Format choice:** Use **HTML** ([HTML.md](HTML.md)) for concise UI cards, explainers, captions, modular rigs, and Lottie scenes. Use **JSON** ([SCHEMA.md](SCHEMA.md)) for 100% feature parity (2.5D world `camera`, `uv_warp`, `relight`, `depth_slot`). For **loops, data charts, grids, or parametric scenes**, write a small Python/TS script using [sdk/python/rustren_sdk.py](sdk/python/rustren_sdk.py) (`SceneBuilder`, `SafeZone`, zero deps) or [sdk/typescript/rustren_sdk.ts](sdk/typescript/rustren_sdk.ts) to emit `scene.json` instead of hand-copying layers.
 
 ## 1. Mandatory 3-Phase Iteration Gate
 
