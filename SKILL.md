@@ -14,6 +14,7 @@ metadata:
 
 - **References (read only when needed, do NOT read upfront):** [HTML.md](HTML.md) (HTML DSL attributes), [SCHEMA.md](SCHEMA.md) (JSON reference), [schema.json](schema.json) (JSON Schema), [REFERENCE.md](REFERENCE.md) (public 44-asset catalog, `validate` warning fixes, cache-aware authoring, MCP/HTTP API), [examples/](examples/).
 - **Format choice:** Use **HTML** ([HTML.md](HTML.md)) for concise UI cards, explainers, captions, modular rigs, and Lottie scenes. Use **JSON** ([SCHEMA.md](SCHEMA.md)) for 100% feature parity (2.5D world `camera`, `uv_warp`, `relight`, `depth_slot`). For **loops, data charts, grids, or parametric scenes**, write a small Python/TS script using [sdk/python/rustren_sdk.py](sdk/python/rustren_sdk.py) (`SceneBuilder`, `SafeZone`, zero deps) or [sdk/typescript/rustren_sdk.ts](sdk/typescript/rustren_sdk.ts) to emit `scene.json` instead of hand-copying layers.
+- **Project layout:** Keep each video self-contained under `out/<project>/` (easy to `.gitignore` `out/`): `scene.html` (or `scene.json`), `assets/` (SVG/PNG/Lottie/audio), `preview/` (sheets, snapshots, `--draft`), and `out.mp4` (final render). Never scatter temporary files in the repo root.
 
 ## 1. Mandatory 3-Phase Iteration Gate
 
