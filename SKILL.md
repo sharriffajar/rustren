@@ -22,7 +22,7 @@ Never burn time on full renders, polish, or reading huge docs before checking a 
 1. **Phase 1 — Style & Layout (no MP4 render, no `grain`):**
    - Start from a working example (`rustren examples --tag basics`) or write a clean scene directly.
    - Run `rustren gate scene.html --allow-warnings` (fast smoke test) → `rustren snapshot scene.html --t 0.5,3,6 --sheet -o sheet.png`.
-   - Open `sheet.png` and verify style, alignment, and contrast first.
+   - Open `sheet.png` to verify pacing and overall style. For beats with diagrams, charts, or dense labels, also inspect a **full-res single-frame snapshot** (`rustren snapshot scene.html --t <sec> -o frame.png`) to catch fine line/text overlaps that contact-sheet thumbnails hide.
 2. **Phase 2 — Motion Draft (`--draft`):**
    - Run `rustren render scene.html -o preview.mp4 --draft` (480p / ≤12fps / CRF 28 / ultrafast, grain auto-stripped) to check motion and pacing in seconds.
 3. **Phase 3 — Final Render (only after approval):**
