@@ -67,7 +67,7 @@ rustren qa out.mp4 --json
 
 ## 4. Minimal Scene (HTML)
 
-Root tag is `<scene>` (not `<html>`). Use attributes (`kebab-case`), not CSS `style="..."`:
+Root tag is `<scene>` (not `<html>`). Standard `kebab-case` attributes and inline CSS `style="..."` (auto-stripping `px`) are both supported:
 
 ```html
 <scene width="1080" height="1920" fps="30" duration="5.0" background="#090D16">

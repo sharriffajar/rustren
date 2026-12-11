@@ -265,11 +265,17 @@ pub(crate) fn cmd_gate(
             let last_t = (duration - 1.0 / fps).max(0.0);
             let mut probe_times: Vec<f32> = Vec::new();
             let mut blank: Vec<f32> = Vec::new();
+            let mut layout_issues: Vec<String> = Vec::new();
             let mut rendered = 0usize;
             let mut error: Option<String> = None;
             for i in 0..n {
                 let t = (duration * (i as f32 + 0.5) / n as f32).min(last_t);
                 probe_times.push(t);
+                if let Ok(diags) = renderer::diagnose_layout_at_time(scene, &assets, t) {
+                    for diag in diags {
+                        layout_issues.push(format!("t={t:.2}s: {}", diag.message));
+                    }
+                }
                 match renderer::render_frame_at_time(scene, &assets, t) {
                     Ok(rgba) => {
                         rendered += 1;
@@ -307,6 +313,27 @@ pub(crate) fn cmd_gate(
                     ),
                 },
             });
+            if layout_issues.is_empty() {
+                stages.push(GateStage {
+                    name: "layout",
+                    status: "PASS",
+                    detail: "0 overlap/clipping issues".to_string(),
+                });
+            } else {
+                let mut preview: Vec<String> = layout_issues.iter().take(3).cloned().collect();
+                if layout_issues.len() > 3 {
+                    preview.push(format!("(+{} more)", layout_issues.len() - 3));
+                }
+                stages.push(GateStage {
+                    name: "layout",
+                    status: "WARN",
+                    detail: format!(
+                        "{} overlap/clipping issue(s): {}",
+                        layout_issues.len(),
+                        preview.join("; ")
+                    ),
+                });
+            }
         }
         Err(e) => stages.push(GateStage {
             name: "assets",

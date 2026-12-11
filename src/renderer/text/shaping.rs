@@ -57,6 +57,17 @@ fn find_color_emoji_family(font_system: &FontSystem) -> Option<&'static str> {
         .map(|v| v as _)
 }
 
+/// Resolve `line_height`: values in `(0.0, 5.0]` are treated as CSS-style
+/// multipliers (`line_height * font_size`), while values `> 5.0` are kept as
+/// absolute pixel heights for backward compatibility with legacy scenes.
+pub(crate) fn resolve_line_height(font_size: f32, line_height: Option<f32>) -> f32 {
+    match line_height {
+        Some(v) if v > 0.0 && v <= 5.0 => font_size * v,
+        Some(v) if v > 5.0 => v,
+        _ => font_size * 1.25,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_text_buffer(
     font_system: &mut FontSystem,
@@ -74,7 +85,7 @@ pub(super) fn build_text_buffer(
     max_height: Option<f32>,
     scale: f32,
 ) -> Result<Buffer> {
-    let lh = line_height.unwrap_or(font_size * 1.25) * scale;
+    let lh = resolve_line_height(font_size, line_height) * scale;
     let metrics = Metrics::new((font_size * scale).max(1.0), lh.max(1.0));
     let mut buffer = Buffer::new(font_system, metrics);
     buffer.set_size(font_system, max_width, max_height);
@@ -158,7 +169,7 @@ pub(super) fn build_text_buffer(
             }
             if let Some(fs) = sp.font_size {
                 let sfs = (fs * scale).max(1.0);
-                let slh = (line_height.unwrap_or(fs * 1.25) * scale).max(1.0);
+                let slh = (resolve_line_height(fs, line_height) * scale).max(1.0);
                 a = a.metrics(Metrics::new(sfs, slh));
             }
             if let Some(col_hex) = sp.color.as_deref() {
@@ -237,7 +248,7 @@ pub(in super::super) fn measure_text_size_and_lines(
         return cached;
     }
 
-    let lh = line_height.unwrap_or(font_size * 1.25) * scale;
+    let lh = resolve_line_height(font_size, line_height) * scale;
     let Ok(buffer) = build_text_buffer(
         font_system,
         content,
@@ -320,5 +331,18 @@ pub(in super::super) fn resolve_text_box_width(
             TextAlignSpec::Center | TextAlignSpec::Right => effective_max_w.unwrap_or(measured_w),
             _ => measured_w.min(effective_max_w.unwrap_or(measured_w)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_line_height;
+
+    #[test]
+    fn test_resolve_line_height_multiplier_and_pixels() {
+        assert!((resolve_line_height(40.0, None) - 50.0).abs() < 1e-4);
+        assert!((resolve_line_height(40.0, Some(1.0)) - 40.0).abs() < 1e-4);
+        assert!((resolve_line_height(40.0, Some(1.35)) - 54.0).abs() < 1e-4);
+        assert!((resolve_line_height(40.0, Some(56.0)) - 56.0).abs() < 1e-4);
     }
 }

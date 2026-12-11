@@ -16,7 +16,7 @@ Declarative HTML authoring reference for `rustren` (compiled by `src/compilers/h
 
 ## Common Layer Attributes (All Visual Layers)
 
-Attributes accept `kebab-case` (preferred) or `snake_case`:
+Attributes accept `kebab-case` (preferred), `snake_case`, or inline CSS `style="..."` fallback (automatically strips `px` units and maps standard CSS aliases: `background-color` → `background`, `left`/`top` → `x`/`y`, `border-radius` → `radius`, `flex-direction` → `layout`):
 
 - **Identity & Timing:** `id` (or `name`), `start`, `end`, `parent`
 - **Layout:** `position` (`relative` \| `absolute`), `anchor` (`top_left` \| `center` \| `top_center` \| `bottom_center` \| ...), `margin`, `margin-top`/`right`/`bottom`/`left`

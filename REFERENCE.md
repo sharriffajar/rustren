@@ -182,3 +182,23 @@ Compile errors are actionable too: JSON type errors name the field path and sour
 (`at \`canvas.width\` (line 1, column 20)`), JSON syntax errors report line/column, and HTML
 errors point at the offending tag (`line 2, column 3: <include> is missing a src attribute`).
 
+
+## 11. SDK Builders, MCP/HTTP Extras & Environment Variables
+
+### Python & TypeScript Authoring SDKs
+- **Python ([sdk/python/rustren_sdk.py](sdk/python/rustren_sdk.py)) & TypeScript ([sdk/typescript/rustren_sdk.ts](sdk/typescript/rustren_sdk.ts)):** Zero-dependency parametric builders over Schema v1.2:
+  - `ASPECT_PRESETS` (`16:9`, `9:16`, `1:1`, `720p`) and `ResponsiveLayout` (`px()`, `size()`, `safe_zone()` / `safeZone()`).
+  - `SceneBuilder`: `set_duration`, `add_font`, `set_world`, `set_audio_mastering`, `add_audio`, `add_layer`, `add_component`, `add_sequence`, `add_caption`, `build`, `write`.
+  - `ManifestBuilder`: `add_segment`, `add_audio`, `write` (for `rustren build manifest.json`).
+  - `lower_third` / `lowerThird` helper and `RustrenCLI` wrapper (`validate`, `snapshot`, `render`, `build`).
+
+### MCP & HTTP API Extras
+- **MCP (`rustren mcp <scene>`):** Includes `qa_video` tool for automated black/frozen frame & EBU R128 loudness audit alongside `validate_scene`, `snapshot_scene`, `inspect_layout`, `diff_scenes`, `render_video`.
+- **HTTP API (`rustren serve`):** `POST /jobs` accepts `webhook_url` (callback on job completion) and `composition` (also supported on `POST /snapshot` and `POST /layout`).
+
+### Environment Variables
+- `RUSTREN_NO_UPDATE_CHECK=1` (or `CI=1`): disable passive GitHub Releases update check.
+- `RUSTREN_HW_ENCODER=off`: force CPU `libx264` instead of auto-probed hardware H.264 encoders.
+- `RUSTREN_MAX_VIDEO_CACHE_MB`: cap windowed video decoder memory budget (MB).
+- `RUSTREN_DISABLE_CACHES=1`: disable internal frame/SVG/blur/shadow render caches.
+- `RAYON_NUM_THREADS`: override Rayon worker thread count.

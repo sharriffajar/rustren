@@ -428,7 +428,7 @@ fn lint_layers(
                         + trimmed.matches("<rect").count()
                         + trimmed.matches("<polygon").count()
                         + trimmed.matches("<ellipse").count();
-                    if trimmed.len() > 2048 || shape_count >= 12 {
+                    if trimmed.len() > 8192 || shape_count >= 40 {
                         groups.entry("static_monolithic_svg").or_default().push((
                             path.clone(),
                             format!(

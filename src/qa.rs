@@ -101,7 +101,7 @@ pub fn run_qa(video_path: &Path, json_output: bool) -> Result<QaReport> {
         .arg(video_path)
         .args([
             "-vf",
-            "blackdetect=d=0.1:pix_th=0.10,freezedetect=n=-60dB:d=2.0",
+            "blackdetect=d=0.1:pix_th=0.03,freezedetect=n=-60dB:d=2.0",
             "-an",
             "-f",
             "null",

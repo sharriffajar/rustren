@@ -395,11 +395,70 @@ pub(super) fn parse_anchor(val: Option<&str>) -> AnchorSpec {
     }
 }
 
+fn lookup_style_key<'a>(style: &'a str, key: &str) -> Option<&'a str> {
+    let mut found = None;
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let bytes = style.as_bytes();
+    for i in 0..=bytes.len() {
+        let at_end = i == bytes.len();
+        if !at_end {
+            match bytes[i] {
+                b'(' => depth += 1,
+                b')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if at_end || (bytes[i] == b';' && depth == 0) {
+            let decl = style[start..i].trim();
+            if let Some((k, v)) = decl.split_once(':') {
+                if k.trim().eq_ignore_ascii_case(key) {
+                    let val = v.trim();
+                    if !val.is_empty() {
+                        found = Some(val);
+                    }
+                }
+            }
+            start = i + 1;
+        }
+    }
+    found
+}
+
+fn get_style_prop(elem: &ElementRef, name: &str) -> Option<String> {
+    let style = elem.value().attr("style")?;
+    if let Some(v) = lookup_style_key(style, name) {
+        return Some(v.to_string());
+    }
+    let alias = match name {
+        "background" => Some("background-color"),
+        "x" => Some("left"),
+        "y" => Some("top"),
+        "radius" => Some("border-radius"),
+        "layout" => Some("flex-direction"),
+        _ => None,
+    }?;
+    lookup_style_key(style, alias).map(|v| v.to_string())
+}
+
 pub(super) fn get_attr_str(elem: &ElementRef, name: &str) -> Option<String> {
-    elem.value().attr(name).map(|s| s.to_string())
+    if let Some(v) = elem.value().attr(name) {
+        return Some(v.to_string());
+    }
+    get_style_prop(elem, name)
 }
 
 pub(super) fn get_attr_f32(elem: &ElementRef, name: &str) -> Option<f32> {
-    elem.value().attr(name).and_then(|s| s.parse::<f32>().ok())
+    if let Some(v) = elem.value().attr(name) {
+        return v.trim().parse::<f32>().ok();
+    }
+    let style_val = get_style_prop(elem, name)?;
+    let trimmed = style_val.trim();
+    let num = trimmed
+        .strip_suffix("px")
+        .or_else(|| trimmed.strip_suffix("PX"))
+        .unwrap_or(trimmed)
+        .trim();
+    num.parse::<f32>().ok()
 }
 

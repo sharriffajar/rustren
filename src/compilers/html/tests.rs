@@ -274,8 +274,8 @@ fn test_html_lottie_progress_color_overrides_and_monolithic_svg_lint() {
     let warnings = crate::lint::collect_lint_warnings_structured(&scene);
     assert!(!warnings.iter().any(|w| w.code == "static_monolithic_svg"));
 
-    // Complex 12-shape monolithic static SVG MUST trigger static_monolithic_svg with fix_for
-    let many_paths: String = (0..12)
+    // Complex 42-shape monolithic static SVG MUST trigger static_monolithic_svg with fix_for
+    let many_paths: String = (0..42)
         .map(|i| format!("<path d=\"M {i} 0 L {i} 10\" />"))
         .collect();
     let mono_html = format!(
@@ -352,4 +352,61 @@ fn test_orphan_path_rejected_and_svg_path_allowed() {
         </scene>
     "##;
     assert!(parse_html_scene(valid_grouped).is_ok());
+}
+
+#[test]
+fn test_inline_style_css_fallback_and_px_stripping() {
+    let html = r##"
+        <scene width="1080" height="1920" fps="30" duration="4">
+          <div style="left: 80px; top: 120px; width: 900px; height: 420px; background-color: #111827; border-radius: 24px; display: flex; flex-direction: column; gap: 16px; padding: 32px; opacity: 0.9">
+            <p style="font-size: 48px; font-weight: bold; color: #F8FAFC; max-width: 820px">Hello CSS</p>
+          </div>
+        </scene>
+    "##;
+    let scene = parse_html_scene(html).expect("inline style HTML should parse");
+    assert_eq!(scene.layers.len(), 1);
+    match &scene.layers[0].kind {
+        LayerKind::Container {
+            x,
+            y,
+            width,
+            height,
+            background,
+            radius,
+            layout,
+            opacity,
+            children,
+            ..
+        } => {
+            assert_eq!(*x, 80.0);
+            assert_eq!(*y, 120.0);
+            assert_eq!(*width, Some(900.0));
+            assert_eq!(*height, Some(420.0));
+            assert_eq!(background.as_deref(), Some("#111827"));
+            assert_eq!(*radius, 24.0);
+            assert!((*opacity - 0.9).abs() < 1e-4);
+            assert!(matches!(layout.direction, FlexDirectionSpec::Column));
+            assert_eq!(layout.gap, 16.0);
+            assert_eq!(layout.padding, 32.0);
+            assert_eq!(children.len(), 1);
+            match &children[0].kind {
+                LayerKind::Text {
+                    content,
+                    font_size,
+                    font_weight,
+                    color,
+                    max_width,
+                    ..
+                } => {
+                    assert_eq!(content, "Hello CSS");
+                    assert_eq!(*font_size, 48.0);
+                    assert_eq!(*font_weight, FontWeightSpec::Bold);
+                    assert_eq!(color, "#F8FAFC");
+                    assert_eq!(*max_width, Some(820.0));
+                }
+                other => panic!("expected Text child, got {other:?}"),
+            }
+        }
+        other => panic!("expected Container, got {other:?}"),
+    }
 }
