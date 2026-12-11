@@ -4,6 +4,8 @@
 
 # rustren
 
+[![Security: A — Skills Directory](https://www.skillsdirectory.com/api/skills/sharriffajar-rustren/badge)](https://www.skillsdirectory.com/skills/sharriffajar-rustren)
+
 Browserless 2.5D video render engine in Rust — built to be **fast** and **predictable for AI-generated video**.
 
 > **Try Online (Zero Install):**
