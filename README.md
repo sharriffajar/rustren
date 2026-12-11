@@ -21,9 +21,7 @@ Browserless 2.5D video render engine in Rust — built to be **fast** and **pred
 | **AI Agent / MCP** | Claude Code, Cursor, Antigravity (pair with LottieFiles Creator MCP) | `rustren mcp` + [SKILL.md](SKILL.md) |
 | **HTTP Render API** | Serverless / programmatic cloud MP4 & `/snapshot` rendering | `rustren serve` / [`llms.txt`](https://nvm.web.id/rustren/llms.txt) |
 
-```
-AI generates (JSON / HTML) → Compiler parses to IR → Schema validates → Previews (snapshot / layout) → Renderer executes → MP4 out
-```
+> **Pipeline:** `JSON / HTML` → **Compiler (IR)** → **Schema Validate** → **Preview (`snapshot` / `layout`)** → **Renderer** → `MP4`
 
 `rustren` compiles declarative **JSON** or **HTML** scenes into MP4 videos or PNG frame snapshots without spawning a headless browser, DOM, or Chromium engine. Pre-encode raster frames are deterministic and inspectable at every stage. See [SCHEMA.md](SCHEMA.md) for the full scene reference and [SKILL.md](SKILL.md) for the AI agent playbook.
 
