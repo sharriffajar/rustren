@@ -402,8 +402,10 @@ pub fn render_scene_to_file_with_budget(
 ) -> Result<()> {
     if profile {
         renderer::reset_cache_stats();
+        renderer::clear_extra_render_caches();
     } else {
         renderer::clear_render_caches();
+        renderer::clear_extra_render_caches();
     }
     let mut assets =
         AssetStore::load_for_scene_with_budget(scene, cache_dir, base_dir, max_video_cache_bytes)?;
@@ -422,9 +424,194 @@ pub fn render_scene_to_file_with_budget(
         &mut audio_tracks,
     );
 
+    let total_frames = (scene.canvas.duration_secs * scene.canvas.fps as f32).ceil() as u32;
+
+    // Fast-path: When layer 0 is a full-screen untransformed opaque `<video>`
+    // and all overlay layers use `Normal` blend mode, let FFmpeg decode & scale
+    // the base video directly while Rust renders only the transparent 2D
+    // overlay regions (packed into a minimal strip or static PNG).
+    if let Some(mut plan) = renderer::detect_direct_overlay_plan(scene, &assets, total_frames) {
+        let strip_w = plan.encoder_spec.strip_width;
+        let strip_h = plan.encoder_spec.strip_height;
+        let num_regions = plan.regions.len();
+
+        if plan.regions.is_empty() {
+            let pipe = FfmpegPipe::spawn_direct_overlay(
+                scene.canvas.width,
+                scene.canvas.height,
+                scene.canvas.fps,
+                &plan.encoder_spec,
+                &audio_tracks,
+                scene.audio_mastering.as_ref(),
+                output,
+                crf,
+                preset,
+            )?;
+            let res = pipe.finish();
+            renderer::clear_render_caches();
+            renderer::clear_extra_render_caches();
+            res?;
+            if profile {
+                println!("--- rustren profile ---");
+                println!("direct_overlay_fastpath: zero-overlay pass-through (0 Rust frames)");
+            }
+            return Ok(());
+        }
+
+        if plan.all_overlays_static {
+            let mut region_cache: Vec<Option<(u64, Vec<u8>)>> = vec![None; plan.regions.len()];
+            let strip_bytes =
+                renderer::render_direct_overlay_strip(&plan, scene, &assets, 0.0, &mut region_cache)?;
+            let img = image::RgbaImage::from_raw(strip_w, strip_h, strip_bytes)
+                .ok_or_else(|| anyhow::anyhow!("Failed to build static overlay image"))?;
+            fs::create_dir_all(cache_dir)?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let tmp_png =
+                cache_dir.join(format!("direct_overlay_{}_{}.png", std::process::id(), stamp));
+            img.save(&tmp_png)?;
+            plan.encoder_spec.static_overlay_png = Some(tmp_png);
+
+            let pipe = FfmpegPipe::spawn_direct_overlay(
+                scene.canvas.width,
+                scene.canvas.height,
+                scene.canvas.fps,
+                &plan.encoder_spec,
+                &audio_tracks,
+                scene.audio_mastering.as_ref(),
+                output,
+                crf,
+                preset,
+            )?;
+            let res = pipe.finish();
+            renderer::clear_render_caches();
+            renderer::clear_extra_render_caches();
+            res?;
+            if profile {
+                println!("--- rustren profile ---");
+                println!(
+                    "direct_overlay_fastpath: static PNG overlay (1 Rust frame, {num_regions} region(s), strip={strip_w}x{strip_h})"
+                );
+            }
+            return Ok(());
+        }
+
+        let mut pipe = FfmpegPipe::spawn_direct_overlay(
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            &plan.encoder_spec,
+            &audio_tracks,
+            scene.audio_mastering.as_ref(),
+            output,
+            crf,
+            preset,
+        )?;
+
+        let (tx, rx) = std::sync::mpsc::sync_channel::<std::sync::Arc<Vec<u8>>>(64);
+        let writer_handle = std::thread::spawn(move || -> Result<()> {
+            for frame in rx {
+                pipe.write_frame(&frame)?;
+                if let Ok(buf) = std::sync::Arc::try_unwrap(frame) {
+                    renderer::recycle_frame_buffer(buf);
+                }
+            }
+            pipe.finish()
+        });
+
+        let mut overlay_render_ns = 0u64;
+        let mut render_err: Option<anyhow::Error> = None;
+        let compact_strip = (strip_w as u64) * (strip_h as u64) <= 512 * 512;
+
+        if compact_strip {
+            let mut region_cache: Vec<Option<(u64, Vec<u8>)>> = vec![None; plan.regions.len()];
+            for idx in 0..total_frames {
+                let t = idx as f32 / scene.canvas.fps as f32;
+                let t0 = Instant::now();
+                let res = renderer::render_direct_overlay_strip(
+                    &plan,
+                    scene,
+                    &assets,
+                    t,
+                    &mut region_cache,
+                );
+                overlay_render_ns += t0.elapsed().as_nanos() as u64;
+                match res {
+                    Ok(buf) => {
+                        if tx.send(std::sync::Arc::new(buf)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        render_err = Some(e);
+                        break;
+                    }
+                }
+            }
+        } else {
+            let batch_size = (rayon::current_num_threads() * 4).clamp(12, 32) as u32;
+            'overlay_batches: for batch_start in (0..total_frames).step_by(batch_size as usize) {
+                let batch_end = (batch_start + batch_size).min(total_frames);
+                let t0 = Instant::now();
+                let frames_res: Result<Vec<std::sync::Arc<Vec<u8>>>> = (batch_start..batch_end)
+                    .into_par_iter()
+                    .map(|idx| {
+                        let t = idx as f32 / scene.canvas.fps as f32;
+                        let mut local_cache: Vec<Option<(u64, Vec<u8>)>> =
+                            vec![None; plan.regions.len()];
+                        renderer::render_direct_overlay_strip(
+                            &plan,
+                            scene,
+                            &assets,
+                            t,
+                            &mut local_cache,
+                        )
+                        .map(std::sync::Arc::new)
+                    })
+                    .collect();
+                overlay_render_ns += t0.elapsed().as_nanos() as u64;
+                match frames_res {
+                    Ok(frames) => {
+                        for frame in frames {
+                            if tx.send(frame).is_err() {
+                                break 'overlay_batches;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        render_err = Some(e);
+                        break 'overlay_batches;
+                    }
+                }
+            }
+        }
+        let overlay_elapsed_ms = overlay_render_ns as f64 / 1_000_000.0;
+
+        drop(tx);
+        let writer_res = writer_handle
+            .join()
+            .map_err(|_| anyhow::anyhow!("FFmpeg direct-overlay writer thread panicked"))?;
+
+        renderer::clear_render_caches();
+        renderer::clear_extra_render_caches();
+        if let Some(e) = render_err {
+            return Err(e);
+        }
+        writer_res?;
+
+        if profile {
+            println!("--- rustren profile ---");
+            println!(
+                "direct_overlay_fastpath: enabled ({num_regions} region(s), strip={strip_w}x{strip_h}, overlay_rust_render={overlay_elapsed_ms:.1}ms)"
+            );
+        }
+        return Ok(());
+    }
+
     let (static_prefix_len, static_base) = renderer::build_static_prefix_pixmap(scene, &assets)?;
 
-    let total_frames = (scene.canvas.duration_secs * scene.canvas.fps as f32).ceil() as u32;
     let mut pipe = FfmpegPipe::spawn(
         scene.canvas.width,
         scene.canvas.height,
@@ -443,7 +630,7 @@ pub fn render_scene_to_file_with_budget(
     };
 
     // Render batches in parallel with Rayon while streaming encoded frames over a bounded channel.
-    let batch_size = (rayon::current_num_threads() * 8).clamp(16, 64) as u32;
+    let batch_size = (rayon::current_num_threads() * 4).clamp(12, 32) as u32;
     let (tx, rx) =
         std::sync::mpsc::sync_channel::<std::sync::Arc<Vec<u8>>>((batch_size as usize) * 2);
     let writer_handle = std::thread::spawn(move || -> Result<()> {
@@ -457,6 +644,7 @@ pub fn render_scene_to_file_with_budget(
     });
 
     let mut render_err: Option<anyhow::Error> = None;
+    let mut last_rendered: Option<(u64, std::sync::Arc<Vec<u8>>)> = None;
     'batches: for batch_start in (0..total_frames).step_by(batch_size as usize) {
         if assets.images.len() > 8 {
             let batch_start_sec = batch_start as f32 / scene.canvas.fps as f32;
@@ -467,17 +655,17 @@ pub fn render_scene_to_file_with_budget(
             Vec::with_capacity((batch_end - batch_start) as usize);
         let mut unique_to_render: Vec<(u32, Option<u64>)> =
             Vec::with_capacity((batch_end - batch_start) as usize);
-        let mut seen_sigs: Vec<u64> = Vec::with_capacity((batch_end - batch_start) as usize);
+        let mut seen_sigs: std::collections::HashSet<u64> =
+            std::collections::HashSet::with_capacity((batch_end - batch_start) as usize);
 
         for idx in batch_start..batch_end {
             let t = idx as f32 / scene.canvas.fps as f32;
             let sig = renderer::compute_frame_temporal_signature(scene, t, static_prefix_len);
             if let Some(s) = sig {
-                if seen_sigs.contains(&s) {
+                if last_rendered.as_ref().is_some_and(|(ls, _)| *ls == s) || !seen_sigs.insert(s) {
                     batch_sigs.push((idx, Some(s)));
                     continue;
                 }
-                seen_sigs.push(s);
             }
             batch_sigs.push((idx, sig));
             unique_to_render.push((idx, sig));
@@ -492,10 +680,12 @@ pub fn render_scene_to_file_with_budget(
             unique_to_render
                 .into_par_iter()
                 .map(|(idx, sig)| {
-                    renderer::render_frame_arc_with_base_profiled(
+                    let t = idx as f32 / scene.canvas.fps as f32;
+                    renderer::render_frame_arc_with_sig(
                         scene,
                         &assets,
-                        idx,
+                        t,
+                        sig,
                         static_prefix_len,
                         static_base.as_ref(),
                         profile,
@@ -506,10 +696,10 @@ pub fn render_scene_to_file_with_budget(
 
         match frames_res {
             Ok(rendered) => {
-                let mut by_idx: Vec<(u32, std::sync::Arc<Vec<u8>>)> =
-                    Vec::with_capacity(rendered.len());
-                let mut by_sig: Vec<(u64, std::sync::Arc<Vec<u8>>)> =
-                    Vec::with_capacity(rendered.len());
+                let mut by_idx: std::collections::HashMap<u32, std::sync::Arc<Vec<u8>>> =
+                    std::collections::HashMap::with_capacity(rendered.len());
+                let mut by_sig: std::collections::HashMap<u64, std::sync::Arc<Vec<u8>>> =
+                    std::collections::HashMap::with_capacity(rendered.len());
                 for (idx, sig, arc, lns) in rendered {
                     if profile {
                         for (i, ns) in lns.into_iter().enumerate() {
@@ -517,26 +707,26 @@ pub fn render_scene_to_file_with_budget(
                         }
                     }
                     if let Some(s) = sig {
-                        by_sig.push((s, arc.clone()));
+                        by_sig.insert(s, arc.clone());
                     }
-                    by_idx.push((idx, arc));
+                    by_idx.insert(idx, arc);
                 }
+                let prev_last = last_rendered.clone();
                 for (idx, sig) in batch_sigs {
                     let frame = if let Some(s) = sig {
-                        by_sig
-                            .iter()
-                            .find(|(ks, _)| *ks == s)
-                            .map(|(_, a)| a.clone())
+                        by_sig.get(&s).cloned().or_else(|| {
+                            prev_last
+                                .as_ref()
+                                .and_then(|(ls, a)| if *ls == s { Some(a.clone()) } else { None })
+                        })
                     } else {
                         None
                     }
-                    .or_else(|| {
-                        by_idx
-                            .iter()
-                            .find(|(ki, _)| *ki == idx)
-                            .map(|(_, a)| a.clone())
-                    })
+                    .or_else(|| by_idx.get(&idx).cloned())
                     .expect("rendered frame must exist for batch index");
+                    if let Some(s) = sig {
+                        last_rendered = Some((s, frame.clone()));
+                    }
                     if tx.send(frame).is_err() {
                         break 'batches;
                     }
@@ -556,10 +746,12 @@ pub fn render_scene_to_file_with_budget(
 
     if let Some(e) = render_err {
         renderer::clear_render_caches();
+        renderer::clear_extra_render_caches();
         return Err(e);
     }
     writer_res?;
     renderer::clear_render_caches();
+    renderer::clear_extra_render_caches();
 
     if profile {
         let (svg_hits, svg_misses, blur_hits, blur_misses) = renderer::get_cache_stats();

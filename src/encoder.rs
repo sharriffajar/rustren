@@ -3,12 +3,51 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
-use crate::schema::{AudioMasteringSpec, AudioTrack};
+use crate::schema::{AudioMasteringSpec, AudioTrack, FitSpec};
+
+/// One disjoint rectangular overlay region packed vertically inside the
+/// direct-overlay raw stream sent to FFmpeg.
+#[derive(Debug, Clone)]
+pub struct DirectOverlayRegion {
+    pub dst_x: u32,
+    pub dst_y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub strip_y: u32,
+}
+
+/// Base video source for FFmpeg direct-overlay fast-path.
+#[derive(Debug, Clone)]
+pub struct DirectOverlayBase {
+    pub video_path: PathBuf,
+    pub src_width: u32,
+    pub src_height: u32,
+    pub fit: FitSpec,
+    pub focal_x: f32,
+    pub focal_y: f32,
+    /// Finite clone-pad duration (seconds) if the source video is slightly
+    /// shorter than the target scene duration.
+    pub tail_pad_secs: f64,
+}
+
+/// Full specification for spawning FFmpeg in direct-overlay mode (base video
+/// decoded & scaled directly inside FFmpeg, transparent 2D overlays composited
+/// via FFmpeg's multi-threaded `overlay` filter).
+#[derive(Debug, Clone)]
+pub struct DirectOverlaySpec {
+    pub base: DirectOverlayBase,
+    pub strip_width: u32,
+    pub strip_height: u32,
+    pub regions: Vec<DirectOverlayRegion>,
+    pub total_frames: u32,
+    pub static_overlay_png: Option<PathBuf>,
+}
 
 pub struct FfmpegPipe {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stderr_thread: Option<std::thread::JoinHandle<String>>,
+    cleanup_paths: Vec<PathBuf>,
 }
 
 impl Drop for FfmpegPipe {
@@ -20,6 +59,9 @@ impl Drop for FfmpegPipe {
         }
         if let Some(h) = self.stderr_thread.take() {
             let _ = h.join();
+        }
+        for p in self.cleanup_paths.drain(..) {
+            let _ = std::fs::remove_file(p);
         }
     }
 }
@@ -213,12 +255,10 @@ impl FfmpegPipe {
             "-pix_fmt",
             "yuv420p",
         ]);
-        let (_, ffmpeg_threads) = compute_vcpu_partition(
-            std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4),
-        );
-        let ffmpeg_threads_arg = ffmpeg_threads.to_string();
+        let ffmpeg_threads_arg = std::env::var("RUSTREN_FFMPEG_THREADS")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "0".to_string());
         match vcodec {
             "h264_nvenc" => {
                 cmd.args(["-preset", "p4", "-cq", &crf_arg]);
@@ -257,29 +297,249 @@ impl FfmpegPipe {
 
         // Continuously drain stderr on a helper thread (capped to last 64 KiB) so FFmpeg
         // can never deadlock on a full OS stderr pipe during long renders.
-        let stderr_thread = child.stderr.take().map(|mut err_pipe| {
-            std::thread::spawn(move || {
-                use std::io::Read;
-                let mut ring = Vec::with_capacity(8192);
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = err_pipe.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    ring.extend_from_slice(&buf[..n]);
-                    if ring.len() > 65536 {
-                        let excess = ring.len() - 65536;
-                        ring.drain(..excess);
-                    }
-                }
-                String::from_utf8_lossy(&ring).into_owned()
-            })
-        });
+        let stderr_thread = child.stderr.take().map(spawn_stderr_drain);
 
         Ok(Self {
             child: Some(child),
             stdin: Some(stdin),
             stderr_thread,
+            cleanup_paths: Vec::new(),
+        })
+    }
+
+    /// Spawn FFmpeg in Direct-Overlay mode: base video is read and scaled
+    /// directly by FFmpeg (`-i <base_video>`) while Rust supplies only the
+    /// transparent 2D overlay strip (either via stdin pipe, a single static
+    /// PNG, or no overlay input at all).
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_direct_overlay(
+        width: u32,
+        height: u32,
+        fps: u32,
+        spec: &DirectOverlaySpec,
+        audio_tracks: &[(AudioTrack, PathBuf)],
+        audio_mastering: Option<&AudioMasteringSpec>,
+        output: &Path,
+        crf: u8,
+        preset: &str,
+    ) -> Result<Self> {
+        if crf > 51 {
+            return Err(anyhow!("Invalid CRF {}: must be between 0 and 51", crf));
+        }
+        if !VALID_X264_PRESETS.contains(&preset) {
+            return Err(anyhow!(
+                "Invalid x264 preset '{}': expected one of {:?}",
+                preset,
+                VALID_X264_PRESETS
+            ));
+        }
+
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-y", "-hide_banner", "-loglevel", "warning", "-i"])
+            .arg(&spec.base.video_path);
+
+        let has_static_png = spec.static_overlay_png.is_some();
+        let needs_pipe = !spec.regions.is_empty() && !has_static_png;
+        let has_overlay_input = has_static_png || needs_pipe;
+
+        if let Some(ref png_path) = spec.static_overlay_png {
+            cmd.arg("-i").arg(png_path);
+        } else if needs_pipe {
+            let strip_size = format!("{}x{}", spec.strip_width, spec.strip_height);
+            let fps_arg = fps.to_string();
+            cmd.args([
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-s",
+                &strip_size,
+                "-r",
+                &fps_arg,
+                "-i",
+                "pipe:0",
+            ]);
+        }
+
+        for (track, path) in audio_tracks {
+            if !path.exists() {
+                return Err(anyhow!(
+                    "audio file not found: {} (src: {:?}); create the file or fix audio[].src",
+                    path.display(),
+                    track.src
+                ));
+            }
+            if let Some(ss) = track.trim_start_sec {
+                cmd.args(["-ss", &format!("{:.3}", ss)]);
+            }
+            if let Some(to) = track.trim_end_sec {
+                cmd.args(["-to", &format!("{:.3}", to)]);
+            }
+            cmd.arg("-i").arg(path);
+        }
+
+        let mut fg_parts: Vec<String> = Vec::new();
+        let mut bg_filters: Vec<String> = Vec::new();
+        if spec.base.src_width != width || spec.base.src_height != height {
+            let src_ar = spec.base.src_width as f64 / spec.base.src_height.max(1) as f64;
+            let dst_ar = width as f64 / height.max(1) as f64;
+            if spec.base.fit == FitSpec::Fill || (src_ar - dst_ar).abs() < 1e-3 {
+                bg_filters.push(format!("scale={width}:{height}:flags=bilinear"));
+            } else {
+                // FitSpec::Cover with differing aspect ratios.
+                bg_filters.push(format!(
+                    "scale={width}:{height}:force_original_aspect_ratio=increase:flags=bilinear"
+                ));
+                bg_filters.push(format!(
+                    "crop={width}:{height}:(iw-{width})*{:.6}:(ih-{height})*{:.6}",
+                    spec.base.focal_x.clamp(0.0, 1.0),
+                    spec.base.focal_y.clamp(0.0, 1.0)
+                ));
+            }
+        }
+        bg_filters.push(format!("fps={fps}:round=near"));
+        bg_filters.push("format=yuv420p".to_string());
+        if spec.base.tail_pad_secs > 1e-3 {
+            bg_filters.push(format!(
+                "tpad=stop_duration={:.3}:stop_mode=clone",
+                spec.base.tail_pad_secs
+            ));
+        }
+        fg_parts.push(format!("[0:v]{}[bg]", bg_filters.join(",")));
+
+        let overlay_eof = if has_static_png { "repeat" } else { "endall" };
+        let final_v_label = if spec.regions.is_empty() {
+            "[bg]".to_string()
+        } else if spec.regions.len() == 1
+            && spec.regions[0].strip_y == 0
+            && spec.regions[0].width == spec.strip_width
+            && spec.regions[0].height == spec.strip_height
+        {
+            let r = &spec.regions[0];
+            fg_parts.push(format!(
+                "[bg][1:v]overlay=x={}:y={}:eval=init:format=yuv420:eof_action={overlay_eof}[vout]",
+                r.dst_x, r.dst_y
+            ));
+            "[vout]".to_string()
+        } else {
+            let n = spec.regions.len();
+            if n > 1 {
+                let split_outs: String = (0..n).map(|i| format!("[ovs{i}]")).collect();
+                fg_parts.push(format!("[1:v]split={n}{split_outs}"));
+            }
+            for (i, r) in spec.regions.iter().enumerate() {
+                let src_lbl = if n == 1 {
+                    "[1:v]".to_string()
+                } else {
+                    format!("[ovs{i}]")
+                };
+                fg_parts.push(format!(
+                    "{src_lbl}crop={}:{}:0:{}[ov{i}]",
+                    r.width, r.height, r.strip_y
+                ));
+            }
+            let mut cur = "[bg]".to_string();
+            for (i, r) in spec.regions.iter().enumerate() {
+                let next = if i + 1 == n {
+                    "[vout]".to_string()
+                } else {
+                    format!("[ovt{i}]")
+                };
+                fg_parts.push(format!(
+                    "{cur}[ov{i}]overlay=x={}:y={}:eval=init:format=yuv420:eof_action={overlay_eof}{next}",
+                    r.dst_x, r.dst_y
+                ));
+                cur = next;
+            }
+            "[vout]".to_string()
+        };
+
+        let audio_offset = if has_overlay_input { 2 } else { 1 };
+        let audio_fc =
+            build_audio_filter_complex_with_offset(audio_tracks, audio_mastering, audio_offset);
+        if let Some(ref afc) = audio_fc {
+            fg_parts.push(afc.clone());
+        }
+
+        let filter_complex = fg_parts.join(";");
+        cmd.args(["-filter_complex", &filter_complex, "-map", &final_v_label]);
+        if audio_fc.is_some() {
+            cmd.args(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]);
+        } else {
+            cmd.arg("-an");
+        }
+
+        let frames_arg = spec.total_frames.to_string();
+        let crf_arg = crf.to_string();
+        let vcodec = detect_video_encoder();
+        cmd.args([
+            "-frames:v",
+            &frames_arg,
+            "-c:v",
+            vcodec,
+            "-pix_fmt",
+            "yuv420p",
+        ]);
+        let ffmpeg_threads_arg = std::env::var("RUSTREN_FFMPEG_THREADS")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "0".to_string());
+        match vcodec {
+            "h264_nvenc" => {
+                cmd.args(["-preset", "p4", "-cq", &crf_arg]);
+            }
+            "h264_qsv" => {
+                cmd.args(["-preset", "faster", "-global_quality", &crf_arg]);
+            }
+            "h264_videotoolbox" => {
+                cmd.args(["-q:v", "65"]);
+            }
+            _ => {
+                cmd.args([
+                    "-threads",
+                    &ffmpeg_threads_arg,
+                    "-preset",
+                    preset,
+                    "-crf",
+                    &crf_arg,
+                ]);
+            }
+        }
+        cmd.args(["-movflags", "+faststart"])
+            .arg(output)
+            .stdin(if needs_pipe {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd
+            .spawn()
+            .context("Failed to spawn ffmpeg (direct-overlay fast-path)")?;
+
+        let stdin = if needs_pipe {
+            Some(
+                child
+                    .stdin
+                    .take()
+                    .ok_or_else(|| anyhow!("Failed to open ffmpeg stdin"))?,
+            )
+        } else {
+            None
+        };
+        let stderr_thread = child.stderr.take().map(spawn_stderr_drain);
+        let mut cleanup_paths = Vec::new();
+        if let Some(ref png_path) = spec.static_overlay_png {
+            cleanup_paths.push(png_path.clone());
+        }
+
+        Ok(Self {
+            child: Some(child),
+            stdin,
+            stderr_thread,
+            cleanup_paths,
         })
     }
 
@@ -306,6 +566,9 @@ impl FfmpegPipe {
             .take()
             .and_then(|h| h.join().ok())
             .unwrap_or_default();
+        for p in self.cleanup_paths.drain(..) {
+            let _ = std::fs::remove_file(p);
+        }
 
         if !status.success() {
             return Err(anyhow!("ffmpeg exited with error:\n{}", stderr));
@@ -314,11 +577,38 @@ impl FfmpegPipe {
     }
 }
 
+fn spawn_stderr_drain(mut err_pipe: std::process::ChildStderr) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut ring = Vec::with_capacity(8192);
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = err_pipe.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            ring.extend_from_slice(&buf[..n]);
+            if ring.len() > 65536 {
+                let excess = ring.len() - 65536;
+                ring.drain(..excess);
+            }
+        }
+        String::from_utf8_lossy(&ring).into_owned()
+    })
+}
+
 /// Build the FFmpeg `-filter_complex` string for all audio tracks, including optional
 /// sidechain ducking (`duck_by`) and final loudness normalization (`audio_mastering`).
 pub fn build_audio_filter_complex(
     audio_tracks: &[(AudioTrack, PathBuf)],
     mastering: Option<&AudioMasteringSpec>,
+) -> Option<String> {
+    build_audio_filter_complex_with_offset(audio_tracks, mastering, 1)
+}
+
+fn build_audio_filter_complex_with_offset(
+    audio_tracks: &[(AudioTrack, PathBuf)],
+    mastering: Option<&AudioMasteringSpec>,
+    input_offset: usize,
 ) -> Option<String> {
     if audio_tracks.is_empty() {
         return None;
@@ -351,7 +641,7 @@ pub fn build_audio_filter_complex(
 
     let mut filters = Vec::new();
     for (i, (track, _)) in audio_tracks.iter().enumerate() {
-        let input_idx = i + 1;
+        let input_idx = i + input_offset;
         let delay_ms = (track.start_sec.max(0.0) * 1000.0).round() as u64;
         let label = format!("[a{i}]");
         let mut tempo_filters = Vec::new();

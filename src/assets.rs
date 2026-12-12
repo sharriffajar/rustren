@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use crate::schema::{Layer, LayerKind, Scene};
@@ -50,17 +50,42 @@ struct FrameCache {
     decodes: u64,
 }
 
+/// Persistent sequential `ffmpeg` decoder kept across contiguous frame windows
+/// so sequential video renders avoid respawning `ffmpeg` and re-decoding H.264 GOPs.
+struct VideoStreamDecoder {
+    child: Option<Child>,
+    reader: Option<BufReader<ChildStdout>>,
+    stderr_thread: Option<std::thread::JoinHandle<String>>,
+    next_frame: usize,
+}
+
+impl Drop for VideoStreamDecoder {
+    fn drop(&mut self) {
+        self.reader.take();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(h) = self.stderr_thread.take() {
+            let _ = h.join();
+        }
+    }
+}
+
 pub struct VideoAsset {
     pub width: u32,
     pub height: u32,
     pub fps: f32,
     pub has_audio: bool,
+    pub has_alpha: bool,
     pub path: PathBuf,
     pub frame_count: usize,
     /// Number of frames a windowed decode keeps resident.
     pub cache_capacity: usize,
     backend: VideoBackend,
     cache: Mutex<FrameCache>,
+    decode_lock: Mutex<()>,
+    stream: Mutex<Option<VideoStreamDecoder>>,
 }
 
 impl VideoAsset {
@@ -81,11 +106,14 @@ impl VideoAsset {
             height,
             fps,
             has_audio,
+            has_alpha: false,
             path,
             frame_count,
             cache_capacity: VIDEO_CACHE_MAX_FRAMES.min(frame_count.max(1)),
             backend: VideoBackend::Preloaded(frames),
             cache: Mutex::new(FrameCache::default()),
+            decode_lock: Mutex::new(()),
+            stream: Mutex::new(None),
         }
     }
 
@@ -114,10 +142,25 @@ impl VideoAsset {
             }
         }
 
+        // Serialize window decodes so parallel Rayon threads never spawn
+        // duplicate ffmpeg decoders for the same uncached window.
+        let _decode_guard = self.decode_lock.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(frame) = cache.frames.get(&idx).cloned() {
+                if let Some(pos) = cache.order.iter().position(|&i| i == idx) {
+                    cache.order.remove(pos);
+                }
+                cache.order.push_back(idx);
+                return Ok(frame);
+            }
+        }
+
         let window = self.cache_capacity.max(1);
         let start = idx - idx % window;
         let count = (self.frame_count - start).min(window);
         let decoded = self.decode_window(start, count)?;
+        let decoded_len = decoded.len();
 
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.decodes += 1;
@@ -126,112 +169,170 @@ impl VideoAsset {
             if frame_idx >= self.frame_count {
                 break;
             }
-            if cache.frames.insert(frame_idx, Arc::new(data)).is_none() {
-                cache.order.push_back(frame_idx);
+            if cache.frames.insert(frame_idx, Arc::new(data)).is_some()
+                && let Some(pos) = cache.order.iter().position(|&i| i == frame_idx)
+            {
+                cache.order.remove(pos);
             }
+            cache.order.push_back(frame_idx);
         }
         while cache.order.len() > self.cache_capacity {
             if let Some(old) = cache.order.pop_front() {
                 cache.frames.remove(&old);
             }
         }
+        let clamped_idx = if decoded_len > 0 && idx >= start + decoded_len {
+            start + decoded_len - 1
+        } else {
+            idx
+        };
         cache
             .frames
-            .get(&idx)
+            .get(&clamped_idx)
             .cloned()
             .ok_or_else(|| anyhow!("Failed to decode frame {} of {}", idx, self.path.display()))
     }
 
-    fn decode_window(&self, start: usize, count: usize) -> Result<Vec<Vec<u8>>> {
+    fn spawn_stream_decoder(&self, start: usize) -> Result<VideoStreamDecoder> {
         let fps = if self.fps > 1e-6 { self.fps } else { 30.0 };
-        // Seek half a frame before the window start so the first emitted frame
-        // is deterministically `start` (input seeking discards earlier frames).
-        let seek = ((start as f64 - 0.5).max(0.0)) / fps as f64;
-        let mut child = Command::new("ffmpeg")
-            .args(["-v", "error", "-ss", &format!("{seek:.6}"), "-i"])
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-v", "error"]);
+        if start > 0 {
+            // Seek half a frame before the window start so the first emitted frame
+            // is deterministically `start` (input seeking discards earlier frames).
+            let seek = ((start as f64 - 0.5).max(0.0)) / fps as f64;
+            cmd.args(["-ss", &format!("{seek:.6}")]);
+        }
+        let mut child = cmd
+            .arg("-i")
             .arg(&self.path)
-            .args([
-                "-frames:v",
-                &count.to_string(),
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgba",
-                "-",
-            ])
+            .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| {
                 format!(
-                    "Failed to spawn ffmpeg for video window [{start}..{}] from {}",
-                    start + count,
+                    "Failed to spawn ffmpeg video decoder at frame {start} from {}",
                     self.path.display()
                 )
             })?;
 
-        let frame_bytes = (self.width as usize) * (self.height as usize) * 4;
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| anyhow!("Failed to capture ffmpeg stdout"))?;
-        let mut stderr = child.stderr.take();
-
-        // Drain stderr concurrently to prevent pipe deadlocks while streaming frames.
-        let (frames_res, stderr_buf) = std::thread::scope(|s| {
-            let stderr_handle = s.spawn(move || {
+        let stderr_thread = child.stderr.take().map(|mut err_pipe| {
+            std::thread::spawn(move || {
                 let mut err = Vec::new();
-                if let Some(ref mut se) = stderr {
-                    let _ = se.read_to_end(&mut err);
-                }
-                err
-            });
+                let _ = err_pipe.read_to_end(&mut err);
+                String::from_utf8_lossy(&err).into_owned()
+            })
+        });
 
-            let mut reader = BufReader::new(stdout);
-            let mut frames: Vec<Vec<u8>> = Vec::with_capacity(count);
-            let mut read_err: Option<std::io::Error> = None;
-            for _ in 0..count {
-                let mut buf = vec![0u8; frame_bytes];
-                match reader.read_exact(&mut buf) {
-                    Ok(()) => frames.push(buf),
-                    Err(e) if e.kind() == ErrorKind::UnexpectedEof => break,
-                    Err(e) => {
-                        read_err = Some(e);
-                        break;
+        Ok(VideoStreamDecoder {
+            child: Some(child),
+            reader: Some(BufReader::with_capacity(256 * 1024, stdout)),
+            stderr_thread,
+            next_frame: start,
+        })
+    }
+
+    fn decode_window(&self, start: usize, count: usize) -> Result<Vec<Vec<u8>>> {
+        let frame_bytes = (self.width as usize) * (self.height as usize) * 4;
+        let mut stream_guard = self.stream.lock().unwrap_or_else(|e| e.into_inner());
+
+        // Reuse the running sequential decoder when advancing monotonically within 16 frames.
+        let can_reuse = stream_guard
+            .as_ref()
+            .is_some_and(|dec| start >= dec.next_frame && start - dec.next_frame <= 16);
+        if !can_reuse {
+            *stream_guard = None;
+            *stream_guard = Some(self.spawn_stream_decoder(start)?);
+        }
+
+        let mut frames: Vec<Vec<u8>> = Vec::with_capacity(count);
+        let mut hit_eof = false;
+        let mut read_err: Option<std::io::Error> = None;
+
+        if let Some(dec) = stream_guard.as_mut()
+            && let Some(reader) = dec.reader.as_mut()
+        {
+            let skip = start.saturating_sub(dec.next_frame);
+            if skip > 0 {
+                let mut discard = vec![0u8; frame_bytes];
+                for _ in 0..skip {
+                    match reader.read_exact(&mut discard) {
+                        Ok(()) => dec.next_frame += 1,
+                        Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
+                            hit_eof = true;
+                            break;
+                        }
+                        Err(e) => {
+                            read_err = Some(e);
+                            break;
+                        }
                     }
                 }
             }
-            drop(reader);
-            let err_bytes = stderr_handle.join().unwrap_or_default();
-            (
-                match read_err {
-                    Some(e) => Err(e),
-                    None => Ok(frames),
-                },
-                err_bytes,
-            )
-        });
-
-        let status = child.wait().with_context(|| {
-            format!(
-                "Failed waiting on ffmpeg video window [{start}..{}] from {}",
-                start + count,
-                self.path.display()
-            )
-        })?;
-        if !status.success() {
-            return Err(anyhow!(
-                "ffmpeg video window decode failed on {}: {}",
-                self.path.display(),
-                String::from_utf8_lossy(&stderr_buf)
-            ));
+            if !hit_eof && read_err.is_none() {
+                for _ in 0..count {
+                    let mut buf = vec![0u8; frame_bytes];
+                    match reader.read_exact(&mut buf) {
+                        Ok(()) => {
+                            dec.next_frame += 1;
+                            frames.push(buf);
+                        }
+                        Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
+                            hit_eof = true;
+                            break;
+                        }
+                        Err(e) => {
+                            read_err = Some(e);
+                            break;
+                        }
+                    }
+                }
+            }
         }
-        let frames = frames_res.with_context(|| {
-            format!(
-                "Failed reading raw video frames from {}",
-                self.path.display()
-            )
-        })?;
+
+        if hit_eof || read_err.is_some() || frames.is_empty() {
+            // Reap the decoder cleanly so we inspect stderr/exit status on failure.
+            if let Some(mut dec) = stream_guard.take() {
+                dec.reader.take();
+                let status = dec.child.take().and_then(|mut c| c.wait().ok());
+                let stderr_msg = dec
+                    .stderr_thread
+                    .take()
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
+                if let Some(e) = read_err {
+                    return Err(e).with_context(|| {
+                        format!(
+                            "Failed reading raw video frames from {}: {}",
+                            self.path.display(),
+                            stderr_msg
+                        )
+                    });
+                }
+                if frames.is_empty() {
+                    if let Some(st) = status
+                        && !st.success()
+                    {
+                        return Err(anyhow!(
+                            "ffmpeg video window decode failed on {}: {}",
+                            self.path.display(),
+                            stderr_msg
+                        ));
+                    }
+                    return Err(anyhow!(
+                        "Decoded 0 video frames from {} starting at frame {}",
+                        self.path.display(),
+                        start
+                    ));
+                }
+            }
+        }
+
         if frames.is_empty() {
             return Err(anyhow!(
                 "Decoded 0 video frames from {} starting at frame {}",
@@ -700,14 +801,32 @@ fn collect_layer_assets(
     Ok(())
 }
 
-fn parse_fps_rational(s: &str) -> f32 {
-    if let Some((num, den)) = s.split_once('/') {
-        let n: f32 = num.parse().unwrap_or(30.0);
-        let d: f32 = den.parse().unwrap_or(1.0);
-        if d > 0.0 { n / d } else { 30.0 }
+fn parse_fps_rational_opt(s: &str) -> Option<f32> {
+    let val = if let Some((num, den)) = s.split_once('/') {
+        let n: f32 = num.parse().ok()?;
+        let d: f32 = den.parse().ok()?;
+        if d > 0.0 { n / d } else { return None }
     } else {
-        s.parse().unwrap_or(30.0)
+        s.parse().ok()?
+    };
+    if val.is_finite() && val > 0.0 {
+        Some(val)
+    } else {
+        None
     }
+}
+
+fn pix_fmt_has_alpha(pix_fmt: &str) -> bool {
+    let f = pix_fmt.to_ascii_lowercase();
+    f.starts_with("yuva")
+        || f.starts_with("rgba")
+        || f.starts_with("bgra")
+        || f.starts_with("argb")
+        || f.starts_with("abgr")
+        || f.starts_with("gbrap")
+        || f.starts_with("ya")
+        || f.starts_with("ayuv")
+        || f == "pal8"
 }
 
 fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset> {
@@ -716,7 +835,7 @@ fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset>
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,width,height,r_frame_rate,avg_frame_rate,nb_frames,duration",
+            "stream=codec_type,width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_frames,duration",
             "-show_entries",
             "format=duration",
             "-of",
@@ -743,6 +862,7 @@ fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset>
     let mut height = 0u32;
     let mut fps = 30.0f32;
     let mut has_audio = false;
+    let mut has_alpha = false;
     let mut has_video = false;
     let mut nb_frames: Option<usize> = None;
     let mut duration: Option<f64> = None;
@@ -752,11 +872,14 @@ fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset>
             Some("video") if !has_video => {
                 width = st["width"].as_u64().unwrap_or(0) as u32;
                 height = st["height"].as_u64().unwrap_or(0) as u32;
+                has_alpha = st["pix_fmt"]
+                    .as_str()
+                    .map(pix_fmt_has_alpha)
+                    .unwrap_or(false);
                 fps = st["r_frame_rate"]
                     .as_str()
-                    .or_else(|| st["avg_frame_rate"].as_str())
-                    .map(parse_fps_rational)
-                    .filter(|f| f.is_finite() && *f > 0.0)
+                    .and_then(parse_fps_rational_opt)
+                    .or_else(|| st["avg_frame_rate"].as_str().and_then(parse_fps_rational_opt))
                     .unwrap_or(30.0);
                 nb_frames = st["nb_frames"]
                     .as_str()
@@ -801,11 +924,14 @@ fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset>
         height,
         fps,
         has_audio,
+        has_alpha,
         path: path.to_path_buf(),
         frame_count,
         cache_capacity,
         backend: VideoBackend::File,
         cache: Mutex::new(FrameCache::default()),
+        decode_lock: Mutex::new(()),
+        stream: Mutex::new(None),
     })
 }
 
