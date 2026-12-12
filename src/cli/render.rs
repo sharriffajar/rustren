@@ -472,9 +472,9 @@ pub fn render_scene_to_file_with_budget(
             let tmp_png =
                 cache_dir.join(format!("direct_overlay_{}_{}.png", std::process::id(), stamp));
             img.save(&tmp_png)?;
-            plan.encoder_spec.static_overlay_png = Some(tmp_png);
+            plan.encoder_spec.static_overlay_png = Some(tmp_png.clone());
 
-            let pipe = FfmpegPipe::spawn_direct_overlay(
+            let pipe = match FfmpegPipe::spawn_direct_overlay(
                 scene.canvas.width,
                 scene.canvas.height,
                 scene.canvas.fps,
@@ -484,7 +484,15 @@ pub fn render_scene_to_file_with_budget(
                 output,
                 crf,
                 preset,
-            )?;
+            ) {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp_png);
+                    renderer::clear_render_caches();
+                    renderer::clear_extra_render_caches();
+                    return Err(e);
+                }
+            };
             let res = pipe.finish();
             renderer::clear_render_caches();
             renderer::clear_extra_render_caches();

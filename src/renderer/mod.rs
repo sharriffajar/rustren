@@ -64,10 +64,23 @@ pub fn clear_extra_render_caches() {
 /// Fast SIMD-accelerated BT.601 planar YUV420p conversion (bit-identical to
 /// `yuv::rgba_to_yuv420p_into`). Uses AVX2 on x86_64 when available.
 pub(crate) fn rgba_to_yuv420p_fast(rgba: &[u8], width: u32, height: u32, out: &mut Vec<u8>) {
+    let needed = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+        .expect("RGBA dimensions overflow usize");
+    assert!(
+        rgba.len() >= needed,
+        "RGBA buffer too short for {}x{}: {} < {}",
+        width,
+        height,
+        rgba.len(),
+        needed
+    );
     #[cfg(target_arch = "x86_64")]
     {
         if std::arch::is_x86_feature_detected!("avx2") && width >= 8 && height >= 2 {
-            // SAFETY: AVX2 support verified at runtime via `is_x86_feature_detected!`.
+            // SAFETY: AVX2 support verified at runtime via `is_x86_feature_detected!`,
+            // and `rgba.len() >= width * height * 4` was checked above.
             unsafe {
                 rgba_to_yuv420p_avx2(rgba, width, height, out);
             }
@@ -378,6 +391,7 @@ fn shift_layer_coords(layer: &Layer, dx: f32, dy: f32) -> Layer {
     if dx.abs() < 1e-6 && dy.abs() < 1e-6 {
         return shifted;
     }
+    let is_circle = matches!(shifted.kind, LayerKind::Circle { .. });
     match &mut shifted.kind {
         LayerKind::Rect { x, y, .. } | LayerKind::Text { x, y, .. } => {
             *x -= dx;
@@ -390,9 +404,12 @@ fn shift_layer_coords(layer: &Layer, dx: f32, dy: f32) -> Layer {
         _ => {}
     }
     for a in &mut shifted.animations {
-        let delta = match a.property {
-            AnimProperty::X | AnimProperty::Cx => Some(dx),
-            AnimProperty::Y | AnimProperty::Cy => Some(dy),
+        // For `Circle`, `AnimProperty::X`/`Y` are additive offsets on top of `(cx, cy)`,
+        // so only `Cx`/`Cy` are absolute positions to shift (shifting `X`/`Y` too would
+        // double-subtract `dx`/`dy`).
+        let delta = match (is_circle, a.property) {
+            (true, AnimProperty::Cx) | (false, AnimProperty::X | AnimProperty::Cx) => Some(dx),
+            (true, AnimProperty::Cy) | (false, AnimProperty::Y | AnimProperty::Cy) => Some(dy),
             _ => None,
         };
         if let Some(d) = delta {
@@ -449,6 +466,7 @@ fn conservative_overlay_layer_bbox(
                 | AnimProperty::ScaleY
                 | AnimProperty::RotateX
                 | AnimProperty::RotateY
+                | AnimProperty::RotateZ
                 | AnimProperty::Perspective
         )
     }) {
@@ -504,9 +522,17 @@ fn conservative_overlay_layer_bbox(
             }
             let (cx_min, cx_max) = prop_bounds(layer, AnimProperty::Cx, *cx)?;
             let (cy_min, cy_max) = prop_bounds(layer, AnimProperty::Cy, *cy)?;
+            // `Circle` applies `AnimProperty::X`/`Y` as additive offsets on top of `(cx, cy)`.
+            let (ox_min, ox_max) = prop_bounds(layer, AnimProperty::X, 0.0)?;
+            let (oy_min, oy_max) = prop_bounds(layer, AnimProperty::Y, 0.0)?;
             let (_, r_max) = prop_bounds(layer, AnimProperty::R, *r)?;
             let rad = r_max.max(0.0) + border_width.max(0.0);
-            (cx_min - rad, cy_min - rad, cx_max + rad, cy_max + rad)
+            (
+                cx_min + ox_min - rad,
+                cy_min + oy_min - rad,
+                cx_max + ox_max + rad,
+                cy_max + oy_max + rad,
+            )
         }
         LayerKind::Text {
             x,
@@ -605,9 +631,18 @@ fn is_overlay_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
         | LayerKind::Text {
             dynamic: Some(_), ..
         } => false,
-        LayerKind::Container { children, .. } => children
-            .iter()
-            .all(|c| is_overlay_layer_fully_static(c, scene_duration)),
+        LayerKind::Container {
+            children,
+            timeline,
+            stagger_secs,
+            ..
+        } => {
+            *stagger_secs <= 0.0
+                && *timeline != crate::schema::TimelineMode::Series
+                && children
+                    .iter()
+                    .all(|c| is_overlay_layer_fully_static(c, scene_duration))
+        }
         _ => true,
     }
 }
@@ -988,6 +1023,9 @@ fn compute_region_signature(layers: &[Layer], time_sec: f32, dur: f32) -> Option
         }
         fnv1a_feed_u64(&mut h, &(idx as u32).to_le_bytes());
         for a in &l.animations {
+            if a.expr.is_some() {
+                return None;
+            }
             fnv1a_feed_u64(&mut h, &[a.property as u8]);
             if matches!(a.property, AnimProperty::Color | AnimProperty::BorderColor) {
                 if let Some(col) = eval_color_property(&l.animations, a.property, time_sec, None) {
@@ -2106,5 +2144,185 @@ mod perf_unit_tests {
         assert!(detect_direct_overlay_plan(&scene, &assets, 300).is_none());
 
         let _ = std::fs::remove_file(tmp_vid);
+    }
+
+    #[test]
+    #[should_panic(expected = "RGBA buffer too short")]
+    fn test_rgba_to_yuv420p_fast_rejects_short_buffer_safely() {
+        let short = vec![0u8; 16];
+        let mut out = Vec::new();
+        rgba_to_yuv420p_fast(&short, 16, 4, &mut out);
+    }
+
+    #[test]
+    fn test_circle_additive_xy_bounds_and_single_shift() {
+        let tmp_vid = std::env::temp_dir().join(format!(
+            "rustren_test_circle_xy_{}.mp4",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_vid, b"dummy").unwrap();
+
+        let scene_json = serde_json::json!({
+            "schema_version": "1.2",
+            "canvas": { "width": 1080, "height": 1920, "fps": 30, "duration_secs": 4.0, "background": "#000000" },
+            "layers": [
+                { "type": "video", "start_sec": 0.0, "end_sec": 4.0, "x": 0, "y": 0, "width": 1080, "height": 1920, "src": "bg.mp4", "muted": true },
+                {
+                    "type": "circle",
+                    "start_sec": 0.0,
+                    "end_sec": 4.0,
+                    "cx": 200,
+                    "cy": 300,
+                    "r": 40,
+                    "color": "#ffd166",
+                    "animations": [
+                        { "property": "x", "from": 0, "to": 150, "start_sec": 0.0, "end_sec": 4.0 },
+                        { "property": "y", "from": -20, "to": 60, "start_sec": 0.0, "end_sec": 4.0 }
+                    ]
+                }
+            ]
+        });
+        let scene: Scene = serde_json::from_value(scene_json).unwrap();
+        let mut assets = AssetStore {
+            fonts: Vec::new(),
+            images: std::collections::HashMap::new(),
+            svgs: std::collections::HashMap::new(),
+            lotties: std::collections::HashMap::new(),
+            videos: std::collections::HashMap::new(),
+            audio_paths: Vec::new(),
+            audio_envelopes: std::collections::HashMap::new(),
+            captions: std::collections::HashMap::new(),
+            #[cfg(feature = "exp-3d")]
+            mesh3d: std::collections::HashMap::new(),
+        };
+        assets.videos.insert(
+            "bg.mp4".to_string(),
+            crate::assets::VideoAsset::from_frames(
+                540,
+                960,
+                20.0,
+                false,
+                vec![vec![0u8; 4]],
+                tmp_vid.clone(),
+            ),
+        );
+
+        let plan = detect_direct_overlay_plan(&scene, &assets, 120).expect("should qualify");
+        assert_eq!(plan.regions.len(), 1);
+        let r = &plan.regions[0];
+        // Max x reaches cx + 150 + r = 390, min y reaches cy - 20 - r = 240, max y reaches cy + 60 + r = 400.
+        assert!(r.spec.dst_x <= 160, "dst_x={}", r.spec.dst_x);
+        assert!(r.spec.dst_x + r.spec.width >= 390, "right edge={}", r.spec.dst_x + r.spec.width);
+        assert!(r.spec.dst_y <= 240, "dst_y={}", r.spec.dst_y);
+        assert!(r.spec.dst_y + r.spec.height >= 400, "bottom edge={}", r.spec.dst_y + r.spec.height);
+
+        // Verify Circle's cx/cy shifted once, while additive X/Y animation values stayed untouched!
+        let shifted = &r.layers[0];
+        match shifted.kind {
+            LayerKind::Circle { cx, cy, .. } => {
+                assert!((cx - (200.0 - r.spec.dst_x as f32)).abs() < 1e-4);
+                assert!((cy - (300.0 - r.spec.dst_y as f32)).abs() < 1e-4);
+            }
+            _ => panic!("expected circle"),
+        }
+        assert_eq!(shifted.animations[0].from, AnimValue::Number(0.0));
+        assert_eq!(shifted.animations[0].to, AnimValue::Number(150.0));
+        assert_eq!(shifted.animations[1].from, AnimValue::Number(-20.0));
+        assert_eq!(shifted.animations[1].to, AnimValue::Number(60.0));
+
+        let _ = std::fs::remove_file(tmp_vid);
+    }
+
+    #[test]
+    fn test_expr_overlay_not_cached_and_staggered_or_series_container_not_static() {
+        let expr_layer: Layer = serde_json::from_value(serde_json::json!({
+            "type": "rect",
+            "start_sec": 0.0,
+            "end_sec": 5.0,
+            "x": 10,
+            "y": 10,
+            "width": 100,
+            "height": 20,
+            "color": "#ffffff",
+            "animations": [{ "property": "opacity", "expr": "0.5 + 0.5 * sin(t)", "start_sec": 0.0, "end_sec": 5.0 }]
+        }))
+        .unwrap();
+        assert!(
+            compute_region_signature(&[expr_layer], 1.0, 5.0).is_none(),
+            "expr animations must bypass region signature cache"
+        );
+
+        let staggered: Layer = serde_json::from_value(serde_json::json!({
+            "type": "container",
+            "start_sec": 0.0,
+            "end_sec": 5.0,
+            "timeline": "local",
+            "stagger_secs": 0.5,
+            "children": [
+                { "type": "rect", "start_sec": 0.0, "end_sec": 5.0, "x": 0, "y": 0, "width": 50, "height": 50, "color": "#fff" }
+            ]
+        }))
+        .unwrap();
+        assert!(!is_overlay_layer_fully_static(&staggered, 5.0));
+
+        let series: Layer = serde_json::from_value(serde_json::json!({
+            "type": "container",
+            "start_sec": 0.0,
+            "end_sec": 5.0,
+            "timeline": "series",
+            "children": [
+                { "type": "rect", "start_sec": 0.0, "end_sec": 5.0, "x": 0, "y": 0, "width": 50, "height": 50, "color": "#fff" }
+            ]
+        }))
+        .unwrap();
+        assert!(!is_overlay_layer_fully_static(&series, 5.0));
+    }
+
+    #[test]
+    fn test_video_with_animated_skew_or_3d_tilt_never_skips_bg_clear() {
+        let video_layer: Layer = serde_json::from_value(serde_json::json!({
+            "type": "video",
+            "start_sec": 0.0,
+            "end_sec": 5.0,
+            "x": 0,
+            "y": 0,
+            "width": 1080,
+            "height": 1920,
+            "src": "bg.mp4",
+            "animations": [
+                { "property": "skew_x", "from": 0.0, "to": 25.0, "start_sec": 0.0, "end_sec": 5.0 }
+            ]
+        }))
+        .unwrap();
+        let mut assets = AssetStore {
+            fonts: Vec::new(),
+            images: std::collections::HashMap::new(),
+            svgs: std::collections::HashMap::new(),
+            lotties: std::collections::HashMap::new(),
+            videos: std::collections::HashMap::new(),
+            audio_paths: Vec::new(),
+            audio_envelopes: std::collections::HashMap::new(),
+            captions: std::collections::HashMap::new(),
+            #[cfg(feature = "exp-3d")]
+            mesh3d: std::collections::HashMap::new(),
+        };
+        assets.videos.insert(
+            "bg.mp4".to_string(),
+            crate::assets::VideoAsset::from_frames(
+                1080,
+                1920,
+                30.0,
+                false,
+                vec![vec![0u8; 4]],
+                std::path::PathBuf::from("bg.mp4"),
+            ),
+        );
+        assert!(!media::layer_overwrites_full_canvas_opaquely(
+            &video_layer,
+            &assets,
+            2.5,
+            1080,
+            1920
+        ));
     }
 }

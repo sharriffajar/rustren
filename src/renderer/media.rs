@@ -183,6 +183,16 @@ pub(super) fn layer_overwrites_full_canvas_opaquely(
         || layer.rotate_y.abs() > 1e-4
         || layer.skew_x.abs() > 1e-4
         || layer.skew_y.abs() > 1e-4
+        || layer.animations.iter().any(|a| {
+            matches!(
+                a.property,
+                AnimProperty::RotateX
+                    | AnimProperty::RotateY
+                    | AnimProperty::RotateZ
+                    | AnimProperty::SkewX
+                    | AnimProperty::SkewY
+            )
+        })
     {
         return false;
     }
@@ -206,12 +216,7 @@ pub(super) fn layer_overwrites_full_canvas_opaquely(
                 || layer.animations.iter().any(|a| {
                     matches!(
                         a.property,
-                        AnimProperty::PathProgress
-                            | AnimProperty::StrokeDashoffset
-                            | AnimProperty::RotateX
-                            | AnimProperty::RotateY
-                            | AnimProperty::SkewX
-                            | AnimProperty::SkewY
+                        AnimProperty::PathProgress | AnimProperty::StrokeDashoffset
                     )
                 })
             {
