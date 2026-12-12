@@ -9,7 +9,7 @@ use anyhow::Result;
 use std::fs;
 use std::path::Path;
 
-use crate::lint;
+use crate::{capabilities, compilers, lint, schema::Scene};
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ErrorFormat {
@@ -18,15 +18,9 @@ pub enum ErrorFormat {
     Json,
 }
 
-pub(crate) fn emit_validate_error(format: &ErrorFormat, message: &str) -> Result<()> {
-    emit_error(format, "invalid_scene", message)
-}
-
 pub(crate) fn emit_error(format: &ErrorFormat, code: &str, message: &str) -> Result<()> {
     match format {
         ErrorFormat::Json => {
-            // Shared envelope for every command: `ok` for render/snapshot/diff
-            // style consumers, `valid` for the validate contract.
             let payload = serde_json::json!({
                 "ok": false,
                 "valid": false,
@@ -39,9 +33,7 @@ pub(crate) fn emit_error(format: &ErrorFormat, code: &str, message: &str) -> Res
     Ok(())
 }
 
-/// Report a command failure and terminate with the requested exit code.
-/// Errors that describe the scene use exit 2 (same as `validate`); I/O and
-/// render-runtime failures use exit 1 so agents can tell them apart.
+/// Report a command failure and terminate with `exit` (2 = invalid scene, 1 = runtime/IO).
 pub(crate) fn fail(error_format: &ErrorFormat, code: &str, message: &str, exit: i32) -> ! {
     let _ = emit_error(error_format, code, message);
     std::process::exit(exit);
@@ -51,26 +43,16 @@ pub(crate) fn is_json_input(input: &Path) -> bool {
     input
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("json"))
-        .unwrap_or(false)
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
 }
 
-/// Fail early, in the requested format, when the input file does not exist.
-/// I/O problems are exit 1 (runtime failure), not exit 2 (invalid scene).
 pub(crate) fn require_input(input: &Path, error_format: &ErrorFormat) {
     if !input.exists() {
-        fail(
-            error_format,
-            "input_error",
-            &format!("input file not found: {}", input.display()),
-            1,
-        );
+        fail(error_format, "input_error", &format!("input file not found: {}", input.display()), 1);
     }
 }
 
-/// JSON-only unknown-field gate, shared by `validate`, `render`, `snapshot`,
-/// `layout` and `diff`. Unknown fields are a hard error so a misspelled field
-/// cannot be silently ignored by a render that already passed compilation.
+/// JSON-only unknown-field gate, shared by `validate`, `render`, `snapshot`, `layout`, `diff`, `gate`.
 pub(crate) fn check_json_unknown_fields(input: &Path, error_format: &ErrorFormat) {
     if !is_json_input(input) {
         return;
@@ -78,31 +60,45 @@ pub(crate) fn check_json_unknown_fields(input: &Path, error_format: &ErrorFormat
     require_input(input, error_format);
     let raw = match fs::read_to_string(input) {
         Ok(raw) => raw,
-        Err(e) => fail(
-            error_format,
-            "input_error",
-            &format!("Failed to read input: {}: {}", input.display(), e),
-            1,
-        ),
+        Err(e) => fail(error_format, "input_error", &format!("Failed to read input: {}: {e}", input.display()), 1),
     };
     if let Err(e) = lint::validate_no_unknown_fields(&raw) {
-        let message = gate_error_message(input, &e);
-        fail(error_format, "invalid_scene", &message, 2);
+        fail(error_format, "invalid_scene", &gate_error_message(input, &e), 2);
     }
 }
 
-/// Turn a gate failure into a single-line message. JSON syntax errors get a
-/// usable line/column; serde reports column 0 at EOF, so clamp it to 1.
+/// Detect compiler, compile scene, apply optional composition profile, and validate capabilities.
+pub(crate) fn compile_and_validate(
+    input: &Path,
+    composition: Option<&str>,
+    error_format: &ErrorFormat,
+) -> (Scene, &'static str) {
+    let compiler = match compilers::detect(input) {
+        Ok(c) => c,
+        Err(e) => fail(error_format, "unsupported_format", &format!("{e:#}"), 2),
+    };
+    let mut compiled = match compiler.compile(input) {
+        Ok(c) => c,
+        Err(e) => fail(error_format, "invalid_scene", &format!("{e:#}"), 2),
+    };
+    let scene = compiled.as_static_mut();
+    if let Some(name) = composition
+        && let Err(e) = scene.apply_profile(name)
+    {
+        fail(error_format, "invalid_scene", &format!("{e:#}"), 2);
+    }
+    if let Err(e) = capabilities::validate_scene_capabilities(scene) {
+        fail(error_format, "invalid_scene", &format!("{e:#}"), 2);
+    }
+    (scene.clone(), compiler.format_name())
+}
+
+/// Turn a gate failure into a single-line message with deduplicated line/column for JSON syntax errors.
 pub(crate) fn gate_error_message(input: &Path, e: &anyhow::Error) -> String {
     match e.downcast_ref::<serde_json::Error>() {
         Some(syntax) => {
-            // serde's Display repeats the position; keep the message once.
-            let detail = syntax
-                .to_string()
-                .split(" at line ")
-                .next()
-                .unwrap_or("")
-                .to_string();
+            let detail = syntax.to_string();
+            let detail = detail.split(" at line ").next().unwrap_or("");
             format!(
                 "JSON syntax error in {:?} (line {}, column {}): {}",
                 input,

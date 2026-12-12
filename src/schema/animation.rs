@@ -1,25 +1,20 @@
 use serde::Deserialize;
 
+use super::{def_fns, default_one};
+
+def_fns! {
+    fn default_spring_stiffness() -> f32 = 120.0;
+    fn default_spring_damping() -> f32 = 14.0;
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 pub struct SpringConfig {
     #[serde(default = "default_spring_stiffness")]
     pub stiffness: f32,
     #[serde(default = "default_spring_damping")]
     pub damping: f32,
-    #[serde(default = "default_spring_mass")]
+    #[serde(default = "default_one")]
     pub mass: f32,
-}
-
-fn default_spring_stiffness() -> f32 {
-    120.0
-}
-
-fn default_spring_damping() -> f32 {
-    14.0
-}
-
-fn default_spring_mass() -> f32 {
-    1.0
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -42,6 +37,12 @@ pub enum AnimValue {
     Color(String),
 }
 
+impl Default for AnimValue {
+    fn default() -> Self {
+        Self::Number(0.0)
+    }
+}
+
 impl From<f32> for AnimValue {
     fn from(v: f32) -> Self {
         Self::Number(v)
@@ -58,18 +59,14 @@ pub struct Keyframe {
     pub bezier: Option<[f32; 4]>,
 }
 
-fn default_anim_zero() -> AnimValue {
-    AnimValue::Number(0.0)
-}
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct Animation {
     pub property: AnimProperty,
     #[serde(default)]
     pub expr: Option<String>,
-    #[serde(default = "default_anim_zero")]
+    #[serde(default)]
     pub from: AnimValue,
-    #[serde(default = "default_anim_zero")]
+    #[serde(default)]
     pub to: AnimValue,
     #[serde(default)]
     pub start_sec: f32,
@@ -89,37 +86,38 @@ pub struct Animation {
     pub yoyo: bool,
 }
 
-/// Canonical snake_case names for every [`AnimProperty`] variant, using the
-/// same spelling the serializer emits. Used to keep `schema.json` in sync.
-#[allow(dead_code)]
+impl Animation {
+    pub(crate) fn simple(
+        property: AnimProperty,
+        from: f32,
+        to: f32,
+        start_sec: f32,
+        end_sec: f32,
+        easing: Easing,
+    ) -> Self {
+        Self {
+            property,
+            expr: None,
+            from: AnimValue::Number(from),
+            to: AnimValue::Number(to),
+            start_sec,
+            end_sec,
+            keyframes: Vec::new(),
+            easing,
+            bezier: None,
+            spring: None,
+            repeat: None,
+            yoyo: false,
+        }
+    }
+}
+
+/// Canonical snake_case names for every [`AnimProperty`] variant (verified against `schema.json`).
+#[cfg(test)]
 pub const ANIM_PROPERTY_NAMES: &[&str] = &[
-    "volume",
-    "x",
-    "y",
-    "width",
-    "height",
-    "opacity",
-    "scale",
-    "scale_x",
-    "scale_y",
-    "focal_x",
-    "focal_y",
-    "rotation",
-    "skew_x",
-    "skew_y",
-    "rotate_x",
-    "rotate_y",
-    "rotate_z",
-    "perspective",
-    "z_index",
-    "cx",
-    "cy",
-    "r",
-    "radius",
-    "color",
-    "border_color",
-    "path_progress",
-    "progress",
+    "volume", "x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x",
+    "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "rotate_z", "perspective",
+    "z_index", "cx", "cy", "r", "radius", "color", "border_color", "path_progress", "progress",
     "stroke_dashoffset",
 ];
 

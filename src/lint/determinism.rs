@@ -1,9 +1,15 @@
+use std::path::Path;
+
 use super::LintWarning;
-use crate::schema::{Layer, LayerKind, Scene};
+use crate::schema::{Layer, LayerKind, RepeatMode, RepeatSpec, Scene};
+
+fn is_remote(src: &str) -> bool {
+    src.starts_with("http://") || src.starts_with("https://")
+}
 
 /// Flag scene patterns that can hurt cross-machine determinism (network assets,
 /// system font fallbacks, or infinite repeat cycles).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn collect_determinism_warnings(scene: &Scene) -> Vec<String> {
     collect_determinism_warnings_structured(scene)
         .into_iter()
@@ -11,32 +17,28 @@ pub fn collect_determinism_warnings(scene: &Scene) -> Vec<String> {
         .collect()
 }
 
-/// Structured variant of [`collect_determinism_warnings`].
+/// Structured variant of determinism checks.
 pub fn collect_determinism_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
     let mut out = Vec::new();
     let mut has_text = false;
     for (i, audio) in scene.audio.iter().enumerate() {
-        if audio.src.starts_with("http://") || audio.src.starts_with("https://") {
-            let path = format!("audio[{i}]");
-            out.push(LintWarning {
-                code: "determinism_remote_url",
-                path,
-                message: format!("determinism: audio[{i}] uses remote URL '{}'", audio.src),
-                fix: Some("use a local asset path for deterministic renders".to_string()),
-                affected_paths: Vec::new(),
-            });
+        if is_remote(&audio.src) {
+            out.push(LintWarning::new(
+                "determinism_remote_url",
+                format!("audio[{i}]"),
+                format!("determinism: audio[{i}] uses remote URL '{}'", audio.src),
+                Some("use a local asset path for deterministic renders".to_string()),
+            ));
         }
     }
     collect_layer_determinism(&scene.layers, "layers", &mut has_text, &mut out);
     if has_text && scene.fonts.is_empty() {
-        out.push(LintWarning {
-            code: "determinism_system_fonts",
-            path: "fonts".to_string(),
-            message: "determinism: fonts[] is empty; text rendering relies on host system fonts"
-                .to_string(),
-            fix: Some("bundle the fonts used by text layers in fonts[]".to_string()),
-            affected_paths: Vec::new(),
-        });
+        out.push(LintWarning::new(
+            "determinism_system_fonts",
+            "fonts",
+            "determinism: fonts[] is empty; text rendering relies on host system fonts",
+            Some("bundle the fonts used by text layers in fonts[]".to_string()),
+        ));
     }
     out
 }
@@ -50,39 +52,30 @@ fn collect_layer_determinism(
     for (i, layer) in layers.iter().enumerate() {
         let path = format!("{prefix}[{i}]");
         for (ai, anim) in layer.animations.iter().enumerate() {
-            if matches!(
-                anim.repeat,
-                Some(crate::schema::RepeatSpec::Mode(
-                    crate::schema::RepeatMode::Infinite
-                ))
-            ) {
-                out.push(LintWarning {
-                    code: "determinism_infinite_repeat",
-                    path: format!("{path}.animations[{ai}]"),
-                    message: format!(
+            if matches!(anim.repeat, Some(RepeatSpec::Mode(RepeatMode::Infinite))) {
+                out.push(LintWarning::new(
+                    "determinism_infinite_repeat",
+                    format!("{path}.animations[{ai}]"),
+                    format!(
                         "determinism: {path}.animations[{ai}] uses repeat='infinite' (unbounded cycle)"
                     ),
-                    fix: Some("use a finite repeat count for deterministic output".to_string()),
-                    affected_paths: Vec::new(),
-                });
+                    Some("use a finite repeat count for deterministic output".to_string()),
+                ));
             }
         }
         match &layer.kind {
-            LayerKind::Text { .. } => {
-                *has_text = true;
-            }
+            LayerKind::Text { .. } => *has_text = true,
             LayerKind::Image { src, .. }
             | LayerKind::Video { src, .. }
-            | LayerKind::Svg { src, .. } => {
-                if src.starts_with("http://") || src.starts_with("https://") {
-                    out.push(LintWarning {
-                        code: "determinism_remote_url",
-                        path: path.clone(),
-                        message: format!("determinism: {path} uses remote URL '{src}'"),
-                        fix: Some("use a local asset path for deterministic renders".to_string()),
-                        affected_paths: Vec::new(),
-                    });
-                }
+            | LayerKind::Svg { src, .. }
+                if is_remote(src) =>
+            {
+                out.push(LintWarning::new(
+                    "determinism_remote_url",
+                    path.clone(),
+                    format!("determinism: {path} uses remote URL '{src}'"),
+                    Some("use a local asset path for deterministic renders".to_string()),
+                ));
             }
             LayerKind::Container { children, .. } => {
                 collect_layer_determinism(children, &format!("{path}.children"), has_text, out);
@@ -92,40 +85,38 @@ fn collect_layer_determinism(
     }
 }
 
+fn check_asset_exists(
+    src: &str,
+    path: String,
+    kind: &str,
+    field_label: &str,
+    base_dir: Option<&Path>,
+    out: &mut Vec<LintWarning>,
+) {
+    if src.trim().is_empty() || is_remote(src) || src.trim_start().starts_with('<') {
+        return;
+    }
+    let resolved = crate::assets::resolve_local_asset(src, base_dir);
+    if !resolved.exists() {
+        out.push(LintWarning::new(
+            "missing_asset",
+            path,
+            format!("{kind} not found: {}", resolved.display()),
+            Some(format!(
+                "create the file or fix the {field_label} path for {src}"
+            )),
+        ));
+    }
+}
+
 /// Check that local (non-URL) assets referenced by the scene exist on disk.
-/// Remote URLs are left to the render-time download path and are only flagged
-/// by [`collect_determinism_warnings_structured`].
-pub fn check_local_assets(scene: &Scene, base_dir: Option<&std::path::Path>) -> Vec<LintWarning> {
-    fn resolve(src: &str, base_dir: Option<&std::path::Path>) -> std::path::PathBuf {
-        crate::assets::resolve_local_asset(src, base_dir)
-    }
-    fn is_remote(src: &str) -> bool {
-        src.starts_with("http://") || src.starts_with("https://")
-    }
-
+pub fn check_local_assets(scene: &Scene, base_dir: Option<&Path>) -> Vec<LintWarning> {
     let mut out = Vec::new();
-
-    let check = |src: &str, path: String, kind: &'static str, out: &mut Vec<LintWarning>| {
-        if src.trim().is_empty() || is_remote(src) || src.trim_start().starts_with('<') {
-            return;
-        }
-        let resolved = resolve(src, base_dir);
-        if !resolved.exists() {
-            out.push(LintWarning {
-                code: "missing_asset",
-                path,
-                message: format!("{kind} not found: {}", resolved.display()),
-                fix: Some(format!("create the file or fix the src path for {src}")),
-                affected_paths: Vec::new(),
-            });
-        }
-    };
-
     for (i, font) in scene.fonts.iter().enumerate() {
-        check(font, format!("fonts[{i}]"), "font file", &mut out);
+        check_asset_exists(font, format!("fonts[{i}]"), "font file", "src", base_dir, &mut out);
     }
     for (i, audio) in scene.audio.iter().enumerate() {
-        check(&audio.src, format!("audio[{i}]"), "audio file", &mut out);
+        check_asset_exists(&audio.src, format!("audio[{i}]"), "audio file", "src", base_dir, &mut out);
     }
     check_layer_assets(&scene.layers, "layers", base_dir, &mut out);
     out
@@ -134,74 +125,32 @@ pub fn check_local_assets(scene: &Scene, base_dir: Option<&std::path::Path>) -> 
 fn check_layer_assets(
     layers: &[Layer],
     prefix: &str,
-    base_dir: Option<&std::path::Path>,
+    base_dir: Option<&Path>,
     out: &mut Vec<LintWarning>,
 ) {
-    fn resolve(src: &str, base_dir: Option<&std::path::Path>) -> std::path::PathBuf {
-        crate::assets::resolve_local_asset(src, base_dir)
-    }
-    fn is_remote(src: &str) -> bool {
-        src.starts_with("http://") || src.starts_with("https://")
-    }
-
     for (i, layer) in layers.iter().enumerate() {
         let path = format!("{prefix}[{i}]");
-        let (src, kind): (Option<&str>, &'static str) = match &layer.kind {
-            LayerKind::Image { src, .. } => (Some(src), "image"),
-            LayerKind::Svg { src, .. } => (Some(src), "svg"),
-            LayerKind::Video { src, .. } => (Some(src), "video"),
-            LayerKind::Lottie { src, .. } => (Some(src), "lottie"),
-            LayerKind::Caption { src: Some(src), .. } => (Some(src), "caption"),
-            LayerKind::Waveform {
-                audio_src: Some(src),
-                ..
-            } => (Some(src), "waveform audio"),
+        let asset = match &layer.kind {
+            LayerKind::Image { src, .. } => Some((src.as_str(), "image")),
+            LayerKind::Svg { src, .. } => Some((src.as_str(), "svg")),
+            LayerKind::Video { src, .. } => Some((src.as_str(), "video")),
+            LayerKind::Lottie { src, .. } => Some((src.as_str(), "lottie")),
+            LayerKind::Caption { src: Some(src), .. } => Some((src.as_str(), "caption")),
+            LayerKind::Waveform { audio_src: Some(src), .. } => Some((src.as_str(), "waveform audio")),
             #[cfg(feature = "exp-3d")]
-            LayerKind::Mesh3d { src: Some(src), .. } => (Some(src), "3D model"),
+            LayerKind::Mesh3d { src: Some(src), .. } => Some((src.as_str(), "3D model")),
             LayerKind::Container { children, .. } => {
                 check_layer_assets(children, &format!("{path}.children"), base_dir, out);
-                (None, "")
+                None
             }
-            _ => (None, ""),
+            _ => None,
         };
-        if let Some(src) = src
-            && !src.trim().is_empty()
-            && !is_remote(src)
-            && !src.trim_start().starts_with('<')
-        {
-            let resolved = resolve(src, base_dir);
-            if !resolved.exists() {
-                out.push(LintWarning {
-                    code: "missing_asset",
-                    path: path.clone(),
-                    message: format!("{kind} not found: {}", resolved.display()),
-                    fix: Some(format!("create the file or fix the src path for {src}")),
-                    affected_paths: Vec::new(),
-                });
-            }
+        if let Some((src, kind)) = asset {
+            check_asset_exists(src, path.clone(), kind, "src", base_dir, out);
         }
-
-        // `Mesh3d.texture` is a second, independent asset on the same layer.
         #[cfg(feature = "exp-3d")]
-        if let LayerKind::Mesh3d {
-            texture: Some(texture),
-            ..
-        } = &layer.kind
-            && !texture.trim().is_empty()
-            && !is_remote(texture)
-        {
-            let resolved = resolve(texture, base_dir);
-            if !resolved.exists() {
-                out.push(LintWarning {
-                    code: "missing_asset",
-                    path: path.clone(),
-                    message: format!("mesh texture not found: {}", resolved.display()),
-                    fix: Some(format!(
-                        "create the file or fix the texture path for {texture}"
-                    )),
-                    affected_paths: Vec::new(),
-                });
-            }
+        if let LayerKind::Mesh3d { texture: Some(texture), .. } = &layer.kind {
+            check_asset_exists(texture, path, "mesh texture", "texture", base_dir, out);
         }
     }
 }

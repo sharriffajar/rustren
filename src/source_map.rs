@@ -1,33 +1,19 @@
-//! Source diagnostics for HTML scenes.
-//!
-//! HTML parsing goes through `scraper`, which does not expose source spans. To
-//! still report `line`/`column`, this module keeps a lightweight scan of the
-//! original text: tags, attributes and their byte offsets, mapped to
-//! line/column numbers.
-//!
-//! It also powers [`lint_html_source`], which flags attribute values the
-//! compiler would silently ignore (for example `x="100px"`, which `f32::parse`
-//! cannot read, so the layer falls back to `0`).
+//! Source diagnostics for HTML scenes (byte-offset -> line/column map, tag scanner,
+//! and static HTML attribute linting).
 
 /// An attribute found inside a tag.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttrRef {
-    /// Attribute name, lowercased.
     pub name: String,
-    /// Raw value as written (quotes removed). `None` for bare boolean attrs.
     pub value: Option<String>,
-    /// Byte offset where the value starts (after the opening quote).
     pub value_offset: usize,
 }
 
 /// A tag occurrence found by [`scan_tags`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagRef {
-    /// Lowercased tag name (`scene`, `rect`, ...). Empty for a bare `<>`.
     pub name: String,
-    /// Byte offset of the opening `<`.
     pub start: usize,
-    /// `true` when this is a closing tag (`</rect>`).
     pub closing: bool,
     pub attrs: Vec<AttrRef>,
 }
@@ -53,25 +39,19 @@ impl SourceMap {
                 line_starts.push(idx + 1);
             }
         }
-        Self {
-            line_starts,
-            len: src.len(),
-        }
+        Self { line_starts, len: src.len() }
     }
 
-    /// 1-based `(line, column)` for a byte offset. Offsets past the end clamp
-    /// to the end of the source.
+    /// 1-based `(line, column)` for a byte offset, clamped to source length.
     pub fn line_col(&self, offset: usize) -> (usize, usize) {
         let offset = offset.min(self.len);
         let line_idx = match self.line_starts.binary_search(&offset) {
             Ok(i) => i,
             Err(i) => i.saturating_sub(1),
         };
-        let line_start = self.line_starts[line_idx];
-        (line_idx + 1, offset - line_start + 1)
+        (line_idx + 1, offset - self.line_starts[line_idx] + 1)
     }
 
-    /// Format `offset` as `line L, column C`.
     pub fn loc(&self, offset: usize) -> String {
         let (line, column) = self.line_col(offset);
         format!("line {line}, column {column}")
@@ -94,12 +74,11 @@ pub fn scan_tags(src: &str) -> Vec<TagRef> {
             i += 1;
             continue;
         }
-
         if src[i..].starts_with("<!--") {
             i = src[i..].find("-->").map(|p| i + p + 3).unwrap_or(n);
             continue;
         }
-        if bytes.get(i + 1) == Some(&b'!') || bytes.get(i + 1) == Some(&b'?') {
+        if matches!(bytes.get(i + 1), Some(b'!' | b'?')) {
             i = src[i..].find('>').map(|p| i + p + 1).unwrap_or(n);
             continue;
         }
@@ -119,9 +98,7 @@ pub fn scan_tags(src: &str) -> Vec<TagRef> {
             let b = bytes[j];
             if let Some(q) = in_quote {
                 j += 1;
-                if b == q {
-                    in_quote = None;
-                }
+                if b == q { in_quote = None; }
                 continue;
             }
             if b == b'"' || b == b'\'' {
@@ -138,12 +115,8 @@ pub fn scan_tags(src: &str) -> Vec<TagRef> {
                 continue;
             }
 
-            // Attribute name.
             let aname_start = j;
-            while j < n
-                && !bytes[j].is_ascii_whitespace()
-                && !matches!(bytes[j], b'=' | b'>' | b'/')
-            {
+            while j < n && !bytes[j].is_ascii_whitespace() && !matches!(bytes[j], b'=' | b'>' | b'/') {
                 j += 1;
             }
             let aname = src[aname_start..j].to_ascii_lowercase();
@@ -152,257 +125,94 @@ pub fn scan_tags(src: &str) -> Vec<TagRef> {
                 continue;
             }
 
-            // Optional `= value`.
             let mut k = j;
-            while k < n && bytes[k].is_ascii_whitespace() {
-                k += 1;
-            }
+            while k < n && bytes[k].is_ascii_whitespace() { k += 1; }
             if k >= n || bytes[k] != b'=' {
-                attrs.push(AttrRef {
-                    name: aname,
-                    value: None,
-                    value_offset: j,
-                });
+                attrs.push(AttrRef { name: aname, value: None, value_offset: j });
                 continue;
             }
             k += 1;
-            while k < n && bytes[k].is_ascii_whitespace() {
-                k += 1;
-            }
+            while k < n && bytes[k].is_ascii_whitespace() { k += 1; }
             if k >= n {
                 break;
             }
 
-            match bytes[k] {
-                b'"' | b'\'' => {
-                    let q = bytes[k];
-                    let vstart = k + 1;
-                    let mut vend = vstart;
-                    while vend < n && bytes[vend] != q {
-                        vend += 1;
-                    }
-                    attrs.push(AttrRef {
-                        name: aname,
-                        value: Some(src[vstart..vend].to_string()),
-                        value_offset: vstart,
-                    });
-                    j = (vend + 1).min(n);
+            let (vstart, vend, next_j) = match bytes[k] {
+                q @ (b'"' | b'\'') => {
+                    let vs = k + 1;
+                    let mut ve = vs;
+                    while ve < n && bytes[ve] != q { ve += 1; }
+                    (vs, ve, (ve + 1).min(n))
                 }
                 _ => {
-                    let vstart = k;
-                    let mut vend = vstart;
-                    while vend < n
-                        && !bytes[vend].is_ascii_whitespace()
-                        && !matches!(bytes[vend], b'>')
-                    {
-                        vend += 1;
-                    }
-                    attrs.push(AttrRef {
-                        name: aname,
-                        value: Some(src[vstart..vend].to_string()),
-                        value_offset: vstart,
-                    });
-                    j = vend;
+                    let vs = k;
+                    let mut ve = vs;
+                    while ve < n && !bytes[ve].is_ascii_whitespace() && bytes[ve] != b'>' { ve += 1; }
+                    (vs, ve, ve)
                 }
-            }
+            };
+            attrs.push(AttrRef {
+                name: aname,
+                value: Some(src[vstart..vend].to_string()),
+                value_offset: vstart,
+            });
+            j = next_j;
         }
 
-        tags.push(TagRef {
-            name,
-            start,
-            closing,
-            attrs,
-        });
+        tags.push(TagRef { name, start, closing, attrs });
         i = j;
     }
-
     tags
 }
 
 /// A problem found by scanning HTML source directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceIssue {
-    /// Stable warning code, e.g. `unparsed_attribute`.
     pub code: &'static str,
-    /// Offending tag, e.g. `rect[1] x`.
     pub path: String,
-    /// Human-readable message, prefixed with `line L, column C`.
     pub message: String,
     pub fix: Option<String>,
 }
 
-/// HTML attribute names the compiler reads as numbers (`get_attr_f32`).
 const NUMERIC_ATTRIBUTES: &[&str] = &[
-    "angle",
-    "bar-gap",
-    "bars",
-    "blur",
-    "border-radius",
-    "border-width",
-    "clip-feather",
-    "column-gap",
-    "count",
-    "cx",
-    "cy",
-    "decimals",
-    "delay",
-    "dur",
-    "duration",
-    "duration-sec",
-    "duration-secs",
-    "duration_secs",
-    "dynamic-end",
-    "dynamic-start",
-    "echo-count",
-    "echo-decay",
-    "echo-step",
-    "echo_count",
-    "echo_decay",
-    "echo_step",
-    "end",
-    "end-sec",
-    "fade-in",
-    "fade-in-secs",
-    "fade-out",
-    "fade-out-secs",
-    "flex-grow",
-    "font-size",
-    "fov",
-    "fps",
-    "from",
-    "grain",
-    "gravity",
-    "h",
-    "halftone",
-    "height",
-    "letter-spacing",
-    "line-height",
-    "margin",
-    "max-width",
-    "offset",
-    "opacity",
-    "outline-width",
-    "overlap",
-    "overlap-secs",
-    "padding",
-    "path-progress",
-    "perspective",
-    "playback-rate",
-    "r",
-    "radius",
-    "rotate-x",
-    "rotate-y",
-    "rotate-z",
-    "rotate_x",
-    "rotate_y",
-    "rotation",
-    "row-gap",
-    "scale",
-    "scale-x",
-    "scale-y",
-    "scale_x",
-    "scale_y",
-    "seed",
-    "shadow-blur",
-    "shadow-x",
-    "shadow-y",
-    "size",
-    "skew-x",
-    "skew-y",
-    "skew_x",
-    "skew_y",
-    "speed",
-    "spread",
-    "stagger",
-    "stagger-secs",
-    "start",
-    "start-sec",
-    "stroke-dashoffset",
-    "stroke-width",
-    "to",
-    "trim-end",
-    "trim-end-sec",
-    "trim-start",
-    "trim-start-sec",
-    "vignette",
-    "volume",
-    "w",
-    "width",
-    "x",
-    "y",
-    "z",
-    "z-index",
-    "z_index",
-    "wave-warp-amplitude",
-    "wave-warp-wavelength",
-    "wave-warp-speed",
-    "wave-warp-phase",
-    "text-animator-start",
-    "text-animator-stagger",
-    "text-animator-duration",
-    "text-animator-y-offset",
-    "text-animator-x-offset",
-    "text-animator-opacity-from",
+    "angle", "bar-gap", "bars", "blur", "border-radius", "border-width", "clip-feather",
+    "column-gap", "count", "cx", "cy", "decimals", "delay", "dur", "duration", "duration-sec",
+    "duration-secs", "duration_secs", "dynamic-end", "dynamic-start", "echo-count", "echo-decay",
+    "echo-step", "echo_count", "echo_decay", "echo_step", "end", "end-sec", "fade-in",
+    "fade-in-secs", "fade-out", "fade-out-secs", "flex-grow", "font-size", "fov", "fps", "from",
+    "grain", "gravity", "h", "halftone", "height", "letter-spacing", "line-height", "margin",
+    "max-width", "offset", "opacity", "outline-width", "overlap", "overlap-secs", "padding",
+    "path-progress", "perspective", "playback-rate", "r", "radius", "rotate-x", "rotate-y",
+    "rotate-z", "rotate_x", "rotate_y", "rotation", "row-gap", "scale", "scale-x", "scale-y",
+    "scale_x", "scale_y", "seed", "shadow-blur", "shadow-x", "shadow-y", "size", "skew-x",
+    "skew-y", "skew_x", "skew_y", "speed", "spread", "stagger", "stagger-secs", "start",
+    "start-sec", "stroke-dashoffset", "stroke-width", "to", "trim-end", "trim-end-sec",
+    "trim-start", "trim-start-sec", "vignette", "volume", "w", "width", "x", "y", "z", "z-index",
+    "z_index", "wave-warp-amplitude", "wave-warp-wavelength", "wave-warp-speed", "wave-warp-phase",
+    "text-animator-start", "text-animator-stagger", "text-animator-duration",
+    "text-animator-y-offset", "text-animator-x-offset", "text-animator-opacity-from",
     "text-animator-scale-from",
 ];
 
-/// Attributes that may hold a CSS box shorthand (`"4 10"`, `"1 2 3 4"`).
 const BOX_SHORTHAND_ATTRIBUTES: &[&str] = &["padding", "margin", "gap"];
 
-/// Tags whose attributes are raw SVG/HTML, not scene authoring.
-fn is_opaque_tag(name: &str) -> bool {
-    matches!(
-        name,
-        "html" | "head" | "body" | "meta" | "link" | "script" | "style"
-    )
-}
-
 /// Known JSON/schema field names that the HTML compiler expects in kebab-case.
-///
-/// Authors (especially agents trained on JSON scenes) often write `font_size=`,
-/// which the HTML compiler silently drops and falls back to a default. This
-/// list maps each silently-dropped snake_case name to the kebab-case name that
-/// actually works, so `validate` can warn and `--fix` can rewrite it.
 pub const SNAKE_CASE_ATTRIBUTES: &[(&str, &str)] = &[
-    ("font_size", "font-size"),
-    ("font_weight", "font-weight"),
-    ("font_family", "font-family"),
-    ("letter_spacing", "letter-spacing"),
-    ("line_height", "line-height"),
-    ("text_align", "text-align"),
-    ("max_width", "max-width"),
-    ("border_radius", "border-radius"),
-    ("border_width", "border-width"),
-    ("blend_mode", "blend-mode"),
-    ("box_shadow", "box-shadow"),
-    ("flex_direction", "flex-direction"),
-    ("flex_wrap", "flex-wrap"),
-    ("flex_grow", "flex-grow"),
-    ("justify_content", "justify-content"),
-    ("align_items", "align-items"),
-    ("row_gap", "row-gap"),
-    ("column_gap", "column-gap"),
-    ("shadow_color", "shadow-color"),
-    ("shadow_blur", "shadow-blur"),
-    ("shadow_x", "shadow-x"),
-    ("shadow_y", "shadow-y"),
-    ("outline_color", "outline-color"),
-    ("outline_width", "outline-width"),
-    ("stroke_width", "stroke-width"),
-    ("stroke_dasharray", "stroke-dasharray"),
-    ("trim_start", "trim-start"),
-    ("trim_end", "trim-end"),
-    ("fade_in", "fade-in"),
-    ("fade_out", "fade-out"),
-    ("playback_rate", "playback-rate"),
-    ("bar_gap", "bar-gap"),
-    ("start_sec", "start-sec"),
-    ("end_sec", "end-sec"),
-    ("stagger_secs", "stagger-secs"),
-    ("dynamic_start", "dynamic-start"),
-    ("dynamic_end", "dynamic-end"),
-    ("trim_start_sec", "trim-start-sec"),
-    ("trim_end_sec", "trim-end-sec"),
+    ("font_size", "font-size"), ("font_weight", "font-weight"), ("font_family", "font-family"),
+    ("letter_spacing", "letter-spacing"), ("line_height", "line-height"),
+    ("text_align", "text-align"), ("max_width", "max-width"), ("border_radius", "border-radius"),
+    ("border_width", "border-width"), ("blend_mode", "blend-mode"), ("box_shadow", "box-shadow"),
+    ("flex_direction", "flex-direction"), ("flex_wrap", "flex-wrap"), ("flex_grow", "flex-grow"),
+    ("justify_content", "justify-content"), ("align_items", "align-items"),
+    ("row_gap", "row-gap"), ("column_gap", "column-gap"), ("shadow_color", "shadow-color"),
+    ("shadow_blur", "shadow-blur"), ("shadow_x", "shadow-x"), ("shadow_y", "shadow-y"),
+    ("outline_color", "outline-color"), ("outline_width", "outline-width"),
+    ("stroke_width", "stroke-width"), ("stroke_dasharray", "stroke-dasharray"),
+    ("trim_start", "trim-start"), ("trim_end", "trim-end"), ("fade_in", "fade-in"),
+    ("fade_out", "fade-out"), ("playback_rate", "playback-rate"), ("bar_gap", "bar-gap"),
+    ("start_sec", "start-sec"), ("end_sec", "end-sec"), ("stagger_secs", "stagger-secs"),
+    ("dynamic_start", "dynamic-start"), ("dynamic_end", "dynamic-end"),
+    ("trim_start_sec", "trim-start-sec"), ("trim_end_sec", "trim-end-sec"),
 ];
 
 /// Look up the kebab-case spelling for a silently-dropped snake_case attribute.
@@ -413,38 +223,27 @@ pub fn kebab_case_for(name: &str) -> Option<&'static str> {
         .map(|(_, kebab)| *kebab)
 }
 
-/// Scan HTML source for values the compiler would silently ignore or that the
-/// renderer would reject, with precise `line`/`column` locations.
-///
-/// This is intentionally conservative: it only reports cases where the author
-/// clearly meant a different format (`"48px"`, `"white"`, `"18%"` in a non-SVG
-/// numeric attribute).
+/// Scan HTML source for values the compiler would silently ignore, with line/column locations.
 pub fn lint_html_source(src: &str) -> Vec<SourceIssue> {
     let map = SourceMap::new(src);
     let tags = scan_tags(src);
     let mut issues = Vec::new();
     let mut counters: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    // Inside `<svg>` raw markup, percentage and CSS lengths are normal.
     let mut svg_depth = 0usize;
-    // `src="<svg ...>"` attributes hold a whole SVG document.
-    let mut raw_svg_attr = false;
 
-    // `scraper` always synthesizes <body>, so a document without <scene> or
-    // <component> silently falls back to 1280x720 @ 5s defaults. Point at it.
     let has_root = tags
         .iter()
         .any(|t| !t.closing && matches!(t.name.as_str(), "scene" | "component" | "body" | "html"));
     if !has_root {
-        let loc = match tags.iter().find(|t| !t.closing && !t.name.is_empty()) {
+        let first_tag = tags.iter().find(|t| !t.closing && !t.name.is_empty());
+        let loc = match first_tag {
             Some(t) => map.loc(t.start),
-            None => match src.find(|c: char| !c.is_whitespace()) {
-                Some(off) => map.loc(off),
-                None => "line 1, column 1".to_string(),
-            },
+            None => src
+                .find(|c: char| !c.is_whitespace())
+                .map(|off| map.loc(off))
+                .unwrap_or_else(|| "line 1, column 1".to_string()),
         };
-        let first = tags
-            .iter()
-            .find(|t| !t.closing && !t.name.is_empty())
+        let first = first_tag
             .map(|t| format!("<{}>", t.name))
             .unwrap_or_else(|| "no tags".to_string());
         issues.push(SourceIssue {
@@ -464,22 +263,24 @@ pub fn lint_html_source(src: &str) -> Vec<SourceIssue> {
             }
             continue;
         }
-
         if tag.name == "svg" {
-            let has_src = tag
+            let has_inline_src = tag
                 .attr("src")
                 .and_then(|a| a.value.as_deref())
                 .is_some_and(|v| v.trim_start().starts_with('<'));
-            if !has_src {
+            if !has_inline_src {
                 svg_depth += 1;
-                continue;
+            } else {
+                *counters.entry(tag.name.as_str()).or_insert(0) += 1;
             }
-            raw_svg_attr = true;
-        } else if svg_depth > 0 {
             continue;
         }
-
-        if is_opaque_tag(&tag.name) {
+        if svg_depth > 0
+            || matches!(
+                tag.name.as_str(),
+                "html" | "head" | "body" | "meta" | "link" | "script" | "style"
+            )
+        {
             continue;
         }
 
@@ -487,20 +288,10 @@ pub fn lint_html_source(src: &str) -> Vec<SourceIssue> {
         let path_prefix = format!("{}[{}]", tag.name, *index);
         *index += 1;
 
-        if raw_svg_attr {
-            raw_svg_attr = false;
-            continue; // the `src` payload is scanned as its own document
-        }
-
         for attr in &tag.attrs {
-            let Some(value) = attr.value.as_deref() else {
-                continue;
-            };
+            let Some(value) = attr.value.as_deref() else { continue };
             let name = attr.name.as_str();
 
-            // `font_size=` is valid in JSON but silently ignored in HTML, where
-            // the compiler only reads `font-size`. Warn instead of falling back
-            // to a default without telling the author.
             if let Some(kebab) = kebab_case_for(name) {
                 issues.push(SourceIssue {
                     code: "snake_case_attribute",
@@ -515,25 +306,12 @@ pub fn lint_html_source(src: &str) -> Vec<SourceIssue> {
             }
 
             if BOX_SHORTHAND_ATTRIBUTES.contains(&name) {
-                if value.split_whitespace().all(|p| p.parse::<f32>().is_ok()) {
-                    continue;
-                }
-                if name == "gap" {
-                    continue; // `gap` also accepts row/column pairs elsewhere
-                }
-            } else if NUMERIC_ATTRIBUTES.contains(&name) && name != "gap" {
-                if value.parse::<f32>().is_ok() {
-                    continue;
-                }
-                let trimmed = value.trim();
-                let unit = trimmed
-                    .strip_suffix("px")
-                    .or_else(|| trimmed.strip_suffix("deg"))
-                    .or_else(|| trimmed.strip_suffix('%'))
-                    .or_else(|| trimmed.strip_suffix('s'));
-                let Some(raw) = unit.filter(|u| u.trim().parse::<f32>().is_ok()) else {
-                    continue; // not a number with a unit: leave it to other checks
-                };
+                continue;
+            }
+            if NUMERIC_ATTRIBUTES.contains(&name)
+                && value.parse::<f32>().is_err()
+                && let Some(raw) = crate::fix::strip_unit_suffix(value).filter(|u| u.parse::<f32>().is_ok())
+            {
                 issues.push(SourceIssue {
                     code: "unparsed_attribute",
                     path: format!("{path_prefix}.{name}"),
@@ -541,13 +319,11 @@ pub fn lint_html_source(src: &str) -> Vec<SourceIssue> {
                         "{}: numeric attribute {name}=\"{value}\" is not a number, the compiler ignores it (falls back to the default)",
                         map.loc(attr.value_offset)
                     ),
-                    fix: Some(format!("write {name}=\"{}\" (no unit)", raw.trim())),
+                    fix: Some(format!("write {name}=\"{raw}\" (no unit)")),
                 });
-                continue;
             }
         }
     }
-
     issues
 }
 
@@ -608,27 +384,20 @@ mod tests {
         let issues = lint_html_source(src);
         let codes: Vec<_> = issues.iter().map(|i| i.code).collect();
         assert_eq!(codes, ["unparsed_attribute"], "{issues:?}");
-        assert!(
-            issues[0].message.starts_with("line 2, column 12"),
-            "{}",
-            issues[0].message
-        );
+        assert!(issues[0].message.starts_with("line 2, column 12"), "{}", issues[0].message);
         assert_eq!(issues[0].path, "rect[0].x");
     }
 
     #[test]
     fn accepts_named_colors_and_rgba() {
-        // `parse_hex_color` resolves named colors, so they are not warnings.
         let src = "<scene><rect color=\"white\" background=\"rgba(0, 0, 0, 0.5)\"/></scene>";
-        let issues = lint_html_source(src);
-        assert!(issues.is_empty(), "{issues:?}");
+        assert!(lint_html_source(src).is_empty());
     }
 
     #[test]
     fn accepts_valid_values_and_box_shorthands() {
         let src = "<scene><container padding=\"4 10\" x=\"40\" color=\"#FFF\"/></scene>";
-        let issues = lint_html_source(src);
-        assert!(issues.is_empty(), "{issues:?}");
+        assert!(lint_html_source(src).is_empty());
     }
 
     #[test]
@@ -637,37 +406,22 @@ mod tests {
         let issues = lint_html_source(src);
         let codes: Vec<_> = issues.iter().map(|i| i.code).collect();
         assert_eq!(codes, ["snake_case_attribute", "snake_case_attribute"]);
-        assert!(
-            issues[0].message.contains("line 2, column 20"),
-            "{}",
-            issues[0].message
-        );
-        assert!(
-            issues[0].message.contains("font-size=\"32\""),
-            "{}",
-            issues[0].message
-        );
+        assert!(issues[0].message.contains("line 2, column 20"), "{}", issues[0].message);
+        assert!(issues[0].message.contains("font-size=\"32\""), "{}", issues[0].message);
         assert_eq!(issues[0].path, "text[0].font_size");
-        assert_eq!(
-            issues[0].fix.as_deref(),
-            Some("rename font_size to font-size")
-        );
+        assert_eq!(issues[0].fix.as_deref(), Some("rename font_size to font-size"));
         assert_eq!(issues[1].path, "text[0].max_width");
     }
 
     #[test]
     fn accepted_snake_case_aliases_are_not_flagged() {
-        // The HTML compiler genuinely reads these snake_case spellings, and
-        // animation properties accept both spellings too.
         let src = "<scene><container z_index=\"2\" rotate_x=\"5\" track_matte=\"alpha\"/></scene>";
-        let issues = lint_html_source(src);
-        assert!(issues.is_empty(), "{issues:?}");
+        assert!(lint_html_source(src).is_empty());
     }
 
     #[test]
     fn ignores_raw_svg_content() {
         let src = r#"<scene><svg src="<svg><radialGradient cx='18%' r='55%'/></svg>"/></scene>"#;
-        let issues = lint_html_source(src);
-        assert!(issues.is_empty(), "{issues:?}");
+        assert!(lint_html_source(src).is_empty());
     }
 }

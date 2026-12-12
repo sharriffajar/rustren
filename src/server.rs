@@ -2,13 +2,15 @@ use axum::{
     Json, Router,
     body::{Body, Bytes},
     extract::{ConnectInfo, DefaultBodyLimit, Path as AxumPath, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
+    io::Read,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
@@ -73,94 +75,56 @@ struct AppState {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum SubmitJobPayload {
+enum ScenePayload<E> {
     Wrapped {
         scene: Scene,
         #[serde(default)]
         composition: Option<String>,
-        #[serde(default)]
-        webhook_url: Option<String>,
+        #[serde(flatten)]
+        extra: E,
     },
     Direct(Scene),
 }
 
-#[derive(Serialize)]
-struct SubmitJobResponse {
-    job_id: String,
-    status: JobStatus,
-    warnings: Vec<String>,
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct JobExtra {
+    webhook_url: Option<String>,
 }
 
-#[derive(Serialize)]
-struct JobStatusResponse {
-    job_id: String,
-    status: JobStatus,
-    render_secs: Option<f32>,
-    video_url: Option<String>,
-    error: Option<String>,
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SnapshotExtra {
+    time: Option<f32>,
+    times: Option<Vec<f32>>,
+    sheet: Option<bool>,
+    cols: Option<u32>,
 }
 
-#[derive(Serialize)]
-struct HealthResponse {
-    status: &'static str,
-    workers: usize,
-    active_jobs: usize,
-    total_tracked_jobs: usize,
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LayoutExtra {
+    time: Option<f32>,
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum SnapshotPayload {
-    Wrapped {
-        scene: Scene,
-        #[serde(default)]
-        composition: Option<String>,
-        #[serde(default)]
-        time: Option<f32>,
-        #[serde(default)]
-        times: Option<Vec<f32>>,
-        #[serde(default)]
-        sheet: Option<bool>,
-        #[serde(default)]
-        cols: Option<u32>,
-    },
-    Direct(Scene),
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum LayoutPayload {
-    Wrapped {
-        scene: Scene,
-        #[serde(default)]
-        composition: Option<String>,
-        #[serde(default)]
-        time: Option<f32>,
-    },
-    Direct(Scene),
-}
-
-#[derive(Serialize)]
-struct ValidateResponse {
-    valid: bool,
-    warnings: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct ErrorResponse {
-    error: String,
+struct LlmProxyRequest {
+    target_url: String,
+    #[serde(default)]
+    api_key: String,
+    body: serde_json::Value,
 }
 
 const EMBEDDED_SCHEMA_JSON: &str = include_str!("../schema.json");
 const EMBEDDED_GUIDE_MD: &str = include_str!("../SCHEMA.md");
+const MAX_RATE_LIMIT_IPS: usize = 10_000;
+const MAX_SNAPSHOT_FRAMES: usize = 16;
 
 fn extract_clean_json(raw: &str) -> String {
     let no_bom = raw.trim_start_matches('\u{FEFF}').trim();
     if serde_json::from_str::<serde_json::Value>(no_bom).is_ok() {
         return no_bom.to_string();
     }
-
-    // Strip markdown code fences or chatbot intro/outro text by extracting outermost {...}
     if let (Some(start), Some(end)) = (no_bom.find('{'), no_bom.rfind('}'))
         && end >= start
     {
@@ -168,17 +132,27 @@ fn extract_clean_json(raw: &str) -> String {
         if serde_json::from_str::<serde_json::Value>(sliced).is_ok() {
             return sliced.to_string();
         }
-        let normalized = sliced
+        return sliced
             .replace(['\u{201C}', '\u{201D}'], "\"")
             .replace(['\u{2018}', '\u{2019}'], "'");
-        return normalized;
     }
-
     no_bom.to_string()
 }
 
 fn api_error(status: StatusCode, msg: impl Into<String>) -> Response {
-    (status, Json(ErrorResponse { error: msg.into() })).into_response()
+    (status, Json(serde_json::json!({ "error": msg.into() }))).into_response()
+}
+
+fn proxy_error(status: StatusCode, msg: impl Into<String>) -> Response {
+    (status, Json(serde_json::json!({ "error": { "message": msg.into() } }))).into_response()
+}
+
+fn ok_response(content_type: &'static str, body: impl Into<Body>) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .body(body.into())
+        .unwrap_or_else(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Response error"))
 }
 
 fn constant_time_eq_str(a: &str, b: &str) -> bool {
@@ -187,9 +161,7 @@ fn constant_time_eq_str(a: &str, b: &str) -> bool {
 }
 
 fn check_auth(headers: &HeaderMap, expected: &Option<String>) -> Result<(), Response> {
-    let Some(secret) = expected else {
-        return Ok(());
-    };
+    let Some(secret) = expected else { return Ok(()) };
     let bearer_ok = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -199,47 +171,66 @@ fn check_auth(headers: &HeaderMap, expected: &Option<String>) -> Result<(), Resp
         .get("x-api-key")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|t| constant_time_eq_str(t, secret));
-
     if bearer_ok || header_ok {
         Ok(())
     } else {
-        Err(api_error(
-            StatusCode::UNAUTHORIZED,
-            "Invalid or missing API key",
-        ))
+        Err(api_error(StatusCode::UNAUTHORIZED, "Invalid or missing API key"))
     }
 }
 
-const MAX_RATE_LIMIT_IPS: usize = 10_000;
+fn prune_rate_limits(map: &mut HashMap<IpAddr, Vec<Instant>>, now: Instant) {
+    let window = Duration::from_secs(60);
+    map.retain(|_, ts| {
+        ts.retain(|t| now.duration_since(*t) < window);
+        !ts.is_empty()
+    });
+}
 
 async fn check_rate_limit(state: &AppState, ip: IpAddr) -> Result<(), Response> {
     let mut map = state.rate_limits.write().await;
     let now = Instant::now();
-    let window = Duration::from_secs(60);
-
     if map.len() >= MAX_RATE_LIMIT_IPS && !map.contains_key(&ip) {
-        map.retain(|_, ts| {
-            ts.retain(|t| now.duration_since(*t) < window);
-            !ts.is_empty()
-        });
+        prune_rate_limits(&mut map, now);
         if map.len() >= MAX_RATE_LIMIT_IPS {
-            return Err(api_error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "Rate limit table full, please retry later",
-            ));
+            return Err(api_error(StatusCode::TOO_MANY_REQUESTS, "Rate limit table full, please retry later"));
         }
     }
-
     let timestamps = map.entry(ip).or_default();
+    let window = Duration::from_secs(60);
     timestamps.retain(|t| now.duration_since(*t) < window);
     if timestamps.len() >= state.config.rate_limit_per_min {
-        return Err(api_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Rate limit exceeded, please retry later",
-        ));
+        return Err(api_error(StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded, please retry later"));
     }
     timestamps.push(now);
     Ok(())
+}
+
+async fn auth_and_limit(state: &AppState, headers: &HeaderMap, ip: IpAddr) -> Result<(), Response> {
+    check_auth(headers, &state.config.api_key)?;
+    check_rate_limit(state, ip).await
+}
+
+fn parse_json_body<T: DeserializeOwned>(body: &Bytes, label: &str) -> Result<T, Response> {
+    let raw = std::str::from_utf8(body)
+        .map(extract_clean_json)
+        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "Request body must be valid UTF-8"))?;
+    serde_json::from_str(&raw)
+        .map_err(|e| api_error(StatusCode::BAD_REQUEST, format!("Invalid {label} JSON: {e}")))
+}
+
+fn prepare_scene(
+    mut scene: Scene,
+    composition: Option<String>,
+    limits: &ServiceLimits,
+) -> Result<Scene, Response> {
+    if let Some(comp_name) = composition {
+        scene.apply_profile(&comp_name).map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    }
+    crate::capabilities::validate_scene_capabilities(&scene)
+        .map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    validate_scene_for_service(&scene, limits)
+        .map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(scene)
 }
 
 async fn get_index(State(state): State<AppState>) -> Response {
@@ -345,10 +336,6 @@ curl -sS -H "Authorization: Bearer $API_KEY" "{base_url}/jobs/$JOB_ID/video" -o 
 - **Lottie read-only policy**: Never hand-generate or edit raw Bodymovin Lottie JSON. Use curated `.json` assets with `progress` (animatable `0.0..1.0` for beat-sync scrubbing) and `color_overrides` (matches `sid`, `nm`, or exact `#rrggbb`).
 - **Radial gradients & transitions**: `Circle`, `Rect`, and `Container` support `radial-gradient(circle at X% Y%, ...)` and `cx`/`cy`/`fx`/`fy`/`r`; `<container timeline="series" transition="fade|pan-up|pan-left|iris">` lowers automatically to `overlap_secs` + animations/mattes.
 "##,
-        version = version,
-        notice_block = notice_block,
-        base_url = base_url,
-        auth_note = auth_note,
         max_w = limits.max_width,
         max_h = limits.max_height,
         max_fps = limits.max_fps,
@@ -358,46 +345,21 @@ curl -sS -H "Authorization: Bearer $API_KEY" "{base_url}/jobs/$JOB_ID/video" -o 
         ttl = state.config.ttl_secs,
         local_paths = limits.allow_local_paths,
     );
-
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "text/markdown; charset=utf-8")
-        .body(Body::from(body))
-        .unwrap_or_else(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Response error"))
+    ok_response("text/markdown; charset=utf-8", body)
 }
 
-async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
     let jobs = state.jobs.read().await;
     let active_jobs = jobs
         .values()
         .filter(|j| matches!(j.status, JobStatus::Queued | JobStatus::Processing))
         .count();
-    Json(HealthResponse {
-        status: "ok",
-        workers: state.config.workers,
-        active_jobs,
-        total_tracked_jobs: jobs.len(),
-    })
-}
-
-async fn get_schema() -> Response {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
-        .body(Body::from(EMBEDDED_SCHEMA_JSON))
-        .unwrap_or_else(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Response error"))
-}
-
-async fn get_guide() -> Response {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "text/markdown; charset=utf-8")
-        .body(Body::from(EMBEDDED_GUIDE_MD))
-        .unwrap_or_else(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Response error"))
-}
-
-async fn get_capabilities() -> Json<crate::capabilities::CapabilityRegistry> {
-    Json(crate::capabilities::CapabilityRegistry::current())
+    Json(serde_json::json!({
+        "status": "ok",
+        "workers": state.config.workers,
+        "active_jobs": active_jobs,
+        "total_tracked_jobs": jobs.len(),
+    }))
 }
 
 async fn validate_endpoint(
@@ -408,29 +370,32 @@ async fn validate_endpoint(
     if let Err(resp) = check_auth(&headers, &state.config.api_key) {
         return resp;
     }
-    let raw = match std::str::from_utf8(&body) {
-        Ok(s) => extract_clean_json(s),
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "Request body must be valid UTF-8"),
-    };
-    let scene: Scene = match serde_json::from_str(&raw) {
+    let scene: Scene = match parse_json_body(&body, "scene") {
         Ok(s) => s,
-        Err(e) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid scene JSON: {e}")),
+        Err(resp) => return resp,
     };
-    if let Err(e) = crate::capabilities::validate_scene_capabilities(&scene) {
-        return api_error(StatusCode::BAD_REQUEST, e.to_string());
-    }
-    if let Err(e) = validate_scene_for_service(&scene, &state.config.limits) {
-        return api_error(StatusCode::BAD_REQUEST, e.to_string());
-    }
-    let warnings = collect_lint_warnings(&scene);
-    Json(ValidateResponse {
-        valid: true,
-        warnings,
-    })
-    .into_response()
+    let scene = match prepare_scene(scene, None, &state.config.limits) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    Json(serde_json::json!({ "valid": true, "warnings": collect_lint_warnings(&scene) })).into_response()
 }
 
-const MAX_SNAPSHOT_FRAMES: usize = 16;
+async fn accept_scene_request<E: DeserializeOwned + Default>(
+    state: &AppState,
+    headers: &HeaderMap,
+    ip: IpAddr,
+    body: &Bytes,
+    label: &str,
+) -> Result<(Scene, E), Response> {
+    auth_and_limit(state, headers, ip).await?;
+    let (raw_scene, composition, extra) = match parse_json_body::<ScenePayload<E>>(body, label)? {
+        ScenePayload::Wrapped { scene, composition, extra } => (scene, composition, extra),
+        ScenePayload::Direct(scene) => (scene, None, E::default()),
+    };
+    let scene = prepare_scene(raw_scene, composition, &state.config.limits)?;
+    Ok((scene, extra))
+}
 
 async fn snapshot_endpoint(
     State(state): State<AppState>,
@@ -438,86 +403,32 @@ async fn snapshot_endpoint(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Err(resp) = check_auth(&headers, &state.config.api_key) {
-        return resp;
-    }
-    if let Err(resp) = check_rate_limit(&state, addr.ip()).await {
-        return resp;
-    }
-    let raw = match std::str::from_utf8(&body) {
-        Ok(s) => extract_clean_json(s),
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "Request body must be valid UTF-8"),
+    let (scene, extra) = match accept_scene_request::<SnapshotExtra>(&state, &headers, addr.ip(), &body, "snapshot").await {
+        Ok(v) => v,
+        Err(resp) => return resp,
     };
-    let payload: SnapshotPayload = match serde_json::from_str(&raw) {
-        Ok(p) => p,
-        Err(e) => {
-            return api_error(
-                StatusCode::BAD_REQUEST,
-                format!("Invalid snapshot JSON: {e}"),
-            );
-        }
+    let times = match extra.times {
+        Some(v) if !v.is_empty() => v,
+        _ => vec![extra.time.unwrap_or(0.0)],
     };
-
-    let (scene, times, sheet, cols) = match payload {
-        SnapshotPayload::Wrapped {
-            mut scene,
-            composition,
-            time,
-            times,
-            sheet,
-            cols,
-        } => {
-            if let Some(comp_name) = composition
-                && let Err(e) = scene.apply_profile(&comp_name)
-            {
-                return api_error(StatusCode::BAD_REQUEST, e.to_string());
-            }
-            let ts = match times {
-                Some(v) if !v.is_empty() => v,
-                _ => vec![time.unwrap_or(0.0)],
-            };
-            let is_sheet = sheet.unwrap_or(ts.len() > 1);
-            (scene, ts, is_sheet, cols)
-        }
-        SnapshotPayload::Direct(scene) => (scene, vec![0.0], false, None),
-    };
-
     if times.len() > MAX_SNAPSHOT_FRAMES {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            format!("Too many snapshot timestamps (max {MAX_SNAPSHOT_FRAMES})"),
-        );
+        return api_error(StatusCode::BAD_REQUEST, format!("Too many snapshot timestamps (max {MAX_SNAPSHOT_FRAMES})"));
     }
-    if let Err(e) = crate::capabilities::validate_scene_capabilities(&scene) {
-        return api_error(StatusCode::BAD_REQUEST, e.to_string());
-    }
-    if let Err(e) = validate_scene_for_service(&scene, &state.config.limits) {
-        return api_error(StatusCode::BAD_REQUEST, e.to_string());
-    }
-
-    let _permit = match state.semaphore.clone().acquire_owned().await {
-        Ok(p) => p,
-        Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "Render queue is closed"),
+    let sheet = extra.sheet.unwrap_or(times.len() > 1);
+    let cols = extra.cols;
+    let Ok(_permit) = state.semaphore.clone().acquire_owned().await else {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "Render queue is closed");
     };
-
     let cache_dir = state.config.cache_dir.clone();
     let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
         let assets = crate::assets::AssetStore::load_for_scene_with_base(&scene, &cache_dir, None)?;
         crate::render_snapshots_to_png_bytes(&scene, &assets, &times, sheet, cols)
     })
     .await;
-
     match res {
-        Ok(Ok(png_bytes)) => Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, "image/png")
-            .body(Body::from(png_bytes))
-            .unwrap_or_else(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Response error")),
+        Ok(Ok(png)) => ok_response("image/png", png),
         Ok(Err(e)) => api_error(StatusCode::BAD_REQUEST, format!("Snapshot failed: {e}")),
-        Err(e) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Snapshot worker panicked: {e}"),
-        ),
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("Snapshot worker panicked: {e}")),
     }
 }
 
@@ -527,76 +438,26 @@ async fn layout_endpoint(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Err(resp) = check_auth(&headers, &state.config.api_key) {
-        return resp;
-    }
-    if let Err(resp) = check_rate_limit(&state, addr.ip()).await {
-        return resp;
-    }
-    let raw = match std::str::from_utf8(&body) {
-        Ok(s) => extract_clean_json(s),
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "Request body must be valid UTF-8"),
+    let (scene, extra) = match accept_scene_request::<LayoutExtra>(&state, &headers, addr.ip(), &body, "layout").await {
+        Ok(v) => v,
+        Err(resp) => return resp,
     };
-    let payload: LayoutPayload = match serde_json::from_str(&raw) {
-        Ok(p) => p,
-        Err(e) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid layout JSON: {e}")),
-    };
-
-    let (scene, time) = match payload {
-        LayoutPayload::Wrapped {
-            mut scene,
-            composition,
-            time,
-        } => {
-            if let Some(comp_name) = composition
-                && let Err(e) = scene.apply_profile(&comp_name)
-            {
-                return api_error(StatusCode::BAD_REQUEST, e.to_string());
-            }
-            (scene, time.unwrap_or(0.0))
-        }
-        LayoutPayload::Direct(scene) => (scene, 0.0),
-    };
-
-    if let Err(e) = crate::capabilities::validate_scene_capabilities(&scene) {
-        return api_error(StatusCode::BAD_REQUEST, e.to_string());
-    }
-    if let Err(e) = validate_scene_for_service(&scene, &state.config.limits) {
-        return api_error(StatusCode::BAD_REQUEST, e.to_string());
-    }
-
-    let _permit = match state.semaphore.clone().acquire_owned().await {
-        Ok(p) => p,
-        Err(_) => {
-            return api_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Render worker pool unavailable",
-            );
-        }
+    let time = extra.time.unwrap_or(0.0);
+    let Ok(_permit) = state.semaphore.clone().acquire_owned().await else {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "Render worker pool unavailable");
     };
     let cache_dir = state.config.cache_dir.clone();
     let res = tokio::task::spawn_blocking(move || -> anyhow::Result<serde_json::Value> {
         let assets = crate::assets::AssetStore::load_for_scene_with_base(&scene, &cache_dir, None)?;
         let layers = crate::renderer::inspect_layout_at_time(&scene, &assets, time)?;
         let diagnostics = crate::renderer::diagnose_layout_at_time(&scene, &assets, time)?;
-        Ok(serde_json::json!({
-            "time": time,
-            "layers": layers,
-            "diagnostics": diagnostics,
-        }))
+        Ok(serde_json::json!({ "time": time, "layers": layers, "diagnostics": diagnostics }))
     })
     .await;
-
     match res {
         Ok(Ok(val)) => Json(val).into_response(),
-        Ok(Err(e)) => api_error(
-            StatusCode::BAD_REQUEST,
-            format!("Layout inspect failed: {e}"),
-        ),
-        Err(e) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Layout worker panicked: {e}"),
-        ),
+        Ok(Err(e)) => api_error(StatusCode::BAD_REQUEST, format!("Layout inspect failed: {e}")),
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("Layout worker panicked: {e}")),
     }
 }
 
@@ -606,44 +467,11 @@ async fn submit_job(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Err(resp) = check_auth(&headers, &state.config.api_key) {
-        return resp;
-    }
-    if let Err(resp) = check_rate_limit(&state, addr.ip()).await {
-        return resp;
-    }
-
-    let raw = match std::str::from_utf8(&body) {
-        Ok(s) => extract_clean_json(s),
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "Request body must be valid UTF-8"),
+    let (scene, extra) = match accept_scene_request::<JobExtra>(&state, &headers, addr.ip(), &body, "job").await {
+        Ok(v) => v,
+        Err(resp) => return resp,
     };
-    let payload: SubmitJobPayload = match serde_json::from_str(&raw) {
-        Ok(p) => p,
-        Err(e) => return api_error(StatusCode::BAD_REQUEST, format!("Invalid job JSON: {e}")),
-    };
-
-    let (scene, webhook_url) = match payload {
-        SubmitJobPayload::Wrapped {
-            mut scene,
-            composition,
-            webhook_url,
-        } => {
-            if let Some(comp_name) = composition
-                && let Err(e) = scene.apply_profile(&comp_name)
-            {
-                return api_error(StatusCode::BAD_REQUEST, e.to_string());
-            }
-            (scene, webhook_url)
-        }
-        SubmitJobPayload::Direct(scene) => (scene, None),
-    };
-
-    if let Err(e) = crate::capabilities::validate_scene_capabilities(&scene) {
-        return api_error(StatusCode::BAD_REQUEST, e.to_string());
-    }
-    if let Err(e) = validate_scene_for_service(&scene, &state.config.limits) {
-        return api_error(StatusCode::BAD_REQUEST, e.to_string());
-    }
+    let webhook_url = extra.webhook_url;
     if let Some(ref url) = webhook_url
         && let Err(e) = validate_remote_url(url)
     {
@@ -652,43 +480,24 @@ async fn submit_job(
 
     let warnings = collect_lint_warnings(&scene);
     let job_id = Uuid::new_v4().to_string();
-
-    {
-        let mut jobs = state.jobs.write().await;
-        jobs.insert(
-            job_id.clone(),
-            JobRecord {
-                id: job_id.clone(),
-                status: JobStatus::Queued,
-                created_at: Instant::now(),
-                finished_at: None,
-                render_secs: None,
-                output_path: None,
-                error: None,
-            },
-        );
-    }
-
-    if state
-        .tx
-        .send(QueuedJob {
+    state.jobs.write().await.insert(
+        job_id.clone(),
+        JobRecord {
             id: job_id.clone(),
-            scene,
-            webhook_url,
-        })
-        .await
-        .is_err()
-    {
+            status: JobStatus::Queued,
+            created_at: Instant::now(),
+            finished_at: None,
+            render_secs: None,
+            output_path: None,
+            error: None,
+        },
+    );
+    if state.tx.send(QueuedJob { id: job_id.clone(), scene, webhook_url }).await.is_err() {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "Render queue is closed");
     }
-
     (
         StatusCode::ACCEPTED,
-        Json(SubmitJobResponse {
-            job_id,
-            status: JobStatus::Queued,
-            warnings,
-        }),
+        Json(serde_json::json!({ "job_id": job_id, "status": JobStatus::Queued, "warnings": warnings })),
     )
         .into_response()
 }
@@ -705,15 +514,14 @@ async fn get_job_status(
     let Some(job) = jobs.get(&id) else {
         return api_error(StatusCode::NOT_FOUND, "Job not found");
     };
-    let video_url =
-        matches!(job.status, JobStatus::Completed).then(|| format!("/jobs/{}/video", job.id));
-    Json(JobStatusResponse {
-        job_id: job.id.clone(),
-        status: job.status.clone(),
-        render_secs: job.render_secs,
-        video_url,
-        error: job.error.clone(),
-    })
+    let video_url = matches!(job.status, JobStatus::Completed).then(|| format!("/jobs/{}/video", job.id));
+    Json(serde_json::json!({
+        "job_id": job.id,
+        "status": job.status,
+        "render_secs": job.render_secs,
+        "video_url": video_url,
+        "error": job.error,
+    }))
     .into_response()
 }
 
@@ -735,19 +543,14 @@ async fn download_job_video(
         }
         job.output_path.clone()
     };
-
     let Some(path) = output_path else {
         return api_error(StatusCode::NOT_FOUND, "Output file missing");
     };
-
     match tokio::fs::read(&path).await {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "video/mp4")
-            .header(
-                header::CONTENT_DISPOSITION,
-                format!("inline; filename=\"{id}.mp4\""),
-            )
+            .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{id}.mp4\""))
             .body(Body::from(bytes))
             .unwrap_or_else(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "Response error")),
         Err(_) => api_error(StatusCode::NOT_FOUND, "Output file expired or deleted"),
@@ -755,28 +558,15 @@ async fn download_job_video(
 }
 
 async fn process_job(state: AppState, job: QueuedJob) {
-    let permit = match state.semaphore.clone().acquire_owned().await {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-
-    {
-        let mut jobs = state.jobs.write().await;
-        if let Some(rec) = jobs.get_mut(&job.id) {
-            rec.status = JobStatus::Processing;
-        }
+    let Ok(permit) = state.semaphore.clone().acquire_owned().await else { return };
+    if let Some(rec) = state.jobs.write().await.get_mut(&job.id) {
+        rec.status = JobStatus::Processing;
     }
 
     let output_path = state.config.output_dir.join(format!("{}.mp4", job.id));
-    let cache_dir = state.config.cache_dir.clone();
-    let scene = job.scene;
-    let out_clone = output_path.clone();
-
+    let (cache_dir, scene, out_clone) = (state.config.cache_dir.clone(), job.scene, output_path.clone());
     let started = Instant::now();
-    let render_res =
-        tokio::task::spawn_blocking(move || render_scene_to_file(&scene, &out_clone, &cache_dir))
-            .await;
-
+    let render_res = tokio::task::spawn_blocking(move || render_scene_to_file(&scene, &out_clone, &cache_dir)).await;
     drop(permit);
     let elapsed = started.elapsed().as_secs_f32();
 
@@ -786,16 +576,13 @@ async fn process_job(state: AppState, job: QueuedJob) {
         Err(e) => (JobStatus::Failed, Some(format!("Worker panicked: {e}"))),
     };
 
-    {
-        let mut jobs = state.jobs.write().await;
-        if let Some(rec) = jobs.get_mut(&job.id) {
-            rec.status = final_status.clone();
-            rec.finished_at = Some(Instant::now());
-            rec.render_secs = Some(elapsed);
-            rec.error = err_msg.clone();
-            if matches!(final_status, JobStatus::Completed) {
-                rec.output_path = Some(output_path);
-            }
+    if let Some(rec) = state.jobs.write().await.get_mut(&job.id) {
+        rec.status = final_status.clone();
+        rec.finished_at = Some(Instant::now());
+        rec.render_secs = Some(elapsed);
+        rec.error = err_msg.clone();
+        if matches!(final_status, JobStatus::Completed) {
+            rec.output_path = Some(output_path);
         }
     }
 
@@ -808,14 +595,8 @@ async fn process_job(state: AppState, job: QueuedJob) {
             "error": err_msg,
         });
         let _ = tokio::task::spawn_blocking(move || {
-            let agent = ureq::AgentBuilder::new()
-                .timeout(Duration::from_secs(10))
-                .redirects(0)
-                .build();
-            let _ = agent
-                .post(&webhook_url)
-                .set("Content-Type", "application/json")
-                .send_string(&payload.to_string());
+            let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).redirects(0).build();
+            let _ = agent.post(&webhook_url).set("Content-Type", "application/json").send_string(&payload.to_string());
         })
         .await;
     }
@@ -828,33 +609,20 @@ async fn cleanup_loop(state: AppState) {
         interval.tick().await;
         let now = Instant::now();
         let mut to_delete = Vec::new();
-        {
-            let mut jobs = state.jobs.write().await;
-            jobs.retain(|_, rec| {
-                let ref_time = rec.finished_at.unwrap_or(rec.created_at);
-                let expired = matches!(rec.status, JobStatus::Completed | JobStatus::Failed)
-                    && now.duration_since(ref_time) > ttl;
-                if expired {
-                    if let Some(p) = &rec.output_path {
-                        to_delete.push(p.clone());
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
-        }
+        state.jobs.write().await.retain(|_, rec| {
+            let expired = matches!(rec.status, JobStatus::Completed | JobStatus::Failed)
+                && now.duration_since(rec.finished_at.unwrap_or(rec.created_at)) > ttl;
+            if expired {
+                if let Some(p) = &rec.output_path { to_delete.push(p.clone()); }
+                false
+            } else {
+                true
+            }
+        });
         for path in to_delete {
             let _ = tokio::fs::remove_file(path).await;
         }
-        {
-            let window = Duration::from_secs(60);
-            let mut rl = state.rate_limits.write().await;
-            rl.retain(|_, ts| {
-                ts.retain(|t| now.duration_since(*t) < window);
-                !ts.is_empty()
-            });
-        }
+        prune_rate_limits(&mut *state.rate_limits.write().await, now);
     }
 }
 
@@ -874,73 +642,33 @@ pub async fn run_server(config: ServeConfig) -> anyhow::Result<()> {
     let worker_state = state.clone();
     tokio::spawn(async move {
         while let Some(job) = rx.recv().await {
-            let st = worker_state.clone();
-            tokio::spawn(process_job(st, job));
+            tokio::spawn(process_job(worker_state.clone(), job));
         }
     });
-
-    let cleanup_state = state.clone();
-    tokio::spawn(cleanup_loop(cleanup_state));
-
-    let app = build_router(state);
+    tokio::spawn(cleanup_loop(state.clone()));
 
     let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
     println!(
-        "rustren: listening on http://{} (workers={}, ttl={}s, max={}x{}@{}fps/{}s, local_paths={})",
-        addr,
-        config.workers,
-        config.ttl_secs,
-        config.limits.max_width,
-        config.limits.max_height,
-        config.limits.max_fps,
-        config.limits.max_duration_secs,
-        config.limits.allow_local_paths
+        "rustren: listening on http://{addr} (workers={}, ttl={}s, max={}x{}@{}fps/{}s, local_paths={})",
+        config.workers, config.ttl_secs, config.limits.max_width, config.limits.max_height,
+        config.limits.max_fps, config.limits.max_duration_secs, config.limits.allow_local_paths
     );
-
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    axum::serve(listener, build_router(state).into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
 
-async fn cors_middleware(
-    req: axum::http::Request<axum::body::Body>,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    let is_preflight = req.method() == axum::http::Method::OPTIONS;
-    let mut resp = if is_preflight {
-        axum::http::Response::builder()
-            .status(StatusCode::NO_CONTENT)
-            .body(axum::body::Body::empty())
-            .unwrap()
+async fn cors_middleware(req: Request<Body>, next: Next) -> Response {
+    let mut resp = if req.method() == Method::OPTIONS {
+        Response::builder().status(StatusCode::NO_CONTENT).body(Body::empty()).unwrap()
     } else {
         next.run(req).await
     };
-    let headers = resp.headers_mut();
-    headers.insert(
-        axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        axum::http::HeaderValue::from_static("*"),
-    );
-    headers.insert(
-        axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
-        axum::http::HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
-    );
-    headers.insert(
-        axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
-        axum::http::HeaderValue::from_static("Authorization, Content-Type"),
-    );
+    let h = resp.headers_mut();
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, DELETE, OPTIONS"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("Authorization, Content-Type"));
     resp
-}
-
-#[derive(Deserialize)]
-struct LlmProxyRequest {
-    target_url: String,
-    #[serde(default)]
-    api_key: String,
-    body: serde_json::Value,
 }
 
 async fn llm_proxy_endpoint(
@@ -949,64 +677,42 @@ async fn llm_proxy_endpoint(
     headers: HeaderMap,
     Json(req): Json<LlmProxyRequest>,
 ) -> impl IntoResponse {
-    if let Err(resp) = check_auth(&headers, &state.config.api_key) {
+    if let Err(resp) = auth_and_limit(&state, &headers, addr.ip()).await {
         return resp;
     }
-    if let Err(resp) = check_rate_limit(&state, addr.ip()).await {
-        return resp;
-    }
-
     let url = req.target_url.trim().to_string();
     if !url.starts_with("https://") {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": { "message": "Proxy only allows https:// endpoints" } })),
-        )
-            .into_response();
+        return proxy_error(StatusCode::BAD_REQUEST, "Proxy only allows https:// endpoints");
     }
     let path_only = url.split('?').next().unwrap_or("");
     if !(path_only.ends_with("/chat/completions") || path_only.ends_with("/models")) {
-        return (
+        return proxy_error(
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": { "message": "Proxy only allows OpenAI-compatible /chat/completions or /models endpoints" } })),
-        )
-            .into_response();
+            "Proxy only allows OpenAI-compatible /chat/completions or /models endpoints",
+        );
     }
-    if let Err(e) = crate::security::validate_remote_url(&url) {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({ "error": { "message": format!("Blocked target URL: {e}") } })),
-        )
-            .into_response();
+    if let Err(e) = validate_remote_url(&url) {
+        return proxy_error(StatusCode::FORBIDDEN, format!("Blocked target URL: {e}"));
     }
 
-    let api_key = req.api_key;
-    let body_str = req.body.to_string();
+    let (api_key, body_str) = (req.api_key, req.body.to_string());
     let result = tokio::task::spawn_blocking(move || {
         let agent = ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(10))
-            .timeout(std::time::Duration::from_secs(90))
+            .timeout_connect(Duration::from_secs(10))
+            .timeout(Duration::from_secs(90))
             .redirects(0)
             .build();
         let mut r = agent.post(&url).set("Content-Type", "application/json");
         if !api_key.trim().is_empty() {
             r = r.set("Authorization", &format!("Bearer {}", api_key.trim()));
         }
-        const MAX_PROXY_RESP_BYTES: u64 = 4 * 1024 * 1024;
         let read_capped = |resp: ureq::Response| -> String {
-            use std::io::Read;
             let mut buf = Vec::new();
-            let _ = resp
-                .into_reader()
-                .take(MAX_PROXY_RESP_BYTES)
-                .read_to_end(&mut buf);
+            let _ = resp.into_reader().take(4 * 1024 * 1024).read_to_end(&mut buf);
             String::from_utf8_lossy(&buf).into_owned()
         };
         match r.send_string(&body_str) {
-            Ok(resp) => {
-                let status = resp.status();
-                Ok((status, read_capped(resp)))
-            }
+            Ok(resp) => Ok((resp.status(), read_capped(resp))),
             Err(ureq::Error::Status(code, resp)) => Ok((code, read_capped(resp))),
             Err(e) => Err(e.to_string()),
         }
@@ -1014,25 +720,14 @@ async fn llm_proxy_endpoint(
     .await;
 
     match result {
-        Ok(Ok((status, text))) => {
-            let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
-            (
-                code,
-                [(axum::http::header::CONTENT_TYPE, "application/json")],
-                text,
-            )
-                .into_response()
-        }
-        Ok(Err(e)) => (
-            StatusCode::BAD_GATEWAY,
-            Json(serde_json::json!({ "error": { "message": format!("Upstream error: {e}") } })),
+        Ok(Ok((status, text))) => (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+            [(header::CONTENT_TYPE, "application/json")],
+            text,
         )
             .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": { "message": format!("Proxy task error: {e}") } })),
-        )
-            .into_response(),
+        Ok(Err(e)) => proxy_error(StatusCode::BAD_GATEWAY, format!("Upstream error: {e}")),
+        Err(e) => proxy_error(StatusCode::INTERNAL_SERVER_ERROR, format!("Proxy task error: {e}")),
     }
 }
 
@@ -1042,9 +737,9 @@ fn build_router(state: AppState) -> Router {
         .route("/", get(get_index))
         .route("/llms.txt", get(get_index))
         .route("/health", get(health))
-        .route("/schema", get(get_schema))
-        .route("/guide", get(get_guide))
-        .route("/capabilities", get(get_capabilities))
+        .route("/schema", get(|| async { ok_response("application/json; charset=utf-8", EMBEDDED_SCHEMA_JSON) }))
+        .route("/guide", get(|| async { ok_response("text/markdown; charset=utf-8", EMBEDDED_GUIDE_MD) }))
+        .route("/capabilities", get(|| async { Json(crate::capabilities::CapabilityRegistry::current()) }))
         .route("/validate", post(validate_endpoint))
         .route("/snapshot", post(snapshot_endpoint))
         .route("/layout", post(layout_endpoint))
@@ -1053,7 +748,7 @@ fn build_router(state: AppState) -> Router {
         .route("/jobs/:id", get(get_job_status))
         .route("/jobs/:id/video", get(download_job_video))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
-        .layer(axum::middleware::from_fn(cors_middleware))
+        .layer(middleware::from_fn(cors_middleware))
         .with_state(state)
 }
 
@@ -1070,8 +765,7 @@ mod tests {
     #[tokio::test]
     async fn test_http_server_endpoints_and_auth() {
         let tmp = std::env::temp_dir().join(format!("rustren_srv_test_{}", Uuid::new_v4()));
-        let out_dir = tmp.join("jobs");
-        let cache_dir = tmp.join("cache");
+        let (out_dir, cache_dir) = (tmp.join("jobs"), tmp.join("cache"));
         tokio::fs::create_dir_all(&out_dir).await.unwrap();
         tokio::fs::create_dir_all(&cache_dir).await.unwrap();
 
@@ -1098,30 +792,21 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let app = build_router(state);
         let handle = tokio::spawn(async move {
-            let _ = axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await;
+            let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
 
         let base = format!("http://{addr}");
         let res = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            // 1. Public discovery & health
             let idx = ureq::get(&format!("{base}/")).call()?;
             assert_eq!(idx.status(), 200);
             assert!(idx.into_string()?.contains("Rustren Video Rendering API"));
+            assert_eq!(ureq::get(&format!("{base}/health")).call()?.status(), 200);
 
-            let health = ureq::get(&format!("{base}/health")).call()?;
-            assert_eq!(health.status(), 200);
-
-            // 2. Auth gate: missing key -> 401
             let unauth = ureq::post(&format!("{base}/validate"))
                 .set("Content-Type", "application/json")
                 .send_string("{}");
             assert!(matches!(unauth, Err(ureq::Error::Status(401, _))));
 
-            // 3. Valid scene -> /validate, /layout, /snapshot
             let scene_json = r##"{"schema_version":"1.1","canvas":{"width":160,"height":90,"fps":30,"duration_secs":1.0,"background":"#0F172A"},"layers":[{"type":"rect","x":10,"y":10,"width":40,"height":40,"color":"#38BDF8"}]}"##;
             let val = ureq::post(&format!("{base}/validate"))
                 .set("Authorization", "Bearer test-secret")

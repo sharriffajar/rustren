@@ -9,21 +9,11 @@ impl Scene {
                 self.profiles.keys().collect::<Vec<_>>()
             );
         };
-        if let Some(w) = p.width {
-            self.canvas.width = w;
-        }
-        if let Some(h) = p.height {
-            self.canvas.height = h;
-        }
-        if let Some(fps) = p.fps {
-            self.canvas.fps = fps;
-        }
-        if let Some(d) = p.duration_secs {
-            self.canvas.duration_secs = d;
-        }
-        if let Some(bg) = &p.background {
-            self.canvas.background = bg.clone();
-        }
+        if let Some(w) = p.width { self.canvas.width = w; }
+        if let Some(h) = p.height { self.canvas.height = h; }
+        if let Some(fps) = p.fps { self.canvas.fps = fps; }
+        if let Some(d) = p.duration_secs { self.canvas.duration_secs = d; }
+        if let Some(bg) = &p.background { self.canvas.background = bg.clone(); }
         Ok(())
     }
 
@@ -31,18 +21,12 @@ impl Scene {
     /// side to `max_short_side`, nearest even >= 64) and cap FPS to `1..=max_fps` while
     /// keeping `duration_secs`, audio timing, and normalized fields (`pivot_x`/`pivot_y`) intact.
     pub fn apply_draft_preview(&mut self, max_short_side: u32, max_fps: u32) {
-        let max_fps = max_fps.max(1);
-        self.canvas.fps = self.canvas.fps.clamp(1, max_fps);
-
-        // Draft previews are for judging motion and timing, so drop grain
-        // entirely: it is texture only, and per-pixel noise dominates the
-        // bitrate of a fast test render.
+        self.canvas.fps = self.canvas.fps.clamp(1, max_fps.max(1));
         for layer in &mut self.layers {
             strip_grain(layer);
         }
 
-        let w = self.canvas.width;
-        let h = self.canvas.height;
+        let (w, h) = (self.canvas.width, self.canvas.height);
         let short_side = w.min(h);
         if short_side <= max_short_side || max_short_side == 0 {
             return;
@@ -50,9 +34,7 @@ impl Scene {
 
         let scale = max_short_side as f32 / short_side as f32;
         let nearest_even = |v: f32| -> u32 { (((v / 2.0).round() as u32) * 2).max(64) };
-        let out_w = nearest_even(w as f32 * scale);
-        let out_h = nearest_even(h as f32 * scale);
-
+        let (out_w, out_h) = (nearest_even(w as f32 * scale), nearest_even(h as f32 * scale));
         self.canvas.width = out_w;
         self.canvas.height = out_h;
 
@@ -74,9 +56,13 @@ fn strip_grain(layer: &mut Layer) {
         strip_grain(matte);
     }
     if let LayerKind::Container { children, .. } = &mut layer.kind {
-        for child in children {
-            strip_grain(child);
-        }
+        children.iter_mut().for_each(strip_grain);
+    }
+}
+
+fn scale_opt(v: &mut Option<f32>, s: f32) {
+    if let Some(x) = v {
+        *x *= s;
     }
 }
 
@@ -88,7 +74,7 @@ fn scale_anim_value(val: &mut AnimValue, s: f32) {
 
 fn scale_animations_spatial(anims: &mut [Animation], s: f32) {
     for a in anims {
-        let is_spatial = matches!(
+        if !matches!(
             a.property,
             AnimProperty::X
                 | AnimProperty::Y
@@ -100,8 +86,7 @@ fn scale_animations_spatial(anims: &mut [Animation], s: f32) {
                 | AnimProperty::Radius
                 | AnimProperty::Perspective
                 | AnimProperty::StrokeDashoffset
-        );
-        if !is_spatial {
+        ) {
             continue;
         }
         scale_anim_value(&mut a.from, s);
@@ -119,20 +104,14 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
     // Do NOT scale normalized `pivot_x`/`pivot_y` ([0.0..1.0]).
     layer.blur *= s;
     layer.perspective *= s;
-    if let Some(v) = &mut layer.margin {
-        *v *= s;
-    }
-    if let Some(v) = &mut layer.margin_top {
-        *v *= s;
-    }
-    if let Some(v) = &mut layer.margin_right {
-        *v *= s;
-    }
-    if let Some(v) = &mut layer.margin_bottom {
-        *v *= s;
-    }
-    if let Some(v) = &mut layer.margin_left {
-        *v *= s;
+    for m in [
+        &mut layer.margin,
+        &mut layer.margin_top,
+        &mut layer.margin_right,
+        &mut layer.margin_bottom,
+        &mut layer.margin_left,
+    ] {
+        scale_opt(m, s);
     }
     if let Some(sh) = &mut layer.shadow {
         sh.offset_x *= s;
@@ -154,140 +133,51 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
     scale_animations_spatial(&mut layer.animations, s);
 
     match &mut layer.kind {
-        LayerKind::Rect {
-            x,
-            y,
-            width,
-            height,
-            radius,
-            border_width,
-            stroke_dashoffset,
-            ..
-        } => {
-            *x *= s;
-            *y *= s;
-            *width *= s;
-            *height *= s;
-            *radius *= s;
-            *border_width *= s;
-            if let Some(sd) = stroke_dashoffset {
-                *sd *= s;
-            }
+        LayerKind::Rect { x, y, width, height, radius, border_width, stroke_dashoffset, .. } => {
+            for v in [x, y, width, height, radius, border_width] { *v *= s; }
+            scale_opt(stroke_dashoffset, s);
         }
-        LayerKind::Circle {
-            cx,
-            cy,
-            r,
-            border_width,
-            stroke_dashoffset,
-            ..
-        } => {
-            *cx *= s;
-            *cy *= s;
-            *r *= s;
-            *border_width *= s;
-            if let Some(sd) = stroke_dashoffset {
-                *sd *= s;
-            }
+        LayerKind::Circle { cx, cy, r, border_width, stroke_dashoffset, .. } => {
+            for v in [cx, cy, r, border_width] { *v *= s; }
+            scale_opt(stroke_dashoffset, s);
         }
-        LayerKind::Text {
-            x,
-            y,
-            font_size,
-            letter_spacing,
-            max_width,
-            outline,
-            spans,
-            text_animator,
-            ..
-        } => {
-            *x *= s;
-            *y *= s;
-            *font_size *= s;
-            *letter_spacing *= s;
-            if let Some(mw) = max_width {
-                *mw *= s;
-            }
-            if let Some(ol) = outline {
-                ol.width *= s;
-            }
-            for sp in spans {
-                if let Some(fs) = &mut sp.font_size {
-                    *fs *= s;
-                }
-            }
+        LayerKind::Text { x, y, font_size, letter_spacing, max_width, outline, spans, text_animator, .. } => {
+            for v in [x, y, font_size, letter_spacing] { *v *= s; }
+            scale_opt(max_width, s);
+            if let Some(ol) = outline { ol.width *= s; }
+            for sp in spans { scale_opt(&mut sp.font_size, s); }
             if let Some(ta) = text_animator {
                 ta.x_offset *= s;
                 ta.y_offset *= s;
             }
         }
-        LayerKind::Image {
-            x,
-            y,
-            width,
-            height,
-            scale,
-            ..
-        }
-        | LayerKind::Video {
-            x,
-            y,
-            width,
-            height,
-            scale,
-            ..
-        } => {
+        LayerKind::Image { x, y, width, height, scale, .. }
+        | LayerKind::Video { x, y, width, height, scale, .. } => {
             *x *= s;
             *y *= s;
             if width.is_none() && height.is_none() {
                 *scale *= s;
             } else {
-                if let Some(w) = width {
-                    *w *= s;
-                }
-                if let Some(h) = height {
-                    *h *= s;
-                }
+                scale_opt(width, s);
+                scale_opt(height, s);
             }
         }
-        LayerKind::Svg {
-            x,
-            y,
-            width,
-            height,
-            stroke_dashoffset,
-            stroke_dasharray,
-            ..
-        } => {
+        LayerKind::Svg { x, y, width, height, stroke_dashoffset, stroke_dasharray, .. } => {
             *x *= s;
             *y *= s;
             if width.is_none() && height.is_none() {
                 layer.scale_x *= s;
                 layer.scale_y *= s;
             } else {
-                if let Some(w) = width {
-                    *w *= s;
-                }
-                if let Some(h) = height {
-                    *h *= s;
-                }
+                scale_opt(width, s);
+                scale_opt(height, s);
             }
-            if let Some(sd) = stroke_dashoffset {
-                *sd *= s;
-            }
+            scale_opt(stroke_dashoffset, s);
             if let Some(da) = stroke_dasharray {
-                for v in da {
-                    *v *= s;
-                }
+                for v in da { *v *= s; }
             }
         }
-        LayerKind::Lottie {
-            x,
-            y,
-            width,
-            height,
-            ..
-        } => {
+        LayerKind::Lottie { x, y, width, height, .. } => {
             *x *= s;
             *y *= s;
             if width.is_none() && height.is_none() {
@@ -295,149 +185,42 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
                 *width = Some(200.0 * s);
                 *height = Some(200.0 * s);
             } else {
-                if let Some(w) = width {
-                    *w *= s;
-                }
-                if let Some(h) = height {
-                    *h *= s;
-                }
+                scale_opt(width, s);
+                scale_opt(height, s);
             }
         }
-        LayerKind::Waveform {
-            x,
-            y,
-            width,
-            height,
-            bar_gap,
-            ..
-        } => {
-            *x *= s;
-            *y *= s;
-            *width *= s;
-            *height *= s;
-            *bar_gap *= s;
+        LayerKind::Waveform { x, y, width, height, bar_gap, .. } => {
+            for v in [x, y, width, height, bar_gap] { *v *= s; }
         }
-        LayerKind::Particles {
-            x,
-            y,
-            width,
-            height,
-            size,
-            gravity,
-            speed,
-            ..
-        } => {
-            *x *= s;
-            *y *= s;
-            *width *= s;
-            *height *= s;
-            *size *= s;
-            *gravity *= s;
-            *speed *= s;
+        LayerKind::Particles { x, y, width, height, size, gravity, speed, .. } => {
+            for v in [x, y, width, height, size, gravity, speed] { *v *= s; }
         }
-        LayerKind::Caption {
-            x,
-            y,
-            font_size,
-            padding,
-            radius,
-            outline,
-            max_width,
-            ..
-        } => {
-            *x *= s;
-            *y *= s;
-            *font_size *= s;
-            *padding *= s;
-            *radius *= s;
-            if let Some(o) = outline {
-                o.width *= s;
-            }
-            if let Some(mw) = max_width {
-                *mw *= s;
-            }
+        LayerKind::Caption { x, y, font_size, padding, radius, outline, max_width, .. } => {
+            for v in [x, y, font_size, padding, radius] { *v *= s; }
+            if let Some(o) = outline { o.width *= s; }
+            scale_opt(max_width, s);
         }
-        LayerKind::Path {
-            x,
-            y,
-            points,
-            morph_keyframes,
-            border_width,
-            ..
-        } => {
-            *x *= s;
-            *y *= s;
-            for pt in points.iter_mut() {
+        LayerKind::Path { x, y, points, morph_keyframes, border_width, .. } => {
+            for v in [x, y, border_width] { *v *= s; }
+            for pt in points.iter_mut().chain(morph_keyframes.iter_mut().flat_map(|kf| kf.points.iter_mut())) {
                 pt[0] *= s;
                 pt[1] *= s;
             }
-            for kf in morph_keyframes.iter_mut() {
-                for pt in kf.points.iter_mut() {
-                    pt[0] *= s;
-                    pt[1] *= s;
-                }
-            }
-            *border_width *= s;
         }
-        LayerKind::Container {
-            x,
-            y,
-            width,
-            height,
-            layout,
-            border_width,
-            radius,
-            clip_feather,
-            children,
-            ..
-        } => {
-            *x *= s;
-            *y *= s;
-            if let Some(w) = width {
-                *w *= s;
+        LayerKind::Container { x, y, width, height, layout, border_width, radius, clip_feather, children, .. } => {
+            for v in [x, y, border_width, radius, clip_feather, &mut layout.gap, &mut layout.padding] { *v *= s; }
+            for o in [
+                width, height, &mut layout.row_gap, &mut layout.column_gap,
+                &mut layout.padding_top, &mut layout.padding_right,
+                &mut layout.padding_bottom, &mut layout.padding_left,
+            ] {
+                scale_opt(o, s);
             }
-            if let Some(h) = height {
-                *h *= s;
-            }
-            *border_width *= s;
-            *radius *= s;
-            *clip_feather *= s;
-            layout.gap *= s;
-            if let Some(v) = &mut layout.row_gap {
-                *v *= s;
-            }
-            if let Some(v) = &mut layout.column_gap {
-                *v *= s;
-            }
-            layout.padding *= s;
-            if let Some(v) = &mut layout.padding_top {
-                *v *= s;
-            }
-            if let Some(v) = &mut layout.padding_right {
-                *v *= s;
-            }
-            if let Some(v) = &mut layout.padding_bottom {
-                *v *= s;
-            }
-            if let Some(v) = &mut layout.padding_left {
-                *v *= s;
-            }
-            for child in children {
-                scale_layer_spatial(child, s);
-            }
+            for child in children { scale_layer_spatial(child, s); }
         }
         #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d {
-            x,
-            y,
-            width,
-            height,
-            ..
-        } => {
-            *x *= s;
-            *y *= s;
-            *width *= s;
-            *height *= s;
+        LayerKind::Mesh3d { x, y, width, height, .. } => {
+            for v in [x, y, width, height] { *v *= s; }
         }
     }
 }
@@ -498,10 +281,8 @@ mod draft_preview_tests {
 
         sc.apply_draft_preview(480, 12);
         let c = &sc.layers[0];
-        // Normalized pivot_x/pivot_y MUST remain untouched
         assert!((c.pivot_x - 0.5).abs() < 1e-5);
         assert!((c.pivot_y - 0.5).abs() < 1e-5);
-        // Blur & matte_layer scaled
         assert!(c.blur < 4.5 && c.blur > 3.5);
         let matte = c.matte_layer.as_ref().unwrap();
         if let LayerKind::Rect { width, .. } = matte.kind {
@@ -509,7 +290,6 @@ mod draft_preview_tests {
         } else {
             panic!("expected matte rect");
         }
-        // Spatial expr wrapped; angular rotation untouched
         assert!(
             c.animations[0]
                 .expr
@@ -518,7 +298,6 @@ mod draft_preview_tests {
                 .contains("(100 + t * 50) * ")
         );
         assert_eq!(c.animations[1].to, AnimValue::Number(90.0));
-        // Omitted Lottie width/height scaled from 200.0 fallback
         if let LayerKind::Container { children, .. } = &c.kind {
             if let LayerKind::Lottie { width, height, .. } = &children[0].kind {
                 assert!(width.unwrap() < 95.0 && width.unwrap() > 85.0);

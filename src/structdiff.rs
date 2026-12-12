@@ -1,10 +1,4 @@
 //! Structural (scene-graph) diff behind `rustren diff --structural`.
-//!
-//! Compares two scene JSON documents as trees: formatting, key order and number
-//! spelling are ignored, while every added, removed or changed node is reported
-//! by its JSON path (`layers[12].animations[0].to`). Nothing is rasterized, so a
-//! comparison costs milliseconds and answers "what changed in the file?"
-//! instead of "what changed on screen?".
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -20,7 +14,7 @@ pub struct StructuralDiff {
 
 impl StructuralDiff {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+        self.total() == 0
     }
 
     pub fn total(&self) -> usize {
@@ -28,18 +22,15 @@ impl StructuralDiff {
     }
 }
 
-/// Parse a scene file as a JSON tree. HTML input is rejected on purpose: it has
-/// to be compiled first, and `--structural` compares files, not rendered output.
 pub fn load(path: &Path) -> Result<Value> {
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("Failed to read scene: {}", path.display()))?;
     serde_json::from_str(&content).map_err(|e| {
         anyhow::anyhow!(
-            "{} is not JSON (line {}, column {}): {}; --structural compares JSON scenes only",
+            "{} is not JSON (line {}, column {}): {e}; --structural compares JSON scenes only",
             path.display(),
             e.line(),
-            e.column(),
-            e
+            e.column()
         )
     })
 }
@@ -51,22 +42,15 @@ pub fn compare(a: &Value, b: &Value) -> StructuralDiff {
 }
 
 fn child(path: &str, key: &str) -> String {
-    if path.is_empty() {
-        key.to_string()
-    } else {
-        format!("{path}.{key}")
-    }
+    if path.is_empty() { key.to_string() } else { format!("{path}.{key}") }
 }
 
-/// Deeper documents are summarized instead of recursed so a hostile or
-/// accidental deep nesting cannot overflow the stack.
 const MAX_DEPTH: usize = 128;
 
 fn walk(path: &str, a: &Value, b: &Value, depth: usize, out: &mut StructuralDiff) {
     if depth > MAX_DEPTH {
         if a != b && !same_number(a, b) {
-            out.changed
-                .push(format!("{path}: nesting deeper than {MAX_DEPTH}"));
+            out.changed.push(format!("{path}: nesting deeper than {MAX_DEPTH}"));
         }
         return;
     }
@@ -90,52 +74,37 @@ fn walk(path: &str, a: &Value, b: &Value, depth: usize, out: &mut StructuralDiff
             for i in 0..common {
                 walk(&format!("{path}[{i}]"), &aa[i], &ab[i], depth + 1, out);
             }
-            for i in common..aa.len() {
-                out.removed.push(format!("{path}[{i}]"));
-            }
-            for i in common..ab.len() {
-                out.added.push(format!("{path}[{i}]"));
-            }
+            out.removed.extend((common..aa.len()).map(|i| format!("{path}[{i}]")));
+            out.added.extend((common..ab.len()).map(|i| format!("{path}[{i}]")));
         }
-        _ => {
-            if a != b && !same_number(a, b) {
-                out.changed
-                    .push(format!("{path}: {} -> {}", short(a), short(b)));
-            }
+        _ if a != b && !same_number(a, b) => {
+            out.changed.push(format!("{path}: {} -> {}", short(a), short(b)));
         }
+        _ => {}
     }
 }
 
-/// `1` and `1.0` are the same number written two ways; do not report them.
-/// Integers are compared as integers so values beyond f64's 2^53 exact range
-/// are not collapsed into a false match.
 fn same_number(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => {
-            if x == y {
-                return true;
-            }
-            if let (Some(xi), Some(yi)) = (x.as_i64(), y.as_i64()) {
-                return xi == yi;
-            }
-            if let (Some(xu), Some(yu)) = (x.as_u64(), y.as_u64()) {
-                return xu == yu;
-            }
-            match (x.as_f64(), y.as_f64()) {
-                (Some(x), Some(y)) => x == y,
-                _ => false,
-            }
-        }
-        _ => false,
+    let (Value::Number(x), Value::Number(y)) = (a, b) else { return false };
+    if x == y {
+        return true;
     }
+    if let (Some(xi), Some(yi)) = (x.as_i64(), y.as_i64()) {
+        return xi == yi;
+    }
+    if let (Some(xu), Some(yu)) = (x.as_u64(), y.as_u64()) {
+        return xu == yu;
+    }
+    x.as_f64().zip(y.as_f64()).is_some_and(|(a, b)| a == b)
 }
 
 fn short(value: &Value) -> String {
-    let mut text = value.to_string();
+    let text = value.to_string();
     if text.chars().count() > 70 {
-        text = text.chars().take(67).collect::<String>() + "...";
+        format!("{}...", text.chars().take(67).collect::<String>())
+    } else {
+        text
     }
-    text
 }
 
 #[cfg(test)]
@@ -173,16 +142,12 @@ mod tests {
         let a: Value = serde_json::from_str(r#"{"n": 9007199254740993}"#).unwrap();
         let b: Value = serde_json::from_str(r#"{"n": 9007199254740992}"#).unwrap();
         let diff = compare(&a, &b);
-        assert_eq!(
-            diff.changed,
-            vec!["n: 9007199254740993 -> 9007199254740992"]
-        );
+        assert_eq!(diff.changed, vec!["n: 9007199254740993 -> 9007199254740992"]);
     }
 
     #[test]
     fn summarises_instead_of_overflowing_on_deep_nesting() {
-        let mut a = json!(1);
-        let mut b = json!(2);
+        let (mut a, mut b) = (json!(1), json!(2));
         for _ in 0..(MAX_DEPTH + 10) {
             a = json!([a]);
             b = json!([b]);
