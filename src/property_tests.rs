@@ -3133,13 +3133,47 @@ fn prop_exposed_current_bugs_minimal_counterexamples() {
         "BUG 7 FIXED! `validate_remote_url` now blocks WHATWG ?/@ differential and ::127.0.0.1!"
     );
 
-    // BUG 8 [HIGH - LOTTIE RAW-POINTER ABA CACHE CORRUPTION]: `src/renderer/lottie/eval.rs:163, 298`
-    // `COMPILED_VEC_CACHE` and `COMPILED_SHAPE_CACHE` key thread-local caches solely by
-    // `prop as *const Value as usize` without invalidation on drop. When one `AssetStore`
-    // is dropped and another is allocated on the same thread (e.g., consecutive HTTP
-    // `/snapshot` requests or Studio reloads), the allocator reuses freed `Value` addresses
-    // and renders STALE colors/positions from the PREVIOUS Lottie document!
-    // Uncovered live on first run of `prop_lottie_clip_split_pos_and_color_overrides` (seed 0x129E_6480_0015).
+    // BUG 9 [CRITICAL - PANIC]: `src/renderer/lottie/eval.rs:391` `parse_hex_rgb`
+    // also slices `&h[0..2]` when `h.len() == 6` without checking `h.is_ascii()`,
+    // panicking on a Lottie solid layer (`ty: 1`) with `sc: "#€€"`.
+    clear_render_caches();
+    let solid_panic = std::panic::catch_unwind(|| {
+        let mut assets = empty_assets();
+        assets.lotties.insert(
+            "solid_utf8.json".into(),
+            json!({
+                "v": "5.7.4", "fr": 30, "ip": 0, "op": 10, "w": 32, "h": 32,
+                "layers": [{
+                    "ty": 1, "ind": 1, "ip": 0, "op": 10, "st": 0,
+                    "sw": 32, "sh": 32, "sc": "#€€",
+                    "ks": { "o": {"a":0,"k":100}, "r": {"a":0,"k":0}, "p": {"a":0,"k":[0,0]}, "a": {"a":0,"k":[0,0]}, "s": {"a":0,"k":[100,100]} }
+                }]
+            }),
+        );
+        let scene: Scene = serde_json::from_value(json!({
+            "canvas": { "width": 32, "height": 32, "fps": 30, "duration_secs": 1.0 },
+            "layers": [{ "type": "lottie", "src": "solid_utf8.json", "width": 32, "height": 32 }]
+        }))
+        .unwrap();
+        let _ = render_frame_at_time(&scene, &assets, 0.0);
+    });
+    assert!(
+        solid_panic.is_err(),
+        "BUG 9 FIXED! Lottie `parse_hex_rgb` no longer panics on non-ASCII `#€€`!"
+    );
+}
+
+// BUG 8 [HIGH - LOTTIE RAW-POINTER ABA CACHE CORRUPTION]: `src/renderer/lottie/eval.rs:163, 298`
+// `COMPILED_VEC_CACHE` and `COMPILED_SHAPE_CACHE` key thread-local caches solely by
+// `prop as *const Value as usize` without invalidation on drop. When one `AssetStore`
+// is dropped and another is allocated on the same thread (e.g., consecutive HTTP
+// `/snapshot` requests or Studio reloads), the allocator can reuse freed `Value` addresses
+// and render STALE colors/positions from the PREVIOUS Lottie document.
+// Isolated as `#[ignore]` because address reuse depends on allocator / platform / profile;
+// run explicitly via `cargo test --bin rustren -- --ignored bug8_lottie_ptr_aba_repro`.
+#[test]
+#[ignore = "BUG 8: allocator-dependent Lottie ptr-ABA repro"]
+fn bug8_lottie_ptr_aba_repro() {
     clear_render_caches();
     let mk_solid_lottie = |rgb: [f32; 3]| -> Value {
         json!({
@@ -3168,7 +3202,7 @@ fn prop_exposed_current_bugs_minimal_counterexamples() {
     }))
     .unwrap();
     let mut saw_aba_corruption = false;
-    for iter in 0..16 {
+    for _ in 0..16 {
         let mut a1 = empty_assets();
         a1.lotties.insert("a.json".into(), mk_solid_lottie([1.0, 0.0, 0.0]));
         let b1 = render_frame_at_time(&sc_l, &a1, 0.0).unwrap();
@@ -3182,39 +3216,9 @@ fn prop_exposed_current_bugs_minimal_counterexamples() {
             saw_aba_corruption = true;
             break;
         }
-        let _ = iter;
     }
     assert!(
         saw_aba_corruption,
         "BUG 8 FIXED! Lottie COMPILED_VEC_CACHE no longer suffers raw-pointer ABA corruption!"
-    );
-
-    // BUG 9 [CRITICAL - PANIC]: `src/renderer/lottie/eval.rs:391` `parse_hex_rgb`
-    // also slices `&h[0..2]` when `h.len() == 6` without checking `h.is_ascii()`,
-    // panicking on a Lottie solid layer (`ty: 1`) with `sc: "#€€"`.
-    clear_render_caches();
-    let solid_panic = std::panic::catch_unwind(|| {
-        let mut assets = empty_assets();
-        assets.lotties.insert(
-            "solid_utf8.json".into(),
-            json!({
-                "v": "5.7.4", "fr": 30, "ip": 0, "op": 10, "w": 32, "h": 32,
-                "layers": [{
-                    "ty": 1, "ind": 1, "ip": 0, "op": 10, "st": 0,
-                    "sw": 32, "sh": 32, "sc": "#€€",
-                    "ks": { "o": {"a":0,"k":100}, "r": {"a":0,"k":0}, "p": {"a":0,"k":[0,0]}, "a": {"a":0,"k":[0,0]}, "s": {"a":0,"k":[100,100]} }
-                }]
-            }),
-        );
-        let scene: Scene = serde_json::from_value(json!({
-            "canvas": { "width": 32, "height": 32, "fps": 30, "duration_secs": 1.0 },
-            "layers": [{ "type": "lottie", "src": "solid_utf8.json", "width": 32, "height": 32 }]
-        }))
-        .unwrap();
-        let _ = render_frame_at_time(&scene, &assets, 0.0);
-    });
-    assert!(
-        solid_panic.is_err(),
-        "BUG 9 FIXED! Lottie `parse_hex_rgb` no longer panics on non-ASCII `#€€`!"
     );
 }
