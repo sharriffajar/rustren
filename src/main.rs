@@ -26,6 +26,7 @@ mod ir;
 mod lint;
 mod manifest;
 mod mcp;
+#[cfg(test)] mod property_tests;
 mod qa;
 mod renderer;
 mod schema;
