@@ -669,11 +669,11 @@ pub fn render_scene_to_file_with_budget(
         for idx in batch_start..batch_end {
             let t = idx as f32 / scene.canvas.fps as f32;
             let sig = renderer::compute_frame_temporal_signature(scene, t, static_prefix_len);
-            if let Some(s) = sig {
-                if last_rendered.as_ref().is_some_and(|(ls, _)| *ls == s) || !seen_sigs.insert(s) {
-                    batch_sigs.push((idx, Some(s)));
-                    continue;
-                }
+            if let Some(s) = sig
+                && (last_rendered.as_ref().is_some_and(|(ls, _)| *ls == s) || !seen_sigs.insert(s))
+            {
+                batch_sigs.push((idx, Some(s)));
+                continue;
             }
             batch_sigs.push((idx, sig));
             unique_to_render.push((idx, sig));

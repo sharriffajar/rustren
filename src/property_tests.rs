@@ -1572,7 +1572,7 @@ fn prop_animation_eval_property_clamping_repeat_yoyo() {
             ry.yoyo = true;
             let after_all = start + dur * (n as f32) + 0.25;
             let final_v = eval_property(&[ry], AnimProperty::X, after_all, 0.0);
-            let expected_final = if n % 2 == 0 { from } else { to };
+            let expected_final = if n.is_multiple_of(2) { from } else { to };
             assert!(
                 (final_v - expected_final).abs() < 1e-4,
                 "seed={SEED:#x} trial={trial} n={n}: yoyo end {final_v} != {expected_final}"
@@ -1615,8 +1615,8 @@ fn prop_animation_eval_property_clamping_repeat_yoyo() {
             repeat: None,
             yoyo: false,
         };
-        assert_eq!(eval_property(&[kf_anim.clone()], AnimProperty::Scale, t0 - 1.0, 1.0), v0);
-        assert!((eval_property(&[kf_anim.clone()], AnimProperty::Scale, t1, 1.0) - v1).abs() < 1e-4);
+        assert_eq!(eval_property(std::slice::from_ref(&kf_anim), AnimProperty::Scale, t0 - 1.0, 1.0), v0);
+        assert!((eval_property(std::slice::from_ref(&kf_anim), AnimProperty::Scale, t1, 1.0) - v1).abs() < 1e-4);
         assert_eq!(eval_property(&[kf_anim], AnimProperty::Scale, t2 + 1.0, 1.0), v2);
     }
 }
@@ -3007,15 +3007,13 @@ fn prop_manifest_segment_cache_key_determinism_and_sensitivity() {
 // 28. Exposed REAL Existing Bugs (Minimal Counterexamples Captured Empirically)
 // ============================================================================
 /// Documents and empirically reproduces 7 real bugs uncovered in current code
-/// while writing this property-test suite, so the main suite stays green while
-/// giving `@coordinator` & `@qa-auditor` exact, zero-guesswork counterexamples.
+/// Regression property tests for all 9 swarm-exposed bugs (fixed in v0.7.0),
+/// plus security hardening assertions for HTML `<include>` traversal, SVG local
+/// `<image href>`, and `Text.outline.width` DoS bounds.
 #[test]
-fn prop_exposed_current_bugs_minimal_counterexamples() {
-    // BUG 1 [CRITICAL - PANIC]: `src/renderer/lottie/mod.rs:49` `parse_override_hex`
-    // slices `&s[0..1]` / `&s[0..2]` without checking `s.is_ascii()`.
-    // Any non-ASCII string of byte length 3, 6, or 8 (e.g. "€", "#€", "🎉🎉") in
-    // `color_overrides` crashes the render thread with a UTF-8 char-boundary panic!
-    let lottie_panic = std::panic::catch_unwind(|| {
+fn prop_fixed_swarm_counterexamples_regression() {
+    // BUG 1 FIXED: `parse_override_hex` no longer panics on non-ASCII `#€` / `🎉🎉`.
+    let lottie_res = std::panic::catch_unwind(|| {
         let mut assets = empty_assets();
         assets.lotties.insert(
             "tiny.json".into(),
@@ -3027,54 +3025,50 @@ fn prop_exposed_current_bugs_minimal_counterexamples() {
                 "type": "lottie",
                 "src": "tiny.json",
                 "width": 32, "height": 32,
-                "color_overrides": { "#ff0000": "#€" }
+                "color_overrides": { "#ff0000": "#€", "#00ff00": "🎉🎉" }
             }]
         }))
         .unwrap();
-        let _ = render_frame_at_time(&scene, &assets, 0.0);
+        render_frame_at_time(&scene, &assets, 0.0)
     });
     assert!(
-        lottie_panic.is_err(),
-        "BUG 1 FIXED! `parse_override_hex` no longer panics on non-ASCII `#€` — promote to normal property test!"
+        lottie_res.is_ok() && lottie_res.unwrap().is_ok(),
+        "BUG 1 regression: parse_override_hex must not panic on non-ASCII hex strings"
     );
 
-    // BUG 2 [HIGH - SECURITY VALIDATION BYPASS]: `src/security.rs:155-167`
-    // `validate_scene_for_service` uses `<= 0.0` and `> max_duration_secs`,
-    // both of which evaluate to `false` for `f32::NAN`, letting NaN duration bypass limits.
+    // BUG 2 FIXED: `validate_scene_for_service` rejects NaN / Inf duration_secs and huge outline.width.
     let mut nan_dur_scene: Scene = serde_json::from_value(json!({
         "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0 },
         "layers": []
     }))
     .unwrap();
     nan_dur_scene.canvas.duration_secs = f32::NAN;
-    assert!(
-        validate_scene_for_service(&nan_dur_scene, &ServiceLimits::default()).is_ok(),
-        "BUG 2 FIXED! `validate_scene_for_service` now rejects NaN duration_secs!"
-    );
+    assert!(validate_scene_for_service(&nan_dur_scene, &ServiceLimits::default()).is_err());
+    nan_dur_scene.canvas.duration_secs = f32::INFINITY;
+    assert!(validate_scene_for_service(&nan_dur_scene, &ServiceLimits::default()).is_err());
 
-    // BUG 3 [MEDIUM - DATA CORRUPTION]: `src/fix.rs:135-145, 188-196`
-    // `strip_numeric_units` accepts `"NaN"` / `"inf"` / `"infpx"` via `f64::parse` without
-    // `.is_finite()`, and `Value::from(f64::NAN / INFINITY)` silently turns the field into `null`!
+    let dos_outline_scene: Scene = serde_json::from_value(json!({
+        "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0 },
+        "layers": [{
+            "type": "text", "content": "A",
+            "outline": { "width": 5000.0, "color": "#000000" }
+        }]
+    }))
+    .unwrap();
+    assert!(validate_scene_for_service(&dos_outline_scene, &ServiceLimits::default()).is_err());
+
+    // BUG 3 FIXED: `fix_json_value` does NOT corrupt `"infpx"`/`"NaN"` into JSON null.
     let mut nan_json = json!({ "layers": [{ "type": "rect", "x": "infpx", "y": "NaN" }] });
     let fixes = fix_json_value(&mut nan_json);
-    assert!(
-        !fixes.is_empty() && nan_json["layers"][0]["x"].is_null() && nan_json["layers"][0]["y"].is_null(),
-        "BUG 3 FIXED! `fix_json_value` no longer corrupts `\"infpx\"`/`\"NaN\"` into JSON null!"
-    );
+    assert!(fixes.is_empty());
+    assert_eq!(nan_json["layers"][0]["x"], "infpx");
+    assert_eq!(nan_json["layers"][0]["y"], "NaN");
 
-    // BUG 4 [MEDIUM - CAPTION PARSER NON-FINITE / NEGATIVE TIMESTAMPS & VTT NOTE]:
-    // `src/captions.rs:7-25` parses `inf` and negative timestamps as valid cues, and
-    // `parse_vtt` misses `NOTE` blocks preceded by an extra newline (`\n\n\nNOTE`).
+    // BUG 4 FIXED: `parse_srt` rejects negative and non-finite timestamps.
     let bad_srt = "1\n-01:00:00,000 --> inf:00:00,000\nInfinite cue\n";
-    let bad_cues = parse_srt(bad_srt);
-    assert!(
-        bad_cues.len() == 1 && bad_cues[0].start_sec < 0.0 && bad_cues[0].end_sec.is_infinite(),
-        "BUG 4 FIXED! `parse_srt` now rejects negative/non-finite timestamps!"
-    );
+    assert!(parse_srt(bad_srt).is_empty());
 
-    // BUG 5 [MEDIUM - DRAFT PREVIEW PIXEL LINE_HEIGHT DRIFT]: `src/schema/draft.rs:193-223`
-    // `apply_draft_preview` scales `Text.font_size` by `eff_scale`, but leaves absolute-pixel
-    // `Text.line_height` (> 5.0, e.g. 64px) unscaled, stretching line spacing >2x in draft mode.
+    // BUG 5 FIXED: `apply_draft_preview` scales absolute-pixel `line_height` (> 5.0).
     let mut draft_lh_scene: Scene = serde_json::from_value(json!({
         "canvas": { "width": 1920, "height": 1080, "fps": 30, "duration_secs": 2.0 },
         "layers": [{
@@ -3090,54 +3084,49 @@ fn prop_exposed_current_bugs_minimal_counterexamples() {
         ..
     } = &draft_lh_scene.layers[0].kind
     {
-        assert!(
-            *font_size < 25.0 && *line_height == Some(64.0),
-            "BUG 5 FIXED! `apply_draft_preview` now scales absolute-pixel line_height (> 5.0)!"
-        );
+        let lh = line_height.expect("line_height preserved");
+        assert!(*font_size < 25.0 && lh < 35.0, "expected scaled line_height < 35.0, got {lh}");
     }
 
-    // BUG 6 [MEDIUM - ANIMATION REPEAT U32 SATURATION]: `src/animation.rs:336`
-    // With `start_sec == end_sec` (`cycle_dur = f32::EPSILON`) and `RepeatMode::Infinite`
-    // at `t = 1000.0`, `(elapsed / cycle_dur).floor() as u32` saturates at `u32::MAX`,
-    // making `ct = (elapsed / cycle_dur) - u32::MAX as f32 ≈ 4.1e9` (not in [0, 1]).
-    // With `Easing::Spring` + `Some(SpringConfig)` and `yoyo: true`, `1.0 - ct` is huge negative
-    // or unclamped `ct * cycle_dur` feeds huge elapsed times into spring physics.
-    let mut anim = mk_anim(AnimProperty::X, 0.0, 100.0, 0.0, 0.0, Easing::Spring);
-    anim.spring = Some(SpringConfig {
+    // BUG 6 FIXED: `eval_anim_step` uses f64 cycle math without u32 saturation.
+    let mut anim_no_yoyo = mk_anim(AnimProperty::X, 0.0, 100.0, 0.0, 0.0, Easing::Spring);
+    anim_no_yoyo.spring = Some(SpringConfig {
         stiffness: 120.0,
         damping: 0.0,
         mass: 1.0,
     });
-    anim.repeat = Some(RepeatSpec::Mode(RepeatMode::Infinite));
-    anim.yoyo = true;
-    // At t=1000.0 with cycle_dur=EPSILON: cycle_idx saturates to u32::MAX (odd),
-    // so yoyo flips ct = 1.0 - 4.1e9 = -4.1e9 -> spring elapsed clamped to 0.0 -> returns 0.0,
-    // whereas with yoyo=false, cycle_t * cycle_dur ≈ 488.0s instead of [0, EPSILON]!
-    let mut anim_no_yoyo = anim.clone();
-    anim_no_yoyo.yoyo = false;
-    let v_overflow = eval_property(&[anim_no_yoyo], AnimProperty::X, 1000.0, -1.0);
-    // An undamped spring over [0, EPSILON] should stay ~0.0; due to u32 overflow it evaluates at t≈488s (> 0.5)!
+    anim_no_yoyo.repeat = Some(RepeatSpec::Mode(RepeatMode::Infinite));
+    let v_fixed = eval_property(&[anim_no_yoyo], AnimProperty::X, 1000.0, -1.0);
+    assert!(v_fixed.is_finite() && v_fixed < 0.01, "expected spring at t<=EPSILON near 0, got {v_fixed}");
+
+    // BUG 7 FIXED: `validate_remote_url` blocks WHATWG ?/#/\\ authority tricks and IPv6 IPv4-embedded bypasses.
+    for blocked in [
+        "http://127.0.0.1:8080?@93.184.216.34",
+        "http://169.254.169.254\\latest\\meta-data\\@93.184.216.34",
+        "https://127.0.0.1:8443\\v1\\models#@93.184.216.34/models",
+        "http://[::127.0.0.1]/",
+        "http://[64:ff9b::127.0.0.1]/",
+        "http://[2002:7f00:0001::]/",
+    ] {
+        assert!(
+            validate_remote_url(blocked).is_err(),
+            "SSRF URL must be blocked: {blocked}"
+        );
+    }
+
+    // HTML `<include>` traversal & memory-mode containment:
+    assert!(parse_html_scene(r#"<scene><include src="/etc/passwd"/></scene>"#).is_err());
     assert!(
-        v_overflow > 0.5,
-        "BUG 6 FIXED! `eval_anim_step` no longer suffers u32 cycle_idx saturation (v={v_overflow})!"
+        parse_html_scene_with_base(
+            r#"<scene><include src="../Cargo.toml"/></scene>"#,
+            Some(std::path::Path::new("examples"))
+        )
+        .is_err()
     );
 
-    // BUG 7 [CRITICAL - SSRF AUTHORITY PARSER & IPV6 BYPASS]: `src/security.rs:18-19, 92-101`
-    // `validate_remote_url` only splits authority on `/` (not `?`, `#`, `\`) and only checks
-    // `to_ipv4_mapped()` (`::ffff:0:0/96`), so:
-    //   - `http://127.0.0.1:8080?@93.184.216.34` extracts host `93.184.216.34` and returns Ok(()),
-    //   - `http://[::127.0.0.1]/` and `http://[64:ff9b::127.0.0.1]/` return Ok(()).
-    assert!(
-        validate_remote_url("http://127.0.0.1:8080?@93.184.216.34").is_ok()
-            && validate_remote_url("http://[::127.0.0.1]/").is_ok(),
-        "BUG 7 FIXED! `validate_remote_url` now blocks WHATWG ?/@ differential and ::127.0.0.1!"
-    );
-
-    // BUG 9 [CRITICAL - PANIC]: `src/renderer/lottie/eval.rs:391` `parse_hex_rgb`
-    // also slices `&h[0..2]` when `h.len() == 6` without checking `h.is_ascii()`,
-    // panicking on a Lottie solid layer (`ty: 1`) with `sc: "#€€"`.
+    // BUG 9 FIXED: Lottie solid layer `parse_hex_rgb` does not panic on non-ASCII `#€€`.
     clear_render_caches();
-    let solid_panic = std::panic::catch_unwind(|| {
+    let solid_res = std::panic::catch_unwind(|| {
         let mut assets = empty_assets();
         assets.lotties.insert(
             "solid_utf8.json".into(),
@@ -3155,25 +3144,18 @@ fn prop_exposed_current_bugs_minimal_counterexamples() {
             "layers": [{ "type": "lottie", "src": "solid_utf8.json", "width": 32, "height": 32 }]
         }))
         .unwrap();
-        let _ = render_frame_at_time(&scene, &assets, 0.0);
+        render_frame_at_time(&scene, &assets, 0.0)
     });
     assert!(
-        solid_panic.is_err(),
-        "BUG 9 FIXED! Lottie `parse_hex_rgb` no longer panics on non-ASCII `#€€`!"
+        solid_res.is_ok() && solid_res.unwrap().is_ok(),
+        "BUG 9 regression: Lottie parse_hex_rgb must not panic on non-ASCII `#€€`"
     );
 }
 
-// BUG 8 [HIGH - LOTTIE RAW-POINTER ABA CACHE CORRUPTION]: `src/renderer/lottie/eval.rs:163, 298`
-// `COMPILED_VEC_CACHE` and `COMPILED_SHAPE_CACHE` key thread-local caches solely by
-// `prop as *const Value as usize` without invalidation on drop. When one `AssetStore`
-// is dropped and another is allocated on the same thread (e.g., consecutive HTTP
-// `/snapshot` requests or Studio reloads), the allocator can reuse freed `Value` addresses
-// and render STALE colors/positions from the PREVIOUS Lottie document.
-// Isolated as `#[ignore]` because address reuse depends on allocator / platform / profile;
-// run explicitly via `cargo test --bin rustren -- --ignored bug8_lottie_ptr_aba_repro`.
+// BUG 8 FIXED: `AssetStore::drop` bumps `LOTTIE_CACHE_EPOCH` whenever Lotties were loaded,
+// preventing raw-pointer ABA corruption in `COMPILED_VEC_CACHE`/`COMPILED_SHAPE_CACHE`.
 #[test]
-#[ignore = "BUG 8: allocator-dependent Lottie ptr-ABA repro"]
-fn bug8_lottie_ptr_aba_repro() {
+fn prop_lottie_drop_prevents_ptr_aba_cache_corruption() {
     clear_render_caches();
     let mk_solid_lottie = |rgb: [f32; 3]| -> Value {
         json!({
@@ -3201,24 +3183,20 @@ fn bug8_lottie_ptr_aba_repro() {
         "layers": [{ "type": "lottie", "src": "a.json", "x": 0, "y": 0, "width": 64, "height": 64 }]
     }))
     .unwrap();
-    let mut saw_aba_corruption = false;
     for _ in 0..16 {
         let mut a1 = empty_assets();
         a1.lotties.insert("a.json".into(), mk_solid_lottie([1.0, 0.0, 0.0]));
         let b1 = render_frame_at_time(&sc_l, &a1, 0.0).unwrap();
         assert_eq!(px_at(&b1, 64, 32, 32), [255, 0, 0, 255]);
-        drop(a1); // Frees red Value; COMPILED_VEC_CACHE keeps raw pointer!
+        drop(a1);
 
         let mut a2 = empty_assets();
         a2.lotties.insert("a.json".into(), mk_solid_lottie([0.0, 1.0, 0.0]));
         let b2 = render_frame_at_time(&sc_l, &a2, 0.0).unwrap();
-        if px_at(&b2, 64, 32, 32) != [0, 255, 0, 255] {
-            saw_aba_corruption = true;
-            break;
-        }
+        assert_eq!(
+            px_at(&b2, 64, 32, 32),
+            [0, 255, 0, 255],
+            "Lottie ABA cache corruption detected after AssetStore drop"
+        );
     }
-    assert!(
-        saw_aba_corruption,
-        "BUG 8 FIXED! Lottie COMPILED_VEC_CACHE no longer suffers raw-pointer ABA corruption!"
-    );
 }

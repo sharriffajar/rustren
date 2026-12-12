@@ -6,7 +6,7 @@ mod fx;
 pub mod inspect;
 mod layout;
 mod living_raster;
-mod lottie;
+pub(crate) mod lottie;
 #[cfg(feature = "server")]
 pub use lottie::set_allow_lottie_fs_reads;
 mod media;

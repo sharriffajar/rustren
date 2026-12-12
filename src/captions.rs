@@ -8,19 +8,30 @@ fn parse_timestamp(raw: &str) -> Option<f32> {
     let clean = raw.split_whitespace().next()?;
     let norm = clean.replace(',', ".");
     let parts: Vec<&str> = norm.split(':').collect();
-    match parts.len() {
+    let secs = match parts.len() {
         3 => {
             let h: f32 = parts[0].parse().ok()?;
             let m: f32 = parts[1].parse().ok()?;
             let s: f32 = parts[2].parse().ok()?;
-            Some(h * 3600.0 + m * 60.0 + s)
+            if h < 0.0 || m < 0.0 || s < 0.0 {
+                return None;
+            }
+            h * 3600.0 + m * 60.0 + s
         }
         2 => {
             let m: f32 = parts[0].parse().ok()?;
             let s: f32 = parts[1].parse().ok()?;
-            Some(m * 60.0 + s)
+            if m < 0.0 || s < 0.0 {
+                return None;
+            }
+            m * 60.0 + s
         }
-        _ => None,
+        _ => return None,
+    };
+    if secs.is_finite() && secs >= 0.0 {
+        Some(secs)
+    } else {
+        None
     }
 }
 

@@ -390,7 +390,7 @@ fn first_f32(v: &Value) -> Option<f32> {
 
 pub(super) fn parse_hex_rgb(hex: &str) -> Option<(f32, f32, f32)> {
     let h = hex.trim().trim_start_matches('#');
-    if h.len() == 6 {
+    if h.len() == 6 && h.is_ascii() {
         let r = u8::from_str_radix(&h[0..2], 16).ok()? as f32 / 255.0;
         let g = u8::from_str_radix(&h[2..4], 16).ok()? as f32 / 255.0;
         let b = u8::from_str_radix(&h[4..6], 16).ok()? as f32 / 255.0;

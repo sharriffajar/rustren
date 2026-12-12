@@ -343,6 +343,14 @@ fn copy_opaque_rect(dst: &mut Pixmap, src: &Pixmap, dst_x: i32, dst_y: i32) {
     }
 }
 
+pub(super) fn safe_usvg_options() -> resvg::usvg::Options<'static> {
+    let mut opt = resvg::usvg::Options::default();
+    // Never read arbitrary local filesystem paths from inline `<svg><image href="..."/>`.
+    // Embedded `data:` URIs remain supported via `resolve_data`.
+    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    opt
+}
+
 #[allow(clippy::too_many_arguments)]
 fn video_frame_index_at(
     local_t: f32,
@@ -1047,7 +1055,7 @@ pub(super) fn render_svg_layer(
                 let mut cache = cell.borrow_mut();
                 if let std::collections::hash_map::Entry::Vacant(e) = cache.entry(svg_key) {
                     let parsed =
-                        resvg::usvg::Tree::from_data(svg_bytes, &resvg::usvg::Options::default())
+                        resvg::usvg::Tree::from_data(svg_bytes, &safe_usvg_options())
                             .context("Failed to parse SVG")?;
                     e.insert(parsed);
                 }

@@ -5,6 +5,23 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
+### Added
+- **FFmpeg Direct-Overlay Fast-Path & SIMD 2D Pipeline**: untransformed opaque full-screen base `<video>` scenes bypass full-frame video decoding/piping in Rust by decomposing active 2D overlays into disjoint packed strips (`overlay=eval=init:format=yuv420`) with temporal signature caching (`67s` 1080×1920 @ 30fps hybrid render dropped from `320s` / `153s` to **`60.5s`** wall with `<1s` total Rust overlay overhead and `5.5×` lower peak RAM, while preserving external CLI `ffmpeg` with zero libav C linkage). Added AVX2 `rgba_to_yuv420p`, global trimmed SVG raster caching, and cross-batch frame dedup (`2.1×` faster 2D SVG scenes).
+- **Hybrid 2.5D/3D Three.js Workflow**: added reusable deterministic renderer `scripts/render_three.mjs` (`--workers N` parallel headless Chromium, JPEG/MJPEG piping, automatic `/dev/dri` hardware GPU EGL detection with SwiftShader fallback), `skills/three-3d/SKILL.md` Style Bible, and `docs/HYBRID_3D_ARCHITECTURE.md`.
+- **HTML Authoring & Gate Diagnostics**: added inline CSS `style="..."` fallback parser with automatic `px` unit stripping, integrated automated `diagnose_layout_at_time` overlap/clipping checks directly into `rustren gate`, and added `examples/spring_bar_chart.html`.
+- **Deterministic Property-Based Test Suite**: added `src/property_tests.rs` (29 seeded `SplitMix64` property tests covering 100+ historical bug fixes and security invariants).
+
+### Changed
+- **Codebase Simplification (-3,646 LOC, 0 Warnings)**: pruned dead code, duplicate helpers, and boilerplate across 26 non-render modules (`compilers/html`, `lint`, `fix`, `source_map`, `server`, `studio`, `schema`, `mcp`, `cli`) with 100% byte-identical output parity across 58 test scenes and zero compiler warnings.
+- **Tuned QA & Lint Thresholds**: tightened `rustren qa` `blackdetect` (`pix_th=0.03`), relaxed `static_monolithic_svg` (`> 8192` bytes or `>= 40` shapes), and standardized self-contained `out/<project>/` workflow in `SKILL.md`.
+
+### Fixed
+- **SSRF & Service-Mode Security Hardening**: fixed WHATWG authority parser differential (`\`, `?`, `#`) and IPv6 IPv4-embedded bypasses (`::127.0.0.1`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, Teredo) in `validate_remote_url` and `POST /llm-proxy`; disabled arbitrary local filesystem `<image href>` reads in `usvg::Options`; enforced relative containment on HTML `<include>`; rejected non-finite `duration_secs` (`NaN`/`Inf`), unbounded `Text.outline.width` (`> 64px`), and excessive `Counter.decimals` (`> 12`) in `validate_scene_for_service`.
+- **Lottie Stability & Cache Safety**: fixed UTF-8 char-boundary slicing panics on non-ASCII hex strings (`#€`, `#€€`) in `parse_override_hex`/`parse_hex_rgb`, and invalidated thread-local Lottie property caches on `AssetStore::drop` to eliminate raw-pointer ABA corruption across consecutive renders.
+- **Text, Draft, Captions, Video & Animation Correctness**: fixed CSS multiplier vs absolute-pixel `line_height` resolution (`<= 5.0` multiplier, `> 5.0` px) and scaled pixel `line_height` in `apply_draft_preview`; prevented `fix_json_value` from converting `"infpx"`/`"NaN"` into JSON `null`; rejected negative/non-finite timestamps in `parse_srt`; eliminated `u32` cycle saturation in infinite repeat animations; fixed `VideoAsset` concurrent decode thundering-herd, LRU recency, VFR EOF clamping, and `avg_frame_rate` fallback.
+
 ## [0.6.1] - 2026-12-02
 
 ### Added

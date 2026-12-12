@@ -6,10 +6,9 @@ pub(super) fn parse_gradient_from_str(s: &str) -> Option<LinearGradientSpec> {
     let s = s.trim();
     let (kind, inner) = if let Some(rest) = s.strip_prefix("linear-gradient(").and_then(|r| r.strip_suffix(')')) {
         (GradientTypeSpec::Linear, rest.trim())
-    } else if let Some(rest) = s.strip_prefix("radial-gradient(").and_then(|r| r.strip_suffix(')')) {
-        (GradientTypeSpec::Radial, rest.trim())
     } else {
-        return None;
+        let rest = s.strip_prefix("radial-gradient(").and_then(|r| r.strip_suffix(')'))?;
+        (GradientTypeSpec::Radial, rest.trim())
     };
     let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
     let first = *parts.first()?;

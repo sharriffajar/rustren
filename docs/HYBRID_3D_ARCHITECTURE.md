@@ -25,12 +25,14 @@ Browser-based video tools (e.g., Remotion) are not slow solely because of Chromi
 3. Drive frames from Node (`puppeteer-core` / Playwright) and pipe PNG frames straight into `ffmpeg` (`image2pipe` → H.264 MP4 or WebM) under `out/<project>/assets/`.
 4. Composite the rendered 3D clip inside `rustren` via `<video src="assets/clip.mp4" />` alongside crisp `rustren` typography, badges, transitions, and audio.
 
-## Verified Benchmark (`Mochi Bot` 3D Test — CPU-only VPS)
+## Verified Benchmarks (CPU-only 8 vCPU VPS)
 
-- **Scene:** 720×1280 @ 30fps, 4.0s (120 frames) — 3D pastel robot with 3-point studio lighting, soft shadows, squash-and-stretch hop, eye blinking, waving arm, and orbiting 3D stars.
-- **Three.js 1-canvas Chromium (SwiftShader) → H.264 MP4:** `26.91s`
-- **Rustren compositing (badge, word-by-word kinetic title, caption, final MP4):** `6.96s`
-- **Total end-to-end:** `~34s` (0 dropped frames, 100% deterministic).
+- **`Mochi Bot` 3D Short (720×1280 @ 30fps, 4.0s / 120 frames):**
+  - Three.js 1-canvas Chromium (SwiftShader) → H.264 MP4: `26.91s`
+  - `rustren` compositing (badge, word-by-word kinetic title, caption): `6.96s`
+- **Long-Form Hybrid Story (1080×1920 @ 30fps, 67.16s / 2,015 frames + audio):**
+  - `rustren` FFmpeg Direct-Overlay Fast-Path (packed-strip overlay + zero libav C linkage): **`60.50s` wall** (`855.9 ms` total Rust overlay render time, `714 MB` peak RAM — matching pure `ffmpeg` x264 ceiling, **5.29× faster** than unoptimized decode/re-encode pipeline).
+  - Full 2D native `rustren` equivalent (71 SVGs + audio, 2,015 frames): **`30.19s` wall** (`678 MB` peak RAM).
 
 ## Roadmap for First-Class Support
 

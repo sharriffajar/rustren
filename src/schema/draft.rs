@@ -141,8 +141,19 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
             for v in [cx, cy, r, border_width] { *v *= s; }
             scale_opt(stroke_dashoffset, s);
         }
-        LayerKind::Text { x, y, font_size, letter_spacing, max_width, outline, spans, text_animator, .. } => {
+        LayerKind::Text { x, y, font_size, line_height, letter_spacing, max_width, outline, spans, text_animator, .. } => {
+            let orig_font_size = *font_size;
             for v in [x, y, font_size, letter_spacing] { *v *= s; }
+            if let Some(lh) = line_height.as_mut()
+                && *lh > 5.0
+            {
+                let scaled_lh = *lh * s;
+                *lh = if scaled_lh > 5.0 || orig_font_size <= 0.0 {
+                    scaled_lh
+                } else {
+                    *lh / orig_font_size
+                };
+            }
             scale_opt(max_width, s);
             if let Some(ol) = outline { ol.width *= s; }
             for sp in spans { scale_opt(&mut sp.font_size, s); }

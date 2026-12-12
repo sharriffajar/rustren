@@ -38,7 +38,23 @@ pub(super) fn parse_children_layers(
             if depth >= MAX_INCLUDE_DEPTH {
                 anyhow::bail!("Max include depth ({MAX_INCLUDE_DEPTH}) exceeded while including '{src}'");
             }
-            let inc_path = base_dir.map(|d| d.join(&src)).unwrap_or_else(|| Path::new(&src).to_path_buf());
+            let base = base_dir.ok_or_else(|| {
+                anyhow::anyhow!("HTML: <include src=\"{src}\"> is not allowed without a base directory")
+            })?;
+            let rel = Path::new(&src);
+            if rel.is_absolute()
+                || rel.components().any(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::ParentDir
+                            | std::path::Component::RootDir
+                            | std::path::Component::Prefix(_)
+                    )
+                })
+            {
+                anyhow::bail!("HTML: <include src=\"{src}\"> must be a relative path within the scene directory");
+            }
+            let inc_path = base.join(rel);
             let inc_content = std::fs::read_to_string(&inc_path)
                 .with_context(|| format!("Failed to read <include src=\"{src}\"> ({inc_path:?})"))?;
 

@@ -21,7 +21,7 @@ static LOTTIE_CACHE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 pub(super) static ALLOW_LOTTIE_FS_READS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
 
-pub(super) fn bump_lottie_cache_epoch() {
+pub(crate) fn bump_lottie_cache_epoch() {
     LOTTIE_CACHE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -48,6 +48,9 @@ fn sync_thread_lottie_epoch() {
 
 fn parse_override_hex(hex: &str) -> Option<[f32; 4]> {
     let s = hex.trim().trim_start_matches('#');
+    if !s.is_ascii() {
+        return None;
+    }
     match s.len() {
         3 => {
             let r = u8::from_str_radix(&s[0..1], 16).ok()? * 17;

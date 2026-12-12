@@ -7,6 +7,9 @@ use crate::schema::{Layer, LayerKind, Scene};
 /// link-local, or otherwise non-routable IP addresses (SSRF protection).
 pub fn validate_remote_url(raw_url: &str) -> Result<()> {
     let trimmed = raw_url.trim();
+    if trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b'\\') {
+        bail!("Invalid characters in URL: {raw_url}");
+    }
     let rest = if let Some(r) = trimmed.strip_prefix("https://") {
         r
     } else if let Some(r) = trimmed.strip_prefix("http://") {
@@ -15,7 +18,8 @@ pub fn validate_remote_url(raw_url: &str) -> Result<()> {
         bail!("Only http:// and https:// URLs are allowed: {raw_url}");
     };
 
-    let authority = rest.split('/').next().unwrap_or("");
+    // Match WHATWG URL authority termination (`/`, `\`, `?`, `#`) used by `ureq`/`url`.
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
     let host_port = authority.rsplit('@').next().unwrap_or("");
     if host_port.is_empty() {
         bail!("Missing host in URL: {raw_url}");
@@ -93,11 +97,43 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_blocked_ip(IpAddr::V4(v4));
             }
+            let segs = v6.segments();
+            // Deprecated IPv4-compatible `::w.x.y.z` (e.g. `::127.0.0.1`)
+            if segs[0..6] == [0, 0, 0, 0, 0, 0] && (segs[6] != 0 || segs[7] > 1) {
+                let v4 = std::net::Ipv4Addr::new(
+                    (segs[6] >> 8) as u8,
+                    (segs[6] & 0xff) as u8,
+                    (segs[7] >> 8) as u8,
+                    (segs[7] & 0xff) as u8,
+                );
+                return is_blocked_ip(IpAddr::V4(v4));
+            }
+            // NAT64 well-known prefix `64:ff9b::/96`
+            if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0, 0, 0, 0] {
+                let v4 = std::net::Ipv4Addr::new(
+                    (segs[6] >> 8) as u8,
+                    (segs[6] & 0xff) as u8,
+                    (segs[7] >> 8) as u8,
+                    (segs[7] & 0xff) as u8,
+                );
+                return is_blocked_ip(IpAddr::V4(v4));
+            }
+            // 6to4 `2002::/16`
+            if segs[0] == 0x2002 {
+                let v4 = std::net::Ipv4Addr::new(
+                    (segs[1] >> 8) as u8,
+                    (segs[1] & 0xff) as u8,
+                    (segs[2] >> 8) as u8,
+                    (segs[2] & 0xff) as u8,
+                );
+                return is_blocked_ip(IpAddr::V4(v4));
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
-                || ((v6.segments()[0] & 0xfe00) == 0xfc00) // Unique local fc00::/7
-                || ((v6.segments()[0] & 0xffc0) == 0xfe80) // Link-local fe80::/10
+                || (segs[0] == 0x2001 && segs[1] == 0x0000) // Teredo 2001::/32
+                || ((segs[0] & 0xfe00) == 0xfc00) // Unique local fc00::/7
+                || ((segs[0] & 0xffc0) == 0xfe80) // Link-local fe80::/10
         }
     }
 }
@@ -152,9 +188,9 @@ pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Resu
     if scene.canvas.fps == 0 || scene.canvas.fps > limits.max_fps {
         bail!("Canvas fps must be between 1 and {}", limits.max_fps);
     }
-    if scene.canvas.duration_secs <= 0.0 {
+    if !scene.canvas.duration_secs.is_finite() || scene.canvas.duration_secs <= 0.0 {
         bail!(
-            "Canvas duration_secs ({:.2}s) must be > 0",
+            "Canvas duration_secs ({:.2}s) must be finite and > 0",
             scene.canvas.duration_secs
         );
     }
@@ -254,6 +290,20 @@ fn validate_layers_assets(
                 }
                 if let Some(t) = texture {
                     validate_asset_ref(t, allow_local_paths, false)?;
+                }
+            }
+            LayerKind::Text {
+                outline, dynamic, ..
+            } => {
+                if let Some(ol) = outline
+                    && (!ol.width.is_finite() || ol.width < 0.0 || ol.width > 64.0)
+                {
+                    bail!("Text outline.width ({}) must be within 0.0..=64.0", ol.width);
+                }
+                if let Some(crate::schema::DynamicTextSpec::Counter { decimals, .. }) = dynamic
+                    && *decimals > 12
+                {
+                    bail!("Dynamic counter decimals ({decimals}) exceeds maximum allowed (12)");
                 }
             }
             LayerKind::Svg { src, .. } => validate_asset_ref(src, allow_local_paths, true)?,

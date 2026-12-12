@@ -705,7 +705,7 @@ fn inspect_layer_layout(
                     .svgs
                     .get(src)
                     .and_then(|bytes| {
-                        resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()
+                        resvg::usvg::Tree::from_data(bytes, &super::media::safe_usvg_options()).ok()
                     })
                     .map(|t| (t.size().width(), t.size().height()))
                     .unwrap_or((0.0, 0.0))

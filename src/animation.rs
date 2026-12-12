@@ -322,20 +322,22 @@ fn eval_anim_step(anim: &Animation, time_sec: f32) -> AnimStep {
             if time_sec >= total_end {
                 (true, anim.yoyo && n % 2 == 0, 1.0)
             } else {
-                let elapsed = time_sec - anim.start_sec;
-                let cycle_idx = (elapsed / cycle_dur).floor() as u32;
-                let mut ct = (elapsed / cycle_dur) - (cycle_idx as f32);
-                if anim.yoyo && cycle_idx % 2 == 1 {
+                let elapsed = (time_sec - anim.start_sec).max(0.0) as f64;
+                let cycles = elapsed / (cycle_dur as f64);
+                let cycle_floor = cycles.floor();
+                let mut ct = (cycles - cycle_floor).clamp(0.0, 1.0) as f32;
+                if anim.yoyo && ((cycle_floor % 2.0) as u32) == 1 {
                     ct = 1.0 - ct;
                 }
                 (false, false, ct)
             }
         }
         Some(RepeatSpec::Mode(RepeatMode::Infinite)) => {
-            let elapsed = time_sec - anim.start_sec;
-            let cycle_idx = (elapsed / cycle_dur).floor() as u32;
-            let mut ct = (elapsed / cycle_dur) - (cycle_idx as f32);
-            if anim.yoyo && cycle_idx % 2 == 1 {
+            let elapsed = (time_sec - anim.start_sec).max(0.0) as f64;
+            let cycles = elapsed / (cycle_dur as f64);
+            let cycle_floor = cycles.floor();
+            let mut ct = (cycles - cycle_floor).clamp(0.0, 1.0) as f32;
+            if anim.yoyo && ((cycle_floor % 2.0) as u32) == 1 {
                 ct = 1.0 - ct;
             }
             (false, false, ct)

@@ -44,10 +44,10 @@ fn cache_path() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         return PathBuf::from(local).join("rustren").join("update_check.json");
     }
-    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
-        if !xdg.trim().is_empty() {
-            return PathBuf::from(xdg).join("rustren").join("update_check.json");
-        }
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME")
+        && !xdg.trim().is_empty()
+    {
+        return PathBuf::from(xdg).join("rustren").join("update_check.json");
     }
     if let Ok(home) = std::env::var("HOME") {
         return PathBuf::from(home)

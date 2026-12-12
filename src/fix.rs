@@ -87,7 +87,11 @@ pub(crate) fn strip_unit_suffix(s: &str) -> Option<&str> {
 }
 
 fn strip_numeric_units(s: &str) -> Option<f64> {
-    strip_unit_suffix(s).unwrap_or(s.trim()).parse::<f64>().ok()
+    strip_unit_suffix(s)
+        .unwrap_or(s.trim())
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
 }
 
 fn is_hex_color(s: &str) -> bool {

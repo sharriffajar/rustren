@@ -377,6 +377,16 @@ pub struct AssetStore {
     pub mesh3d: HashMap<String, std::sync::Arc<crate::renderer::mesh3d::Mesh>>,
 }
 
+impl Drop for AssetStore {
+    fn drop(&mut self) {
+        if !self.lotties.is_empty() {
+            // Invalidate thread-local pointer-keyed Lottie property caches before
+            // freed serde_json::Value heap addresses can be reused (ABA safety).
+            crate::renderer::lottie::bump_lottie_cache_epoch();
+        }
+    }
+}
+
 impl AssetStore {
     /// Shot-windowed memory eviction: drops decoded `RgbaImage` assets whose
     /// latest active `end_sec` across the entire scene has already passed

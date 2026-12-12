@@ -681,10 +681,10 @@ async fn llm_proxy_endpoint(
         return resp;
     }
     let url = req.target_url.trim().to_string();
-    if !url.starts_with("https://") {
-        return proxy_error(StatusCode::BAD_REQUEST, "Proxy only allows https:// endpoints");
+    if !url.starts_with("https://") || url.contains('\\') {
+        return proxy_error(StatusCode::BAD_REQUEST, "Proxy only allows clean https:// endpoints");
     }
-    let path_only = url.split('?').next().unwrap_or("");
+    let path_only = url.split(['?', '#']).next().unwrap_or("");
     if !(path_only.ends_with("/chat/completions") || path_only.ends_with("/models")) {
         return proxy_error(
             StatusCode::BAD_REQUEST,

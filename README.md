@@ -20,6 +20,7 @@ Browserless 2.5D video render engine in Rust — built to be **fast** and **pred
 | **CLI (`rustren`)** | Local 150+ fps MP4 rendering, CI/CD, batch video, `rustren qa` | `cargo install rustren` |
 | **AI Agent / MCP** | Claude Code, Cursor, Antigravity (pair with LottieFiles Creator MCP) | `rustren mcp` + [SKILL.md](SKILL.md) |
 | **HTTP Render API** | Serverless / programmatic cloud MP4 & `/snapshot` rendering | `rustren serve` / [`llms.txt`](https://nvm.web.id/rustren/llms.txt) |
+| **Hybrid 3D (Three.js)** | Zero-framework 1-canvas 3D stages + FFmpeg direct-overlay compositing (`<1s` Rust overlay overhead on 67s 1080p) | [HYBRID_3D_ARCHITECTURE.md](docs/HYBRID_3D_ARCHITECTURE.md) + [three-3d](skills/three-3d/SKILL.md) |
 
 > **Pipeline:** `JSON / HTML` → **Compiler (IR)** → **Schema Validate** → **Preview (`snapshot` / `layout`)** → **Renderer** → `MP4`
 
