@@ -109,6 +109,7 @@ Root tag is `<scene>` (not `<html>`). Standard `kebab-case` attributes and inlin
 - `skills/caption-clips/SKILL.md` — vertical karaoke caption clips
 - `skills/lyric-video/SKILL.md` — LRC-synced lyric videos
 - `skills/reanimate/SKILL.md` — reference video style dissection
+- `skills/three-3d/SKILL.md` — hybrid 2.5D/3D Three.js stage + `rustren` compositor (`scripts/render_three.mjs`)
 
 ## Changelog
 

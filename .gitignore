@@ -36,3 +36,5 @@ examples/components/
 
 # Local experiment / scratch workspaces
 work/
+# Local video project outputs
+out/

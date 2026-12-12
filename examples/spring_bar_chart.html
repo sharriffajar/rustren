@@ -1,0 +1,59 @@
+<scene width="1920" height="1080" fps="30" duration="5.0" background="#0F172A">
+  <!-- Header: Title & Subtitle -->
+  <text x="960" y="254" anchor="top_center" text-align="center" max-width="800"
+        font-family="Liberation Sans" font-size="64" font-weight="bold"
+        letter-spacing="-1" color="#FFFFFF">Quarterly Revenue</text>
+  <text x="960" y="332" anchor="top_center" text-align="center" max-width="600"
+        font-family="Liberation Sans" font-size="28" font-weight="bold"
+        color="#60A5FA">Year over year +28%</text>
+
+  <!-- Clipped Plot Area (top y=380, height=452, baseline y=832) -->
+  <container x="684" y="380" width="552" height="452" clip="true"
+             layout="row" justify-content="center" align-items="end" gap="24">
+    <!-- Q1 -->
+    <rect width="120" height="176" radius="10" color="#60A5FA" pivot-y="1.0" opacity="0">
+      <animate property="scale_y" from="0.11" to="1.0" start="0.67" end="1.35" easing="spring" />
+      <animate property="opacity" from="0" to="1" start="0.67" end="1.00" easing="ease_out" />
+    </rect>
+    <!-- Q2 -->
+    <rect width="120" height="256" radius="10" color="#34D399" pivot-y="1.0" opacity="0">
+      <animate property="scale_y" from="0.08" to="1.0" start="0.93" end="1.65" easing="spring" />
+      <animate property="opacity" from="0" to="1" start="0.93" end="1.26" easing="ease_out" />
+    </rect>
+    <!-- Q3 -->
+    <rect width="120" height="335" radius="10" color="#FBBF24" pivot-y="1.0" opacity="0">
+      <animate property="scale_y" from="0.06" to="1.0" start="1.20" end="1.95" easing="spring" />
+      <animate property="opacity" from="0" to="1" start="1.20" end="1.53" easing="ease_out" />
+    </rect>
+    <!-- Q4 (overshoot clipped cleanly at y=380) -->
+    <rect width="120" height="440" radius="10" color="#F472B6" pivot-y="1.0" opacity="0">
+      <animate property="scale_y" from="0.05" to="1.0" start="1.47" end="2.30" easing="spring" />
+      <animate property="opacity" from="0" to="1" start="1.47" end="1.80" easing="ease_out" />
+    </rect>
+  </container>
+
+  <!-- Quarter Labels below baseline -->
+  <container x="684" y="844" width="552" height="32"
+             layout="row" justify-content="center" align-items="center" gap="24">
+    <text width="120" max-width="120" text-align="center" font-family="Liberation Sans"
+          font-size="18" font-weight="bold" color="#60A5FA" opacity="0">
+      Q1
+      <animate property="opacity" from="0" to="1" start="0.67" end="1.00" easing="ease_out" />
+    </text>
+    <text width="120" max-width="120" text-align="center" font-family="Liberation Sans"
+          font-size="18" font-weight="bold" color="#34D399" opacity="0">
+      Q2
+      <animate property="opacity" from="0" to="1" start="0.93" end="1.26" easing="ease_out" />
+    </text>
+    <text width="120" max-width="120" text-align="center" font-family="Liberation Sans"
+          font-size="18" font-weight="bold" color="#FBBF24" opacity="0">
+      Q3
+      <animate property="opacity" from="0" to="1" start="1.20" end="1.53" easing="ease_out" />
+    </text>
+    <text width="120" max-width="120" text-align="center" font-family="Liberation Sans"
+          font-size="18" font-weight="bold" color="#F472B6" opacity="0">
+      Q4
+      <animate property="opacity" from="0" to="1" start="1.47" end="1.80" easing="ease_out" />
+    </text>
+  </container>
+</scene>
