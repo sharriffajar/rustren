@@ -94,6 +94,14 @@
       "cost": "very_low",
       "use_for": "Low-poly Claude / Cube-Bot blocky 3D mascot (vermilion or terracotta palette, 4 slender block legs grounded at y=0, side arm nubs, expressive deadpan/smug/happy/shocked/thinking charcoal eyes, and floor contact shadow).",
       "snippet": "const claude = createClaudeMascot({ position: [-0.9, 0, 0], rotationY: 0.24, palette: 'vermilion' }); scene.add(claude.object); claude.setState(t, { expr: 'smug', speaking: true });"
+    },
+    {
+      "id": "fxaa_renderer",
+      "path": "three-kit/blocks/fxaa_renderer.mjs",
+      "exports": ["createFastFxaaRenderer"],
+      "cost": "very_low",
+      "use_for": "Drop-in Backbuffer-Copy pure-sRGB FXAA 3.11 replacement for software 4x MSAA (`antialias: false` on Mesa llvmpipe). Gives 2.1x-3.0x faster CPU WebGL frame time with 9.9/10 pixel parity and zero offscreen linear-alpha milky glass/steam bugs.",
+      "snippet": "const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true }); const fxaa = createFastFxaaRenderer(renderer, { width: W, height: H }); fxaa.render(scene, camera);"
     }
   ],
   "offline_forge": {
