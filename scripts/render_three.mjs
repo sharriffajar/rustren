@@ -17,7 +17,7 @@ import http from 'http';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import { createRequire } from 'module';
 
 // Resolve puppeteer-core from cwd, NODE_PATH, --node-modules, or script dir
@@ -112,7 +112,23 @@ function runFfmpeg(ffArgs) {
   });
 }
 
+function findNvidiaEglLib() {
+  for (const p of [
+    '/usr/lib64-nvidia/libEGL_nvidia.so.0',
+    '/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.0',
+    '/usr/lib/aarch64-linux-gnu/libEGL_nvidia.so.0',
+    '/usr/lib/libEGL_nvidia.so.0',
+  ]) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
 function hasHardwareGpu() {
+  if (process.platform === 'darwin') return true;
+  try {
+    if (fs.existsSync('/dev/nvidia0') || fs.existsSync('/proc/driver/nvidia/version')) return true;
+  } catch {}
   try {
     return fs.readdirSync('/dev/dri').some(f => f.startsWith('renderD'));
   } catch {
@@ -139,12 +155,30 @@ function resolveBackend(backendArg) {
 
 function glArgs(backend) {
   if (backend === 'gpu') {
-    return ['--use-gl=egl', '--enable-webgl', '--ignore-gpu-blocklist'];
+    if (process.platform === 'darwin') {
+      return ['--enable-webgl', '--ignore-gpu-blocklist'];
+    }
+    // Modern Chrome (v120+) requires ANGLE GL-EGL (raw --use-gl=egl returns null WebGL on NVIDIA Linux).
+    return ['--use-gl=angle', '--use-angle=gl-egl', '--enable-webgl', '--ignore-gpu-blocklist'];
   }
   if (backend === 'llvmpipe') {
     return ['--use-gl=angle', '--use-angle=gl-egl', '--enable-webgl', '--ignore-gpu-blocklist'];
   }
   return ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'];
+}
+
+let cachedNvidiaIcdPath = null;
+function ensureNvidiaEglIcd(libPath) {
+  if (cachedNvidiaIcdPath && fs.existsSync(cachedNvidiaIcdPath)) return cachedNvidiaIcdPath;
+  const sysIcd = '/usr/share/glvnd/egl_vendor.d/10_nvidia.json';
+  if (fs.existsSync(sysIcd)) {
+    cachedNvidiaIcdPath = sysIcd;
+    return sysIcd;
+  }
+  const tmpIcd = path.join(os.tmpdir(), `rustren_nvidia_egl_${process.pid}.json`);
+  fs.writeFileSync(tmpIcd, JSON.stringify({ file_format_version: '1.0.0', ICD: { library_path: libPath } }));
+  cachedNvidiaIcdPath = tmpIcd;
+  return tmpIcd;
 }
 
 function backendEnv(backend, workers) {
@@ -157,7 +191,44 @@ function backendEnv(backend, workers) {
       LP_NUM_THREADS: process.env.LP_NUM_THREADS || String(autoThreads),
     };
   }
+  if (backend === 'gpu' && process.platform === 'linux') {
+    const env = { ...process.env };
+    const nvLib = findNvidiaEglLib();
+    if (nvLib) {
+      const nvDir = path.dirname(nvLib);
+      const curLd = env.LD_LIBRARY_PATH || '';
+      if (!curLd.split(':').includes(nvDir)) {
+        env.LD_LIBRARY_PATH = curLd ? `${nvDir}:${curLd}` : nvDir;
+      }
+      if (!env.__EGL_VENDOR_LIBRARY_FILENAMES) {
+        const icd = ensureNvidiaEglIcd(nvLib);
+        const mesaIcd = '/usr/share/glvnd/egl_vendor.d/50_mesa.json';
+        env.__EGL_VENDOR_LIBRARY_FILENAMES = fs.existsSync(mesaIcd) ? `${icd}:${mesaIcd}` : icd;
+      }
+    }
+    return env;
+  }
   return process.env;
+}
+
+function detectThreeVideoEncoder(backend, args) {
+  if (args.alpha || args.crf === 0) return 'libx264';
+  const mode = (process.env.RUSTREN_HW_ENCODER || 'auto').trim().toLowerCase();
+  if (mode === '0' || mode === 'off' || mode === 'cpu' || mode === 'libx264') return 'libx264';
+  if (backend !== 'gpu' && mode === 'auto') return 'libx264';
+  const candidates = mode === 'auto'
+    ? (process.platform === 'darwin' ? ['h264_videotoolbox'] : ['h264_nvenc'])
+    : [mode];
+  const probeEnv = backendEnv(backend, 1);
+  for (const enc of candidates) {
+    const res = spawnSync('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'color=black:s=64x64:d=0.04',
+      '-frames:v', '1', '-c:v', enc, '-pix_fmt', 'yuv420p', '-f', 'null', '-',
+    ], { timeout: 5000, env: probeEnv });
+    if (res.status === 0) return enc;
+  }
+  return 'libx264';
 }
 
 export const MIME_TYPES = {
@@ -366,7 +437,7 @@ function collectSharedNodeModules(serveDir, cliNodeModules) {
   return out;
 }
 
-async function renderChunk({ puppeteer, workerId, totalWorkers, startF, endF, url, segPath, chromePath, backend, args }) {
+async function renderChunk({ puppeteer, workerId, totalWorkers, startF, endF, url, segPath, chromePath, backend, videoEncoder, args }) {
   const codec = (args.png || args.alpha) ? 'png' : 'mjpeg';
   const ffArgs = [
     '-y', '-v', 'error',
@@ -374,10 +445,15 @@ async function renderChunk({ puppeteer, workerId, totalWorkers, startF, endF, ur
   ];
   if (args.alpha) {
     ffArgs.push('-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-crf', String(Math.max(args.crf, 22)), '-b:v', '0', '-deadline', 'realtime', '-cpu-used', '6', segPath);
+  } else if (videoEncoder === 'h264_nvenc') {
+    ffArgs.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', String(args.crf), '-b:v', '0', '-pix_fmt', 'yuv420p', segPath);
+  } else if (videoEncoder === 'h264_videotoolbox') {
+    ffArgs.push('-c:v', 'h264_videotoolbox', '-q:v', '68', '-pix_fmt', 'yuv420p', segPath);
   } else {
     ffArgs.push('-c:v', 'libx264', '-preset', args.preset, '-crf', String(args.crf), '-pix_fmt', 'yuv420p', segPath);
   }
-  const ff = spawn('ffmpeg', ffArgs, { stdio: ['pipe', 'ignore', 'pipe'] });
+  const launchEnv = backendEnv(backend, totalWorkers);
+  const ff = spawn('ffmpeg', ffArgs, { stdio: ['pipe', 'ignore', 'pipe'], env: launchEnv });
   let ffErr = '';
   ff.stderr.on('data', d => { ffErr += d.toString(); });
 
@@ -389,7 +465,6 @@ async function renderChunk({ puppeteer, workerId, totalWorkers, startF, endF, ur
   if (!args.allowNetwork) {
     launchArgs.push('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost');
   }
-  const launchEnv = backendEnv(backend, totalWorkers);
 
   const browser = await puppeteer.launch({
     executablePath: chromePath,
@@ -463,7 +538,8 @@ async function main() {
   const workers = Math.min(args.workers, totalFrames);
   const chromePath = findChrome(args.chrome);
   const backend = resolveBackend(args.backend);
-  console.log(`Renderer: ${backend} (${workers} worker(s), timeout=${args.readyTimeout}ms, net=${args.allowNetwork ? 'open' : 'loopback-only'})`);
+  const videoEncoder = detectThreeVideoEncoder(backend, args);
+  console.log(`Renderer: ${backend} (enc=${videoEncoder}, ${workers} worker(s), timeout=${args.readyTimeout}ms, net=${args.allowNetwork ? 'open' : 'loopback-only'})`);
 
   const server = createStageServer(serveDir, htmlFile, sharedNodeModules, sharedThreeKits);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -482,7 +558,7 @@ async function main() {
       if (startF >= endF) break;
       const segPath = path.join(outDir, `_three_seg_${w}_${process.pid}${segExt}`);
       segPaths.push(segPath);
-      jobs.push(renderChunk({ puppeteer, workerId: w, totalWorkers: workers, startF, endF, url, segPath, chromePath, backend, args }));
+      jobs.push(renderChunk({ puppeteer, workerId: w, totalWorkers: workers, startF, endF, url, segPath, chromePath, backend, videoEncoder, args }));
     }
     await Promise.all(jobs);
   } finally {
@@ -506,6 +582,9 @@ async function main() {
     await runFfmpeg(finalFf);
   } finally {
     for (const p of [...segPaths, listPath]) { try { fs.unlinkSync(p); } catch {} }
+    if (cachedNvidiaIcdPath && cachedNvidiaIcdPath.startsWith(os.tmpdir())) {
+      try { fs.unlinkSync(cachedNvidiaIcdPath); } catch {}
+    }
   }
 
   console.log(`Done: ${outPath} (${args.width}x${args.height} @ ${args.fps}fps, ${args.duration}s, ${workers} workers) in ${((Date.now() - tAll) / 1000).toFixed(1)}s`);
