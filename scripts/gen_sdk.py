@@ -35,6 +35,7 @@ RENAMES = {
     "SvgLayer": "SvgLayer",
     "ImageLayer": "ImageLayer",
     "VideoLayer": "VideoLayer",
+    "ThreeLayer": "ThreeLayer",
     "WaveformLayer": "WaveformLayer",
     "LottieLayer": "LottieLayer",
     "ParticlesLayer": "ParticlesLayer",

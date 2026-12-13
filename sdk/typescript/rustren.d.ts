@@ -521,6 +521,34 @@ export interface VideoLayer extends BaseLayer {
   scale?: number;
 }
 
+export interface ThreeLayer extends BaseLayer {
+  type: "three";
+  /** Explicit X position (optional inside flexbox layout) */
+  x?: number;
+  /** Explicit Y position (optional inside flexbox layout) */
+  y?: number;
+  /** Video width (default: source video width); min: 0 */
+  width?: number;
+  /** Video height (default: source video height); min: 0 */
+  height?: number;
+  /** Local path or video URL (MP4/MOV/WEBM); minLength: 1 */
+  src: string;
+  /** default: "fill" */
+  fit?: "fill" | "cover" | "contain";
+  /** Normalized horizontal focal point for cover cropping; default: 0.5; min: 0; max: 1 */
+  focal_x?: number;
+  /** Normalized vertical focal point for cover cropping; default: 0.5; min: 0; max: 1 */
+  focal_y?: number;
+  /** Rotation angle in degrees; default: 0.0 */
+  rotation?: number;
+  /** Video scale factor from center; default: 1.0 */
+  scale?: number;
+  /** Render Three.js stage with transparent background (VP9 yuva420p WebM); default: false */
+  alpha?: boolean;
+  /** Parallel headless Chromium worker count for Three.js pre-rendering; min: 1 */
+  workers?: number;
+}
+
 export interface WaveformLayer extends BaseLayer {
   type: "waveform";
   /** default: 0.0 */
@@ -723,6 +751,7 @@ export type Layer =
   | SvgLayer
   | ImageLayer
   | VideoLayer
+  | ThreeLayer
   | WaveformLayer
   | LottieLayer
   | ParticlesLayer
