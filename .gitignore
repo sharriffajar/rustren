@@ -38,3 +38,5 @@ examples/components/
 work/
 # Local video project outputs
 out/
+# Node dependencies for <three> / three-kit / cook_glb
+node_modules/

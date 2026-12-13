@@ -1,0 +1,20 @@
+{
+  "name": "rustren-three-kit",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-React Three.js stage toolkit, GSAP deterministic director, and offline glTF asset forge for rustren <three>.",
+  "scripts": {
+    "cook-glb": "node scripts/cook_glb.mjs",
+    "render-three": "node scripts/render_three.mjs"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "^4.1.0",
+    "@gltf-transform/extensions": "^4.1.0",
+    "@gltf-transform/functions": "^4.1.0",
+    "gsap": "^3.13.0",
+    "meshoptimizer": "^0.22.0",
+    "puppeteer-core": "^26.1.0",
+    "three": "^0.187.0"
+  }
+}

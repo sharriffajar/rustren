@@ -1,0 +1,88 @@
+{
+  "version": "1.0.0",
+  "description": "Zero-React, multi-worker-deterministic ESM toolkit for rustren <three> stages. Auto-mounted at ./three-kit/ by scripts/render_three.mjs.",
+  "importmap": {
+    "three": "./node_modules/three/build/three.module.js",
+    "three/addons/": "./node_modules/three/examples/jsm/",
+    "gsap": "./node_modules/gsap/index.js",
+    "three-kit/": "./three-kit/"
+  },
+  "director": {
+    "path": "three-kit/director.mjs",
+    "exports": ["createDirector", "CAMERA_PRESETS"],
+    "presets": [
+      "hero_orbit",
+      "whip_pan",
+      "rack_dolly",
+      "low_reveal",
+      "top_slide",
+      "punch_in",
+      "custom_spline"
+    ],
+    "notes": "Wraps GSAP 3.13+ tl.totalTime(t, true) + CatmullRomCurve3 camera beats + deterministic AnimationMixer.setTime(t). Always use director.fromTo() (never relative .to() or stateful callbacks) for bit-exact --workers N parity.",
+    "snippet": "const dir = createDirector(camera, { beats: [{ start: 0, end: 4, preset: 'hero_orbit', radius: 8, target: [0, 1, 0] }] }); dir.register(block); window.renderFrame = (t) => { dir.seek(t); renderer.render(scene, camera); };"
+  },
+  "blocks": [
+    {
+      "id": "cel_toon_ink",
+      "path": "three-kit/blocks/cel_toon_ink.mjs",
+      "exports": ["createCelPalette", "createToonGradient"],
+      "cost": "very_low",
+      "use_for": "2/3-tone cel-shaded anime/editorial meshes with crisp EdgesGeometry or BackSide hull ink outlines (single-pass, zero post-FX).",
+      "snippet": "const cel = createCelPalette({ inkColor: 0x090d1f }); const b = cel.box(2, 3, 2, 0x24d3f4, { outline: 'edges' });"
+    },
+    {
+      "id": "pmrem_studio",
+      "path": "three-kit/blocks/pmrem_studio.mjs",
+      "exports": ["createPmremStudio"],
+      "cost": "low",
+      "use_for": "3-point studio lighting (hemi + key + rim) + offline RoomEnvironment PMREM PBR reflections with zero HDR network fetch.",
+      "snippet": "const studio = createPmremStudio(renderer, scene, { rimColor: 0x38bdf8, usePmrem: true });"
+    },
+    {
+      "id": "card_2d_in_3d",
+      "path": "three-kit/blocks/card_2d_in_3d.mjs",
+      "exports": ["createCard2DIn3D", "makeCanvasTexture", "loadImageTexture"],
+      "cost": "very_low",
+      "use_for": "Static AI artwork billboards, UI panels, or crisp 2D CanvasTexture illustrations mounted on ink-framed 3D planes with optional neon rim & hover bob.",
+      "snippet": "const tex = await loadImageTexture('./assets/billboard.png'); const card = createCard2DIn3D({ texture: tex, width: 5, height: 5, glowColor: 0x22d3ee, bobAmp: 0.15 });"
+    },
+    {
+      "id": "neon_line2",
+      "path": "three-kit/blocks/neon_line2.mjs",
+      "exports": ["createNeonLine2"],
+      "cost": "low",
+      "use_for": "Resolution-independent thick 3D neon paths, glowing ribbons, anime speed streaks, and progressive draw-on reveals via official three/addons Line2.",
+      "snippet": "const line = createNeonLine2({ points: [[-4,0,0],[0,2,-2],[4,1,0]], color: 0xf43f9e, linewidth: 6, drawStart: 0.2, drawEnd: 1.8 });"
+    },
+    {
+      "id": "stateless_particles",
+      "path": "three-kit/blocks/stateless_particles.mjs",
+      "exports": ["createStatelessParticles"],
+      "cost": "low",
+      "use_for": "Multi-worker-safe 3D particle fields (dust, sparks, snow, speed_lines, confetti) driven purely by closed-form pos(seed, t).",
+      "snippet": "const fx = createStatelessParticles({ preset: 'sparks', count: 90, seed: 1986, colors: [0x22d3ee, 0xfde047] });"
+    },
+    {
+      "id": "turntable_shadow_catcher",
+      "path": "three-kit/blocks/turntable_shadow_catcher.mjs",
+      "exports": ["createTurntableShadowCatcher"],
+      "cost": "very_low",
+      "use_for": "Studio turntable pedestal + zero-pass baked radial contact shadow disc + deterministic squash/stretch hop.",
+      "snippet": "const tt = createTurntableShadowCatcher({ radius: 2.2, spinSpeed: 0.7, hopAmp: 0.35 }); tt.mount.add(heroMesh);"
+    },
+    {
+      "id": "glb_prop",
+      "path": "three-kit/blocks/glb_prop.mjs",
+      "exports": ["loadGlbProp"],
+      "cost": "low_to_med",
+      "use_for": "Loads a cooked .glb (+ .meta.json from scripts/cook_glb.mjs) and drives glTF clips deterministically via AnimationMixer.setTime(t).",
+      "snippet": "const prop = await loadGlbProp('./assets/hero.glb', { scale: 1.2, clip: 0 }); scene.add(prop.object); dir.register(prop);"
+    }
+  ],
+  "offline_forge": {
+    "script": "scripts/cook_glb.mjs",
+    "command": "node scripts/cook_glb.mjs --in raw.glb --out out/<proj>/assets/hero.glb --target-size 2.0 --max-tris 35000 --max-tex 1024",
+    "outputs": ["<out>.glb", "<out>.meta.json"]
+  }
+}
