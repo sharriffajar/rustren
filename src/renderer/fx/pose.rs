@@ -10,6 +10,7 @@ fn layer_base_scale(kind: &LayerKind) -> f32 {
         | LayerKind::Text { scale, .. }
         | LayerKind::Image { scale, .. }
         | LayerKind::Video { scale, .. }
+        | LayerKind::Three { scale, .. }
         | LayerKind::Waveform { scale, .. }
         | LayerKind::Lottie { scale, .. }
         | LayerKind::Particles { scale, .. }
@@ -29,6 +30,7 @@ pub(in crate::renderer) fn set_layer_base_scale(kind: &mut LayerKind, val: f32) 
         | LayerKind::Text { scale, .. }
         | LayerKind::Image { scale, .. }
         | LayerKind::Video { scale, .. }
+        | LayerKind::Three { scale, .. }
         | LayerKind::Waveform { scale, .. }
         | LayerKind::Lottie { scale, .. }
         | LayerKind::Particles { scale, .. }
@@ -53,6 +55,7 @@ pub(in crate::renderer) fn layer_pose_offset_and_scale(
         | LayerKind::Image { x, y, .. }
         | LayerKind::Svg { x, y, .. }
         | LayerKind::Video { x, y, .. }
+        | LayerKind::Three { x, y, .. }
         | LayerKind::Waveform { x, y, .. }
         | LayerKind::Lottie { x, y, .. }
         | LayerKind::Particles { x, y, .. }
@@ -90,6 +93,7 @@ pub(in crate::renderer) fn layer_base_opacity(kind: &LayerKind) -> f32 {
         | LayerKind::Image { opacity, .. }
         | LayerKind::Svg { opacity, .. }
         | LayerKind::Video { opacity, .. }
+        | LayerKind::Three { opacity, .. }
         | LayerKind::Waveform { opacity, .. }
         | LayerKind::Lottie { opacity, .. }
         | LayerKind::Particles { opacity, .. }
@@ -109,6 +113,7 @@ pub(in crate::renderer) fn set_layer_opacity(kind: &mut LayerKind, val: f32) {
         | LayerKind::Image { opacity, .. }
         | LayerKind::Svg { opacity, .. }
         | LayerKind::Video { opacity, .. }
+        | LayerKind::Three { opacity, .. }
         | LayerKind::Waveform { opacity, .. }
         | LayerKind::Lottie { opacity, .. }
         | LayerKind::Particles { opacity, .. }
@@ -138,6 +143,7 @@ pub(in crate::renderer) fn is_extrinsic_pose_prop(prop: AnimProperty) -> bool {
 fn layer_kind_fx_static(kind: &LayerKind, time_sec: f32) -> bool {
     match kind {
         LayerKind::Video { .. }
+        | LayerKind::Three { .. }
         | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
         | LayerKind::Particles { .. }

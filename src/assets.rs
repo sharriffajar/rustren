@@ -78,6 +78,7 @@ pub struct VideoAsset {
     pub fps: f32,
     pub has_audio: bool,
     pub has_alpha: bool,
+    input_decoder: Option<&'static str>,
     pub path: PathBuf,
     pub frame_count: usize,
     /// Number of frames a windowed decode keeps resident.
@@ -107,6 +108,7 @@ impl VideoAsset {
             fps,
             has_audio,
             has_alpha: false,
+            input_decoder: None,
             path,
             frame_count,
             cache_capacity: VIDEO_CACHE_MAX_FRAMES.min(frame_count.max(1)),
@@ -203,6 +205,10 @@ impl VideoAsset {
             let seek = ((start as f64 - 0.5).max(0.0)) / fps as f64;
             cmd.args(["-ss", &format!("{seek:.6}")]);
         }
+        if let Some(dec) = self.input_decoder {
+            // Matroska/WebM VP8/VP9 alpha requires libvpx input decoder before `-i`.
+            cmd.args(["-c:v", dec]);
+        }
         let mut child = cmd
             .arg("-i")
             .arg(&self.path)
@@ -279,6 +285,9 @@ impl VideoAsset {
                     let mut buf = vec![0u8; frame_bytes];
                     match reader.read_exact(&mut buf) {
                         Ok(()) => {
+                            if self.has_alpha {
+                                premultiply_rgba(&mut buf);
+                            }
                             dec.next_frame += 1;
                             frames.push(buf);
                         }
@@ -588,7 +597,7 @@ impl AssetStore {
         let mut captions = HashMap::new();
         collect_layer_assets(
             &scene.layers,
-            scene.canvas.duration_secs,
+            &scene.canvas,
             cache_dir,
             base_dir,
             video_cache_bytes,
@@ -678,7 +687,7 @@ fn collect_mesh3d_models_into(
 
 fn collect_layer_assets(
     layers: &[Layer],
-    scene_duration_secs: f32,
+    canvas: &crate::schema::Canvas,
     cache_dir: &Path,
     base_dir: Option<&Path>,
     video_cache_bytes: usize,
@@ -693,7 +702,7 @@ fn collect_layer_assets(
         if let Some(ref matte) = layer.matte_layer {
             collect_layer_assets(
                 std::slice::from_ref(matte.as_ref()),
-                scene_duration_secs,
+                canvas,
                 cache_dir,
                 base_dir,
                 video_cache_bytes,
@@ -756,6 +765,38 @@ fn collect_layer_assets(
                     videos.insert(src.clone(), asset);
                 }
             }
+            LayerKind::Three {
+                src,
+                width,
+                height,
+                alpha,
+                workers,
+                ..
+            } => {
+                let key = three_video_store_key(
+                    src,
+                    layer,
+                    canvas.duration_secs,
+                    *width,
+                    *height,
+                    *alpha,
+                );
+                if let std::collections::hash_map::Entry::Vacant(entry) = videos.entry(key) {
+                    let asset = load_three_asset(
+                        src,
+                        layer,
+                        canvas,
+                        *width,
+                        *height,
+                        *alpha,
+                        *workers,
+                        cache_dir,
+                        base_dir,
+                        video_cache_bytes,
+                    )?;
+                    entry.insert(asset);
+                }
+            }
             LayerKind::Waveform {
                 audio_src: Some(src),
                 audio_offset_sec,
@@ -764,7 +805,7 @@ fn collect_layer_assets(
                 if !src.is_empty() && !audio_envelopes.contains_key(src) {
                     let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
                     let max_dur =
-                        (scene_duration_secs + audio_offset_sec.max(0.0) + 1.0).min(600.0);
+                        (canvas.duration_secs + audio_offset_sec.max(0.0) + 1.0).min(600.0);
                     let pcm = crate::encoder::decode_audio_pcm_mono(&path, 8000, Some(max_dur))?;
                     audio_envelopes.insert(src.clone(), pcm);
                 }
@@ -793,7 +834,7 @@ fn collect_layer_assets(
             LayerKind::Container { children, .. } => {
                 collect_layer_assets(
                     children,
-                    scene_duration_secs,
+                    canvas,
                     cache_dir,
                     base_dir,
                     video_cache_bytes,
@@ -839,13 +880,481 @@ fn pix_fmt_has_alpha(pix_fmt: &str) -> bool {
         || f == "pal8"
 }
 
+fn locate_render_three_script(html_path: &Path, base_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Ok(env_p) = std::env::var("RUSTREN_THREE_SCRIPT") {
+        let p = PathBuf::from(env_p.trim());
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let mut candidates = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("scripts/render_three.mjs"));
+    }
+    if let Some(dir) = base_dir {
+        candidates.push(dir.join("scripts/render_three.mjs"));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("scripts/render_three.mjs"));
+        if let Some(parent) = dir.parent() {
+            candidates.push(parent.join("scripts/render_three.mjs"));
+            if let Some(gp) = parent.parent() {
+                candidates.push(gp.join("scripts/render_three.mjs"));
+            }
+        }
+    }
+    if let Some(dir) = html_path.parent() {
+        candidates.push(dir.join("render_three.mjs"));
+    }
+    if let Some(dir) = base_dir {
+        candidates.push(dir.join("render_three.mjs"));
+    }
+    candidates.into_iter().find(|p| p.exists())
+}
+
+/// Composite lookup key for `<three>` entries inside `AssetStore.videos`.
+/// Distinguishes multiple `<three>` layers referencing the same `stage.html`
+/// with different dimensions, duration, or alpha mode without requiring callers
+/// to thread canvas dimensions through offscreen container renders.
+pub fn three_video_store_key(
+    src: &str,
+    layer: &Layer,
+    scene_duration: f32,
+    width: Option<f32>,
+    height: Option<f32>,
+    alpha: bool,
+) -> String {
+    let w_tag = width
+        .map(|v| format!("{}", ((v.round().max(16.0) as u32 + 1) & !1).max(2)))
+        .unwrap_or_else(|| "auto".to_string());
+    let h_tag = height
+        .map(|v| format!("{}", ((v.round().max(16.0) as u32 + 1) & !1).max(2)))
+        .unwrap_or_else(|| "auto".to_string());
+    let dur = layer
+        .duration_secs
+        .or_else(|| layer.end_sec.map(|e| (e - layer.start_sec).max(0.1)))
+        .unwrap_or_else(|| (scene_duration - layer.start_sec).max(0.1));
+    format!(
+        "three://{src}#w={w_tag}&h={h_tag}&dur={dur:.3}&alpha={}",
+        u8::from(alpha)
+    )
+}
+
+fn is_three_sidecar_ext(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "js" | "mjs"
+            | "cjs"
+            | "css"
+            | "json"
+            | "glb"
+            | "gltf"
+            | "bin"
+            | "vrm"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "svg"
+            | "hdr"
+            | "exr"
+            | "ktx2"
+            | "glsl"
+            | "wgsl"
+            | "vert"
+            | "frag"
+            | "wasm"
+            | "ttf"
+            | "otf"
+            | "woff"
+            | "woff2"
+    )
+}
+
+fn collect_three_sidecars(
+    root: &Path,
+    html_canon: Option<&Path>,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(String, PathBuf)>,
+) {
+    const MAX_DEPTH: usize = 4;
+    const MAX_FILES: usize = 512;
+    if depth > MAX_DEPTH || out.len() >= MAX_FILES {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= MAX_FILES {
+            break;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with('.')
+            || name_str == "node_modules"
+            || name_str == "target"
+            || name_str.starts_with("_three_seg_")
+            || name_str.starts_with("_three_concat_")
+        {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(sym_meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if sym_meta.file_type().is_symlink() {
+            // Never recurse into symlinked directories (e.g. shared node_modules);
+            // allow hashing symlinked regular asset files cleanly.
+            if !fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+                continue;
+            }
+        } else if sym_meta.is_dir() {
+            collect_three_sidecars(root, html_canon, &path, depth + 1, out);
+            continue;
+        } else if !sym_meta.is_file() {
+            continue;
+        }
+
+        if let Some(hc) = html_canon
+            && fs::canonicalize(&path).ok().as_deref() == Some(hc)
+        {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !is_three_sidecar_ext(ext) {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        out.push((rel, path));
+    }
+}
+
+/// Content-addressed SHA-256 hash for `<three>` cache invalidation.
+/// Covers `stage.html`, render parameters, `render_three.mjs` bytes, optional
+/// render flags, and all local 3D/ESM/asset sidecars in `stage.html`'s directory
+/// (while ignoring sibling `.html` files like `scene.html` and rendered media).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_three_cache_hash(
+    html_path: &Path,
+    script_path: Option<&Path>,
+    w: u32,
+    h: u32,
+    fps: u32,
+    dur_tag: &str,
+    alpha: bool,
+    extra_flags: &[(&str, &str)],
+) -> Result<String> {
+    const MAX_FULL_HASH_BYTES: u64 = 20 * 1024 * 1024;
+    let html_bytes = fs::read(html_path)
+        .with_context(|| format!("Failed to read Three.js stage HTML: {}", html_path.display()))?;
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"rustren-three-v2\0");
+    hasher.update(html_bytes.len().to_le_bytes());
+    hasher.update(&html_bytes);
+    hasher.update(w.to_le_bytes());
+    hasher.update(h.to_le_bytes());
+    hasher.update(fps.to_le_bytes());
+    hasher.update(dur_tag.as_bytes());
+    hasher.update([u8::from(alpha)]);
+
+    if let Some(sp) = script_path
+        && let Ok(script_bytes) = fs::read(sp)
+    {
+        hasher.update(b"\0script\0");
+        hasher.update(script_bytes.len().to_le_bytes());
+        hasher.update(&script_bytes);
+
+        // If stage.html imports shared `three-kit/`, also hash shared toolkit files
+        // so upgrades to director.mjs or blocks automatically invalidate cache.
+        if html_bytes.windows(10).any(|w| w == b"three-kit/")
+            && let Some(kit_dir) = sp.parent().and_then(|p| p.parent()).map(|r| r.join("three-kit"))
+            && kit_dir.is_dir()
+        {
+            let mut kit_files = Vec::new();
+            collect_three_sidecars(&kit_dir, None, &kit_dir, 0, &mut kit_files);
+            kit_files.sort_by(|a, b| a.0.cmp(&b.0));
+            for (rel, path) in kit_files {
+                if let Ok(bytes) = fs::read(&path) {
+                    hasher.update(b"\0kit\0");
+                    hasher.update(rel.as_bytes());
+                    hasher.update(b"\0");
+                    hasher.update(bytes.len().to_le_bytes());
+                    hasher.update(&bytes);
+                }
+            }
+        }
+    }
+
+    for (k, v) in extra_flags {
+        hasher.update(b"\0flag\0");
+        hasher.update(k.as_bytes());
+        hasher.update(b"=");
+        hasher.update(v.as_bytes());
+    }
+
+    if let Some(stage_dir) = html_path.parent() {
+        let html_canon = fs::canonicalize(html_path).ok();
+        let mut sidecars = Vec::new();
+        collect_three_sidecars(stage_dir, html_canon.as_deref(), stage_dir, 0, &mut sidecars);
+        sidecars.sort_by(|a, b| a.0.cmp(&b.0));
+        for (rel, path) in sidecars {
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            hasher.update(b"\0dep\0");
+            hasher.update(rel.as_bytes());
+            hasher.update(b"\0");
+            hasher.update(meta.len().to_le_bytes());
+            if meta.len() <= MAX_FULL_HASH_BYTES {
+                if let Ok(bytes) = fs::read(&path) {
+                    hasher.update(&bytes);
+                }
+            } else {
+                use std::io::{Read, Seek, SeekFrom};
+                if let Ok(mut f) = fs::File::open(&path) {
+                    let mut buf = vec![0u8; 65536];
+                    if let Ok(n) = f.read(&mut buf) {
+                        hasher.update(&buf[..n]);
+                    }
+                    if f.seek(SeekFrom::End(-65536)).is_ok()
+                        && let Ok(n) = f.read(&mut buf)
+                    {
+                        hasher.update(&buf[..n]);
+                    }
+                }
+                if let Ok(mtime) = meta.modified()
+                    && let Ok(d) = mtime.duration_since(std::time::UNIX_EPOCH)
+                {
+                    hasher.update(d.as_nanos().to_le_bytes());
+                }
+            }
+        }
+    }
+
+    let digest = hasher.finalize();
+    Ok(digest.iter().take(8).map(|b| format!("{b:02x}")).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_three_asset(
+    src: &str,
+    layer: &Layer,
+    canvas: &crate::schema::Canvas,
+    width: Option<f32>,
+    height: Option<f32>,
+    alpha: bool,
+    workers: Option<u32>,
+    cache_dir: &Path,
+    base_dir: Option<&Path>,
+    video_cache_bytes: usize,
+) -> Result<VideoAsset> {
+    let trimmed = src.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return Err(anyhow!(
+            "Three.js <three> layer requires a local HTML file, got remote URL: {src}"
+        ));
+    }
+    let html_path = resolve_to_path_with_base(trimmed, cache_dir, base_dir)?;
+    let script_opt = locate_render_three_script(&html_path, base_dir);
+
+    let w = ((width.map(|v| v.round().max(16.0) as u32).unwrap_or(canvas.width) + 1) & !1).max(2);
+    let h = ((height.map(|v| v.round().max(16.0) as u32).unwrap_or(canvas.height) + 1) & !1).max(2);
+    let fps = canvas.fps.max(1);
+    let dur = layer
+        .duration_secs
+        .or_else(|| layer.end_sec.map(|e| (e - layer.start_sec).max(0.1)))
+        .unwrap_or_else(|| (canvas.duration_secs - layer.start_sec).max(0.1));
+    let dur_tag = format!("{dur:.3}");
+
+    let env_backend = std::env::var("RUSTREN_THREE_BACKEND")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let env_chrome = std::env::var("RUSTREN_THREE_CHROME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let env_timeout = std::env::var("RUSTREN_THREE_TIMEOUT_MS")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let env_crf = std::env::var("RUSTREN_THREE_CRF")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let env_png = std::env::var("RUSTREN_THREE_PNG")
+        .ok()
+        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    let env_allow_net = std::env::var("RUSTREN_THREE_ALLOW_NETWORK")
+        .ok()
+        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+
+    let mut extra_flags: Vec<(&str, &str)> = Vec::new();
+    if let Some(ref b) = env_backend {
+        extra_flags.push(("backend", b.as_str()));
+    }
+    if let Some(ref c) = env_crf {
+        extra_flags.push(("crf", c.as_str()));
+    }
+    if env_png {
+        extra_flags.push(("png", "1"));
+    }
+
+    let hex = compute_three_cache_hash(
+        &html_path,
+        script_opt.as_deref(),
+        w,
+        h,
+        fps,
+        &dur_tag,
+        alpha,
+        &extra_flags,
+    )?;
+    let ext = if alpha { "webm" } else { "mp4" };
+
+    fs::create_dir_all(cache_dir)?;
+    let cached_path = cache_dir.join(format!("three_{hex}.{ext}"));
+    if !cached_path.exists() || fs::metadata(&cached_path).map(|m| m.len()).unwrap_or(0) == 0 {
+        let script = script_opt.ok_or_else(|| {
+            anyhow!(
+                "Could not locate scripts/render_three.mjs for <three src=\"{src}\">. \
+                 Set RUSTREN_THREE_SCRIPT or run from a directory containing scripts/render_three.mjs."
+            )
+        })?;
+        let tmp_path = cache_dir.join(format!(".tmp_three_{}_{}.{ext}", std::process::id(), hex));
+        let worker_count = workers.unwrap_or(2).clamp(1, 8);
+
+        let mut node_paths: Vec<PathBuf> = Vec::new();
+        let mut push_unique = |p: PathBuf| {
+            if p.exists() && !node_paths.contains(&p) {
+                node_paths.push(p);
+            }
+        };
+        if let Some(dir) = html_path.parent() {
+            push_unique(dir.join("node_modules"));
+        }
+        if let Some(dir) = base_dir {
+            push_unique(dir.join("node_modules"));
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            for rel in ["node_modules", "out/three-test/node_modules"] {
+                push_unique(cwd.join(rel));
+            }
+        }
+        if let Some(script_parent) = script.parent().and_then(|p| p.parent()) {
+            push_unique(script_parent.join("node_modules"));
+            push_unique(script_parent.join("out/three-test/node_modules"));
+        }
+        if let Ok(existing) = std::env::var("NODE_PATH") {
+            for part in std::env::split_paths(&existing) {
+                push_unique(part);
+            }
+        }
+
+        let mut cmd = Command::new("node");
+        cmd.arg(&script)
+            .arg("--html")
+            .arg(&html_path)
+            .arg("--out")
+            .arg(&tmp_path)
+            .args([
+                "--width",
+                &w.to_string(),
+                "--height",
+                &h.to_string(),
+                "--fps",
+                &fps.to_string(),
+                "--duration",
+                &dur_tag,
+                "--workers",
+                &worker_count.to_string(),
+            ]);
+        if alpha {
+            cmd.arg("--alpha");
+        }
+        if env_png {
+            cmd.arg("--png");
+        }
+        if env_allow_net {
+            cmd.arg("--allow-network");
+        }
+        if let Some(ref backend) = env_backend {
+            cmd.args(["--backend", backend]);
+        }
+        if let Some(ref chrome) = env_chrome {
+            cmd.args(["--chrome", chrome]);
+        }
+        if let Some(ref timeout) = env_timeout {
+            cmd.args(["--ready-timeout", timeout]);
+        }
+        if let Some(ref crf) = env_crf {
+            cmd.args(["--crf", crf]);
+        }
+        for nm in &node_paths {
+            cmd.arg("--node-modules").arg(nm);
+        }
+        if !node_paths.is_empty() {
+            let joined = std::env::join_paths(&node_paths).unwrap_or_default();
+            cmd.env("NODE_PATH", joined);
+        }
+
+        let out = cmd
+            .output()
+            .with_context(|| format!("Failed to invoke node {}", script.display()))?;
+        if !out.status.success() {
+            let _ = fs::remove_file(&tmp_path);
+            let stderr_s = String::from_utf8_lossy(&out.stderr);
+            let stdout_s = String::from_utf8_lossy(&out.stdout);
+            let stdout_tail = if stdout_s.trim().is_empty() {
+                String::new()
+            } else {
+                let tail: String = stdout_s
+                    .lines()
+                    .rev()
+                    .take(12)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                format!("\n--- stdout tail ---\n{tail}")
+            };
+            return Err(anyhow!(
+                "Three.js stage render failed for {}:\n{}{}",
+                html_path.display(),
+                stderr_s,
+                stdout_tail
+            ));
+        }
+        fs::rename(&tmp_path, &cached_path).with_context(|| {
+            format!(
+                "Failed to commit cached Three.js render to {}",
+                cached_path.display()
+            )
+        })?;
+    }
+
+    load_video_asset(&cached_path, video_cache_bytes)
+}
+
 fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset> {
     let probe = Command::new("ffprobe")
         .args([
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_frames,duration",
+            "stream=codec_name,codec_type,width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_frames,duration:stream_tags",
             "-show_entries",
             "format=duration",
             "-of",
@@ -873,6 +1382,7 @@ fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset>
     let mut fps = 30.0f32;
     let mut has_audio = false;
     let mut has_alpha = false;
+    let mut input_decoder: Option<&'static str> = None;
     let mut has_video = false;
     let mut nb_frames: Option<usize> = None;
     let mut duration: Option<f64> = None;
@@ -882,10 +1392,21 @@ fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset>
             Some("video") if !has_video => {
                 width = st["width"].as_u64().unwrap_or(0) as u32;
                 height = st["height"].as_u64().unwrap_or(0) as u32;
-                has_alpha = st["pix_fmt"]
-                    .as_str()
-                    .map(pix_fmt_has_alpha)
-                    .unwrap_or(false);
+                let codec = st["codec_name"].as_str().unwrap_or("");
+                let tag_alpha = st["tags"]["alpha_mode"].as_str() == Some("1")
+                    || st["tags"]["ALPHA_MODE"].as_str() == Some("1");
+                has_alpha = tag_alpha
+                    || st["pix_fmt"]
+                        .as_str()
+                        .map(pix_fmt_has_alpha)
+                        .unwrap_or(false);
+                if has_alpha {
+                    input_decoder = match codec {
+                        "vp9" => Some("libvpx-vp9"),
+                        "vp8" => Some("libvpx"),
+                        _ => None,
+                    };
+                }
                 fps = st["r_frame_rate"]
                     .as_str()
                     .and_then(parse_fps_rational_opt)
@@ -935,6 +1456,7 @@ fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset>
         fps,
         has_audio,
         has_alpha,
+        input_decoder,
         path: path.to_path_buf(),
         frame_count,
         cache_capacity,

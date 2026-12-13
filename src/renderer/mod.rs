@@ -617,6 +617,7 @@ fn is_overlay_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
     }
     match &layer.kind {
         LayerKind::Video { .. }
+        | LayerKind::Three { .. }
         | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
         | LayerKind::Particles { .. }
@@ -699,42 +700,87 @@ pub fn detect_direct_overlay_plan(
         return None;
     }
 
-    let LayerKind::Video {
-        x,
-        y,
-        width,
-        height,
-        src,
-        fit,
-        trim_start_sec,
-        trim_end_sec,
-        playback_rate,
-        loop_video,
-        focal_x,
-        focal_y,
-        luma_key,
-        opacity,
-        rotation,
-        scale,
-        ..
-    } = &base_layer.kind
-    else {
-        return None;
-    };
+    let (x, y, width, height, video_key, fit, focal_x, focal_y, opacity, rotation, scale) =
+        match &base_layer.kind {
+            LayerKind::Video {
+                x,
+                y,
+                width,
+                height,
+                src,
+                fit,
+                trim_start_sec,
+                trim_end_sec,
+                playback_rate,
+                loop_video,
+                focal_x,
+                focal_y,
+                luma_key,
+                opacity,
+                rotation,
+                scale,
+                ..
+            } => {
+                if luma_key.is_some()
+                    || trim_start_sec.abs() > 1e-4
+                    || trim_end_sec.is_some()
+                    || (*playback_rate - 1.0).abs() > 1e-4
+                    || *loop_video
+                {
+                    return None;
+                }
+                (
+                    x,
+                    y,
+                    width,
+                    height,
+                    src.clone(),
+                    fit,
+                    focal_x,
+                    focal_y,
+                    opacity,
+                    rotation,
+                    scale,
+                )
+            }
+            LayerKind::Three {
+                x,
+                y,
+                width,
+                height,
+                src,
+                alpha,
+                fit,
+                focal_x,
+                focal_y,
+                opacity,
+                rotation,
+                scale,
+                ..
+            } => {
+                if *alpha {
+                    return None;
+                }
+                let key = crate::assets::three_video_store_key(
+                    src,
+                    base_layer,
+                    scene.canvas.duration_secs,
+                    *width,
+                    *height,
+                    *alpha,
+                );
+                (
+                    x, y, width, height, key, fit, focal_x, focal_y, opacity, rotation, scale,
+                )
+            }
+            _ => return None,
+        };
 
-    if luma_key.is_some()
-        || *opacity < 1.0 - 1e-4
-        || rotation.abs() > 1e-4
-        || (*scale - 1.0).abs() > 1e-4
-        || trim_start_sec.abs() > 1e-4
-        || trim_end_sec.is_some()
-        || (*playback_rate - 1.0).abs() > 1e-4
-        || *loop_video
-    {
+    if *opacity < 1.0 - 1e-4 || rotation.abs() > 1e-4 || (*scale - 1.0).abs() > 1e-4 {
         return None;
     }
 
-    let video = assets.videos.get(src)?;
+    let video = assets.videos.get(&video_key)?;
     if video.has_alpha || video.frame_count == 0 || !video.path.exists() {
         return None;
     }
@@ -999,6 +1045,7 @@ fn compute_region_signature(layers: &[Layer], time_sec: f32, dur: f32) -> Option
         }
         match &l.kind {
             LayerKind::Video { .. }
+            | LayerKind::Three { .. }
             | LayerKind::Waveform { .. }
             | LayerKind::Lottie { .. }
             | LayerKind::Caption { .. }
@@ -1374,7 +1421,14 @@ pub fn render_frame_at_time_with_base_profile(
     let first_overwrites_all = static_prefix_len == 0
         && scene.world.is_none()
         && active_indices.first().is_some_and(|&i| {
-            media::layer_overwrites_full_canvas_opaquely(&slice[i], assets, time_sec, width, height)
+            media::layer_overwrites_full_canvas_opaquely(
+                &slice[i],
+                assets,
+                scene.canvas.duration_secs,
+                time_sec,
+                width,
+                height,
+            )
         });
 
     let mut pixmap = if first_overwrites_all {
@@ -1583,6 +1637,13 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
             ..
         }
         | LayerKind::Video {
+            x,
+            y,
+            rotation,
+            scale,
+            ..
+        }
+        | LayerKind::Three {
             x,
             y,
             rotation,
@@ -1981,8 +2042,9 @@ fn render_layer_inner(
             parent_opacity,
             parent_transform,
         ),
-        LayerKind::Video { .. } => media::render_video_layer(
+        LayerKind::Video { .. } | LayerKind::Three { .. } => media::render_video_layer(
             layer,
+            scene_duration,
             time_sec,
             assets,
             pixmap,
@@ -2320,6 +2382,7 @@ mod perf_unit_tests {
         assert!(!media::layer_overwrites_full_canvas_opaquely(
             &video_layer,
             &assets,
+            5.0,
             2.5,
             1080,
             1920

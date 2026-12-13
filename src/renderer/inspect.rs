@@ -661,6 +661,16 @@ fn inspect_layer_layout(
             opacity,
             scale,
             ..
+        }
+        | LayerKind::Three {
+            src,
+            x,
+            y,
+            width,
+            height,
+            opacity,
+            scale,
+            ..
         } => {
             let (vx, vy) = resolve_xy(layer, layout_override, *x, *y, local_t);
             let (sw, sh) = assets
@@ -675,10 +685,15 @@ fn inspect_layer_layout(
             let h = eval_property(&layer.animations, AnimProperty::Height, local_t, base_h) * s;
             let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
                 * parent_opacity;
+            let layer_type = if matches!(layer.kind, LayerKind::Three { .. }) {
+                "three"
+            } else {
+                "video"
+            };
             LayerLayoutInfo {
                 path: path.to_string(),
                 name: layer.name.clone(),
-                layer_type: "video".to_string(),
+                layer_type: layer_type.to_string(),
                 x: vx,
                 y: vy,
                 w,

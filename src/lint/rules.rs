@@ -438,6 +438,7 @@ fn static_layer_bounds(layer: &Layer) -> Option<(f32, f32, f32, f32)> {
         LayerKind::Svg { x, y, width: Some(w), height: Some(h), .. }
         | LayerKind::Image { x, y, width: Some(w), height: Some(h), .. }
         | LayerKind::Video { x, y, width: Some(w), height: Some(h), .. }
+        | LayerKind::Three { x, y, width: Some(w), height: Some(h), .. }
         | LayerKind::Lottie { x, y, width: Some(w), height: Some(h), .. }
         | LayerKind::Container { x, y, width: Some(w), height: Some(h), .. } => Some((*x, *y, *w, *h)),
         LayerKind::Text { x, y, font_size, max_width: Some(w), .. } => Some((*x, *y, *w, *font_size * 1.2)),

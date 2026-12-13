@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::animations::parse_animations;
 use super::attrs::{
-    attr_f32, attr_flag, attr_str, get_attr_f32, get_attr_str, parse_align, parse_anchor,
+    attr_bool, attr_f32, attr_flag, attr_str, get_attr_f32, get_attr_str, parse_align, parse_anchor,
     parse_dash_array, parse_easing_attr, parse_fit, parse_font_weight, parse_gradient_from_str,
     parse_inline_text_spans, parse_px_f32, parse_shadow_shorthand, resolve_border_style,
     resolve_box_sides, resolve_color_and_gradient,
@@ -438,12 +438,24 @@ fn parse_layer_element(
             trim_start_sec: get_attr_f32(elem, "trim-start").unwrap_or(0.0),
             trim_end_sec: get_attr_f32(elem, "trim-end"),
             playback_rate: get_attr_f32(elem, "playback-rate").unwrap_or(1.0),
-            loop_video: attr_flag(elem, &["loop", "loop-video"]),
+            loop_video: attr_bool(elem, &["loop", "loop-video"]),
             focal_x: attr_f32(elem, &["focal-x", "focal_x"]).unwrap_or(0.5),
             focal_y: attr_f32(elem, &["focal-y", "focal_y"]).unwrap_or(0.5),
             luma_key: attr_f32(elem, &["luma-key", "luma_key"]),
             volume: get_attr_f32(elem, "volume").unwrap_or(1.0),
             muted: get_attr_str(elem, "muted").is_some(),
+            opacity, rotation, scale,
+        },
+        "three" => LayerKind::Three {
+            x, y,
+            width: get_attr_f32(elem, "width"),
+            height: get_attr_f32(elem, "height"),
+            src: get_attr_str(elem, "src").unwrap_or_default(),
+            alpha: attr_bool(elem, &["alpha"]),
+            workers: get_attr_f32(elem, "workers").map(|v| v.round().max(1.0) as u32),
+            fit: parse_fit(get_attr_str(elem, "fit").as_deref()),
+            focal_x: attr_f32(elem, &["focal-x", "focal_x"]).unwrap_or(0.5),
+            focal_y: attr_f32(elem, &["focal-y", "focal_y"]).unwrap_or(0.5),
             opacity, rotation, scale,
         },
         "waveform" => LayerKind::Waveform {
@@ -535,7 +547,7 @@ fn parse_layer_element(
                 clip: get_attr_str(elem, "clip").is_some()
                     || get_attr_str(elem, "overflow").as_deref() == Some("hidden"),
                 clip_feather: get_attr_f32(elem, "clip-feather").unwrap_or(0.0),
-                cascade_opacity: attr_flag(elem, &["cascade-opacity", "cascade_opacity"]),
+                cascade_opacity: attr_bool(elem, &["cascade-opacity", "cascade_opacity"]),
                 timeline,
                 stagger_secs: attr_f32(elem, &["stagger", "stagger-secs"]).unwrap_or(0.0),
                 children,

@@ -3200,3 +3200,263 @@ fn prop_lottie_drop_prevents_ptr_aba_cache_corruption() {
         );
     }
 }
+
+#[test]
+fn prop_vp9_alpha_webm_composites_transparently_over_background() {
+    let dir = std::env::temp_dir().join(format!("rustren_vp9_alpha_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let png_path = dir.join("half.png");
+    let webm_path = dir.join("half.webm");
+
+    // 32x32 PNG: left half opaque red (255,0,0,255), right half fully transparent (0,0,0,0).
+    let mut img = image::RgbaImage::new(32, 32);
+    for y in 0..32 {
+        for x in 0..32 {
+            if x < 16 {
+                img.put_pixel(x, y, image::Rgba([255, 0, 0, 255]));
+            } else {
+                img.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+            }
+        }
+    }
+    img.save(&png_path).unwrap();
+
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-loop",
+            "1",
+            "-i",
+            png_path.to_str().unwrap(),
+            "-t",
+            "0.2",
+            "-r",
+            "10",
+            "-c:v",
+            "libvpx-vp9",
+            "-pix_fmt",
+            "yuva420p",
+            "-crf",
+            "20",
+            "-b:v",
+            "0",
+            webm_path.to_str().unwrap(),
+        ])
+        .status()
+        .expect("ffmpeg must be installed");
+    assert!(status.success(), "ffmpeg failed to encode VP9 yuva420p test clip");
+
+    let scene: Scene = serde_json::from_value(json!({
+        "canvas": { "width": 32, "height": 32, "fps": 10, "duration_secs": 0.2, "background": "#0000FF" },
+        "layers": [{
+            "type": "video",
+            "src": webm_path.to_str().unwrap(),
+            "x": 0, "y": 0, "width": 32, "height": 32
+        }]
+    }))
+    .unwrap();
+    let assets = AssetStore::load_for_scene(&scene, &dir).unwrap();
+    let video = assets.videos.get(webm_path.to_str().unwrap()).unwrap();
+    assert!(video.has_alpha, "VP9 WebM alpha_mode=1 must set VideoAsset.has_alpha = true");
+
+    let buf = render_frame_at_time(&scene, &assets, 0.0).unwrap();
+    let left = px_at(&buf, 32, 6, 16);
+    let right = px_at(&buf, 32, 26, 16);
+    assert!(left[0] > 200 && left[2] < 40, "left half must stay opaque red, got {left:?}");
+    assert!(right[2] > 220 && right[0] < 30, "right half must reveal #0000FF background (not black), got {right:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn prop_three_layer_html_json_draft_and_service_isolation() {
+    let html = r##"
+        <scene width="1080" height="1920" fps="30" duration="4.0" background="#FFF7ED">
+          <three src="stage.html" x="0" y="0" width="1080" height="1920" alpha="true" workers="4" />
+          <text x="540" y="100" color="#111111" font-size="48">Sibling After Self-Closing Three</text>
+        </scene>
+    "##;
+    let mut scene = parse_html_scene(html).unwrap();
+    assert_eq!(scene.layers.len(), 2, "self-closing <three /> must not swallow following siblings");
+    match &scene.layers[0].kind {
+        LayerKind::Three {
+            src,
+            width,
+            height,
+            alpha,
+            workers,
+            ..
+        } => {
+            assert_eq!(src, "stage.html");
+            assert_eq!(*width, Some(1080.0));
+            assert_eq!(*height, Some(1920.0));
+            assert!(*alpha);
+            assert_eq!(*workers, Some(4));
+        }
+        other => panic!("expected LayerKind::Three, got {other:?}"),
+    }
+
+    // Service mode must reject `<three>` when local paths are disabled.
+    assert!(validate_scene_for_service(&scene, &ServiceLimits::default()).is_err());
+
+    // Draft preview must downscale `<three>` dimensions and canvas fps cleanly.
+    scene.apply_draft_preview(480, 12);
+    assert!(scene.canvas.fps <= 12);
+    if let LayerKind::Three { width, height, .. } = &scene.layers[0].kind {
+        assert!(
+            (width.unwrap() - scene.canvas.width as f32).abs() < 1.0
+                && (height.unwrap() - scene.canvas.height as f32).abs() < 1.0
+        );
+    }
+}
+
+#[test]
+fn prop_three_draft_omitted_dimensions_no_double_shrink() {
+    let html = r##"
+        <scene width="1080" height="1920" fps="30" duration="4.0" background="#000000">
+          <three src="stage.html" x="0" y="0" />
+        </scene>
+    "##;
+    let mut scene = parse_html_scene(html).unwrap();
+    scene.apply_draft_preview(480, 12);
+    assert_eq!(scene.canvas.width, 480);
+    match &scene.layers[0].kind {
+        LayerKind::Three { width, height, scale, .. } => {
+            assert!(width.is_none() && height.is_none());
+            assert!(
+                (*scale - 1.0).abs() < 1e-6,
+                "omitted-size <three> must keep scale=1.0 in --draft (not double-shrink by s^2), got {scale}"
+            );
+        }
+        other => panic!("expected LayerKind::Three, got {other:?}"),
+    }
+}
+
+#[test]
+fn prop_three_composite_store_key_prevents_collision() {
+    use crate::assets::three_video_store_key;
+
+    let html = r##"
+        <scene width="720" height="1280" fps="30" duration="6.0" background="#000000">
+          <three src="stage.html" width="720" height="1280" alpha="false" start="0" end="6.0" />
+          <three src="stage.html" width="360" height="640" alpha="false" start="0" end="6.0" />
+          <three src="stage.html" width="720" height="1280" alpha="true" start="0" end="6.0" />
+          <three src="stage.html" width="720" height="1280" alpha="false" start="1.0" end="4.0" />
+          <three src="stage.html" start="0" end="6.0" />
+        </scene>
+    "##;
+    let scene = parse_html_scene(html).unwrap();
+    let keys: Vec<String> = scene
+        .layers
+        .iter()
+        .map(|l| match &l.kind {
+            LayerKind::Three { src, width, height, alpha, .. } => {
+                three_video_store_key(src, l, scene.canvas.duration_secs, *width, *height, *alpha)
+            }
+            other => panic!("expected Three, got {other:?}"),
+        })
+        .collect();
+    let unique: std::collections::HashSet<&String> = keys.iter().collect();
+    assert_eq!(
+        unique.len(),
+        keys.len(),
+        "every distinct <three> configuration must get a distinct AssetStore key: {keys:?}"
+    );
+}
+
+#[test]
+fn prop_three_cache_hash_detects_sidecars_and_ignores_scene_html() {
+    use crate::assets::compute_three_cache_hash;
+
+    let dir = std::env::temp_dir().join(format!(
+        "rustren_three_hash_test_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let assets_dir = dir.join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    let stage = dir.join("stage.html");
+    let scene_html = dir.join("scene.html");
+    let helper = dir.join("helper.mjs");
+    let state = dir.join("state.json");
+    let glb = assets_dir.join("prop.glb");
+    let tex = assets_dir.join("billboard.png");
+    let script = dir.join("fake_render_three.mjs");
+
+    std::fs::write(&stage, b"<script>window.renderFrame=()=>{};</script>").unwrap();
+    std::fs::write(&scene_html, b"<scene><three src='stage.html'/></scene>").unwrap();
+    std::fs::write(&helper, b"export const v = 1;").unwrap();
+    std::fs::write(&state, b"{\"seq\":1}").unwrap();
+    std::fs::write(&glb, b"glTF_v1").unwrap();
+    std::fs::write(&tex, b"PNG_v1").unwrap();
+    std::fs::write(&script, b"// render_three v1").unwrap();
+
+    let h0 = compute_three_cache_hash(&stage, Some(&script), 720, 1280, 30, "4.000", false, &[])
+        .unwrap();
+
+    // Sibling scene.html & rendered media must NOT bust the <three> cache!
+    std::fs::write(&scene_html, b"<scene><three src='stage.html'/><text>Edited</text></scene>")
+        .unwrap();
+    std::fs::write(dir.join("out.mp4"), b"dummy mp4").unwrap();
+    std::fs::write(assets_dir.join("bgm.wav"), b"dummy wav").unwrap();
+    let h_after_scene_edit =
+        compute_three_cache_hash(&stage, Some(&script), 720, 1280, 30, "4.000", false, &[])
+            .unwrap();
+    assert_eq!(
+        h0, h_after_scene_edit,
+        "editing sibling scene.html or output media must keep <three> cache hot"
+    );
+
+    // Editing texture sidecar MUST invalidate cache.
+    std::fs::write(&tex, b"PNG_v2").unwrap();
+    let h_tex = compute_three_cache_hash(&stage, Some(&script), 720, 1280, 30, "4.000", false, &[])
+        .unwrap();
+    assert_ne!(h0, h_tex, "editing PNG texture sidecar must bust cache");
+
+    // Editing .glb model MUST invalidate cache.
+    std::fs::write(&glb, b"glTF_v2").unwrap();
+    let h_glb = compute_three_cache_hash(&stage, Some(&script), 720, 1280, 30, "4.000", false, &[])
+        .unwrap();
+    assert_ne!(h_tex, h_glb, "editing .glb model sidecar must bust cache");
+
+    // Editing helper .mjs MUST invalidate cache.
+    std::fs::write(&helper, b"export const v = 2;").unwrap();
+    let h_mjs = compute_three_cache_hash(&stage, Some(&script), 720, 1280, 30, "4.000", false, &[])
+        .unwrap();
+    assert_ne!(h_glb, h_mjs, "editing helper .mjs must bust cache");
+
+    // Editing state.json MUST invalidate cache.
+    std::fs::write(&state, b"{\"seq\":2}").unwrap();
+    let h_json =
+        compute_three_cache_hash(&stage, Some(&script), 720, 1280, 30, "4.000", false, &[])
+            .unwrap();
+    assert_ne!(h_mjs, h_json, "editing state.json must bust cache");
+
+    // Editing render_three.mjs script MUST invalidate cache.
+    std::fs::write(&script, b"// render_three v2").unwrap();
+    let h_script =
+        compute_three_cache_hash(&stage, Some(&script), 720, 1280, 30, "4.000", false, &[])
+            .unwrap();
+    assert_ne!(h_json, h_script, "editing render_three.mjs must bust cache");
+
+    // Passing distinct extra flags (e.g. png=1) MUST produce a distinct cache entry.
+    let h_png = compute_three_cache_hash(
+        &stage,
+        Some(&script),
+        720,
+        1280,
+        30,
+        "4.000",
+        false,
+        &[("png", "1")],
+    )
+    .unwrap();
+    assert_ne!(h_script, h_png, "extra render flags must partition cache hash");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

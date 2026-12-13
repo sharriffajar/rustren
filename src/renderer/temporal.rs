@@ -47,6 +47,7 @@ fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
     }
     match &layer.kind {
         LayerKind::Video { .. }
+        | LayerKind::Three { .. }
         | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
         | LayerKind::Particles { .. }
@@ -174,6 +175,7 @@ fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mu
 
     match &layer.kind {
         LayerKind::Video { .. }
+        | LayerKind::Three { .. }
         | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
         | LayerKind::Caption { .. } => {

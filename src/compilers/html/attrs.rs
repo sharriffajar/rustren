@@ -366,3 +366,13 @@ pub(super) fn attr_f32(elem: &ElementRef, names: &[&str]) -> Option<f32> {
 pub(super) fn attr_flag(elem: &ElementRef, names: &[&str]) -> bool {
     names.iter().any(|n| get_attr_str(elem, n).is_some())
 }
+
+pub(super) fn attr_bool(elem: &ElementRef, names: &[&str]) -> bool {
+    for n in names {
+        if let Some(val) = get_attr_str(elem, n) {
+            let v = val.trim().to_ascii_lowercase();
+            return !matches!(v.as_str(), "false" | "0" | "no" | "off");
+        }
+    }
+    false
+}

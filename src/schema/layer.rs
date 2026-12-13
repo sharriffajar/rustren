@@ -200,6 +200,7 @@ impl Layer {
             LayerKind::Rect { .. } => "rect",
             LayerKind::Circle { .. } => "circle",
             LayerKind::Video { .. } => "video",
+            LayerKind::Three { .. } => "three",
             LayerKind::Waveform { .. } => "waveform",
             LayerKind::Lottie { .. } => "lottie",
             LayerKind::Particles { .. } => "particles",
@@ -221,6 +222,7 @@ impl Layer {
             | LayerKind::Image { x, y, .. }
             | LayerKind::Svg { x, y, .. }
             | LayerKind::Video { x, y, .. }
+            | LayerKind::Three { x, y, .. }
             | LayerKind::Waveform { x, y, .. }
             | LayerKind::Particles { x, y, .. }
             | LayerKind::Caption { x, y, .. }
@@ -244,6 +246,7 @@ impl Layer {
             | LayerKind::Image { x, y, .. }
             | LayerKind::Svg { x, y, .. }
             | LayerKind::Video { x, y, .. }
+            | LayerKind::Three { x, y, .. }
             | LayerKind::Waveform { x, y, .. }
             | LayerKind::Lottie { x, y, .. }
             | LayerKind::Particles { x, y, .. }
@@ -269,6 +272,7 @@ impl Layer {
             | LayerKind::Text { scale, .. }
             | LayerKind::Image { scale, .. }
             | LayerKind::Video { scale, .. }
+            | LayerKind::Three { scale, .. }
             | LayerKind::Waveform { scale, .. }
             | LayerKind::Lottie { scale, .. }
             | LayerKind::Particles { scale, .. }
@@ -288,6 +292,7 @@ impl Layer {
             | LayerKind::Image { rotation, .. }
             | LayerKind::Svg { rotation, .. }
             | LayerKind::Video { rotation, .. }
+            | LayerKind::Three { rotation, .. }
             | LayerKind::Particles { rotation, .. }
             | LayerKind::Path { rotation, .. }
             | LayerKind::Container { rotation, .. } => *rotation += deg,
@@ -625,6 +630,31 @@ pub enum LayerKind {
         volume: f32,
         #[serde(default)]
         muted: bool,
+        #[serde(default = "default_one")]
+        opacity: f32,
+        #[serde(default)]
+        rotation: f32,
+        #[serde(default = "default_one")]
+        scale: f32,
+    },
+    Three {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        width: Option<f32>,
+        height: Option<f32>,
+        src: String,
+        #[serde(default)]
+        alpha: bool,
+        #[serde(default)]
+        workers: Option<u32>,
+        #[serde(default)]
+        fit: FitSpec,
+        #[serde(default = "default_half")]
+        focal_x: f32,
+        #[serde(default = "default_half")]
+        focal_y: f32,
         #[serde(default = "default_one")]
         opacity: f32,
         #[serde(default)]

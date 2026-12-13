@@ -276,6 +276,11 @@ fn validate_layers_assets(
             | LayerKind::Lottie { src, .. } => {
                 validate_asset_ref(src, allow_local_paths, false)?;
             }
+            LayerKind::Three { src, .. } => {
+                if !allow_local_paths {
+                    bail!("Three.js <three> layers are disabled in service mode: {src}");
+                }
+            }
             LayerKind::Waveform {
                 audio_src: Some(src),
                 ..

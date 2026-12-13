@@ -162,6 +162,7 @@ pub(super) fn clear_svg_raster_cache() {
 pub(super) fn layer_overwrites_full_canvas_opaquely(
     layer: &Layer,
     assets: &AssetStore,
+    scene_duration: f32,
     time_sec: f32,
     canvas_w: u32,
     canvas_h: u32,
@@ -277,42 +278,93 @@ pub(super) fn layer_overwrites_full_canvas_opaquely(
             if luma_key.is_some() || *fit == FitSpec::Contain {
                 return false;
             }
-            let Some(video) = assets.videos.get(src) else {
-                return false;
-            };
-            if video.has_alpha {
+            video_like_overwrites_full_canvas(
+                layer, *x, *y, *width, *height, src, *opacity, *rotation, *scale, time_sec,
+                assets, canvas_w, canvas_h,
+            )
+        }
+        LayerKind::Three {
+            x,
+            y,
+            width,
+            height,
+            src,
+            alpha,
+            fit,
+            opacity,
+            rotation,
+            scale,
+            ..
+        } => {
+            if *alpha || *fit == FitSpec::Contain {
                 return false;
             }
-            let w = eval_property(
-                &layer.animations,
-                AnimProperty::Width,
-                time_sec,
-                width.unwrap_or(video.width as f32),
+            let key = crate::assets::three_video_store_key(
+                src,
+                layer,
+                scene_duration,
+                *width,
+                *height,
+                *alpha,
             );
-            let h = eval_property(
-                &layer.animations,
-                AnimProperty::Height,
-                time_sec,
-                height.unwrap_or(video.height as f32),
-            );
-            let (rx, ry) = resolve_xy(layer, None, *x, *y, time_sec);
-            let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
-            let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity);
-            let rot = eval_property(&layer.animations, AnimProperty::Rotation, time_sec, *rotation);
-            let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
-            let sx = eval_property(&layer.animations, AnimProperty::ScaleX, time_sec, layer.scale_x) * s;
-            let sy = eval_property(&layer.animations, AnimProperty::ScaleY, time_sec, layer.scale_y) * s;
-            rx.abs() < 1e-3
-                && ry.abs() < 1e-3
-                && (w - canvas_w as f32).abs() < 1e-3
-                && (h - canvas_h as f32).abs() < 1e-3
-                && op >= 1.0 - 1e-4
-                && rot.abs() < 1e-4
-                && (sx - 1.0).abs() < 1e-4
-                && (sy - 1.0).abs() < 1e-4
+            video_like_overwrites_full_canvas(
+                layer, *x, *y, *width, *height, &key, *opacity, *rotation, *scale, time_sec,
+                assets, canvas_w, canvas_h,
+            )
         }
         _ => false,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn video_like_overwrites_full_canvas(
+    layer: &Layer,
+    x: f32,
+    y: f32,
+    width: Option<f32>,
+    height: Option<f32>,
+    src: &str,
+    opacity: f32,
+    rotation: f32,
+    scale: f32,
+    time_sec: f32,
+    assets: &AssetStore,
+    canvas_w: u32,
+    canvas_h: u32,
+) -> bool {
+    let Some(video) = assets.videos.get(src) else {
+        return false;
+    };
+    if video.has_alpha {
+        return false;
+    }
+    let w = eval_property(
+        &layer.animations,
+        AnimProperty::Width,
+        time_sec,
+        width.unwrap_or(video.width as f32),
+    );
+    let h = eval_property(
+        &layer.animations,
+        AnimProperty::Height,
+        time_sec,
+        height.unwrap_or(video.height as f32),
+    );
+    let (rx, ry) = resolve_xy(layer, None, x, y, time_sec);
+    let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
+    let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, opacity);
+    let rot = eval_property(&layer.animations, AnimProperty::Rotation, time_sec, rotation);
+    let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, scale);
+    let sx = eval_property(&layer.animations, AnimProperty::ScaleX, time_sec, layer.scale_x) * s;
+    let sy = eval_property(&layer.animations, AnimProperty::ScaleY, time_sec, layer.scale_y) * s;
+    rx.abs() < 1e-3
+        && ry.abs() < 1e-3
+        && (w - canvas_w as f32).abs() < 1e-3
+        && (h - canvas_h as f32).abs() < 1e-3
+        && op >= 1.0 - 1e-4
+        && rot.abs() < 1e-4
+        && (sx - 1.0).abs() < 1e-4
+        && (sy - 1.0).abs() < 1e-4
 }
 
 /// Fast row-wise memcpy for an opaque rectangle placed at integer `(dst_x, dst_y)`.
@@ -942,6 +994,7 @@ pub(super) fn render_lottie_layer(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_video_layer(
     layer: &Layer,
+    scene_duration: f32,
     time_sec: f32,
     assets: &AssetStore,
     pixmap: &mut Pixmap,
@@ -1014,6 +1067,72 @@ pub(super) fn render_video_layer(
                 video.height,
                 frame_data,
                 !video.has_alpha && luma_key.is_none(),
+            )?;
+        }
+        LayerKind::Three {
+            x,
+            y,
+            width,
+            height,
+            src,
+            alpha,
+            fit,
+            focal_x,
+            focal_y,
+            opacity,
+            rotation,
+            scale,
+            ..
+        } => {
+            let key = crate::assets::three_video_store_key(
+                src,
+                layer,
+                scene_duration,
+                *width,
+                *height,
+                *alpha,
+            );
+            let video = assets
+                .videos
+                .get(&key)
+                .ok_or_else(|| anyhow!("Three.js stage video not preloaded: {}", src))?;
+            let local_t = (time_sec - layer.start_sec).max(0.0);
+            let frame_idx = video_frame_index_at(
+                local_t,
+                0.0,
+                None,
+                1.0,
+                false,
+                video.fps,
+                video.frame_count,
+            );
+            let eff_focal_x =
+                eval_property(&layer.animations, AnimProperty::FocalX, time_sec, *focal_x)
+                    .clamp(0.0, 1.0);
+            let eff_focal_y =
+                eval_property(&layer.animations, AnimProperty::FocalY, time_sec, *focal_y)
+                    .clamp(0.0, 1.0);
+            let frame = video.frame(frame_idx)?;
+            draw_rgba_frame(
+                pixmap,
+                layer,
+                layout_override,
+                time_sec,
+                parent_opacity,
+                *x,
+                *y,
+                *width,
+                *height,
+                *opacity,
+                *rotation,
+                *scale,
+                *fit,
+                eff_focal_x,
+                eff_focal_y,
+                video.width,
+                video.height,
+                frame.as_slice(),
+                !video.has_alpha,
             )?;
         }
         _ => unreachable!(),

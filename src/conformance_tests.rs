@@ -36,6 +36,7 @@ fn test_schema_field_parity_matches_lint() {
             "svg" => "SvgLayer",
             "image" => "ImageLayer",
             "video" => "VideoLayer",
+            "three" => "ThreeLayer",
             "waveform" => "WaveformLayer",
             "lottie" => "LottieLayer",
             "particles" => "ParticlesLayer",
