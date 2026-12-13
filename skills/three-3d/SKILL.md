@@ -84,6 +84,10 @@ window.__SCENE_READY__ = true;
 </script>
 ```
 
+### Built-In 3D Mascot Rigs (`three-kit/blocks/mascot_*.mjs`)
+- **`mascot_agy.mjs` (`createAgyMascot`)**: Official 3D Antigravity mascot ("AGY") with pearl-white pod head, curved `512×256` OLED visor (`idle` | `coding` + holographic mini-keyboard | `thinking` 4-dot | `boost ^ ^` | `celebrate` stars | `cta_happy`), bundled real PNG chest logo (`three-kit/assets/agy_logo.png`), repulsor thruster glow, detached floating hands, and Google 4-color orbital rings. `await createAgyMascot(...)` before `window.__SCENE_READY__ = true`, then drive via `agy.setState(t, { mood, speaking, visible })` or `dir.register(agy)`.
+- **`mascot_claude.mjs` (`createClaudeMascot`)**: Low-poly Claude / Cube-Bot blocky mascot (`palette: 'vermilion' | 'terracotta'`), 4 slender block legs grounded at `y = 0`, compact arm nubs, expressive charcoal eyes (`deadpan | |`, `smug \ /`, `happy`, `shocked`, `thinking`), and baked radial contact shadow. Drive via `claude.setState(t, { expr, speaking })` or `dir.register(claude)`.
+
 ### Built-In Camera Grammar (`three-kit/director.mjs`)
 - `hero_orbit` — elevated spline arc around `target` (`radius`, `fromAngle`, `toAngle`, `height`, `heightDelta`)
 - `whip_pan` — crisp `expo.inOut` swing between two subjects with mid-pan `rollPeak` kick

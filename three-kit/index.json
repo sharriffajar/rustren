@@ -78,6 +78,22 @@
       "cost": "low_to_med",
       "use_for": "Loads a cooked .glb (+ .meta.json from scripts/cook_glb.mjs) and drives glTF clips deterministically via AnimationMixer.setTime(t).",
       "snippet": "const prop = await loadGlbProp('./assets/hero.glb', { scale: 1.2, clip: 0 }); scene.add(prop.object); dir.register(prop);"
+    },
+    {
+      "id": "mascot_agy",
+      "path": "three-kit/blocks/mascot_agy.mjs",
+      "exports": ["createAgyMascot", "agyMoodRingMultiplier"],
+      "cost": "low_to_med",
+      "use_for": "Official 3D Antigravity Mascot (AGY): pearl-white pod head, curved 512x256 OLED visor (idle/coding/thinking/boost/celebrate/cta_happy), bundled real PNG chest logo (three-kit/assets/agy_logo.png), holo keyboard, floating hands, thruster glow, and Google 4-color orbital rings.",
+      "snippet": "const agy = await createAgyMascot({ position: [0.9, 0, 0], rotationY: -0.24, defaultMood: 'idle' }); scene.add(agy.object); agy.setState(t, { mood: 'coding', speaking: true });"
+    },
+    {
+      "id": "mascot_claude",
+      "path": "three-kit/blocks/mascot_claude.mjs",
+      "exports": ["createClaudeMascot"],
+      "cost": "very_low",
+      "use_for": "Low-poly Claude / Cube-Bot blocky 3D mascot (vermilion or terracotta palette, 4 slender block legs grounded at y=0, side arm nubs, expressive deadpan/smug/happy/shocked/thinking charcoal eyes, and floor contact shadow).",
+      "snippet": "const claude = createClaudeMascot({ position: [-0.9, 0, 0], rotationY: 0.24, palette: 'vermilion' }); scene.add(claude.object); claude.setState(t, { expr: 'smug', speaking: true });"
     }
   ],
   "offline_forge": {
