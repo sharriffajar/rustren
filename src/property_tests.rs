@@ -4369,7 +4369,7 @@ fn prop_mcp_strict_schema_and_layer_type_parity() {
 
     let tools = tool_definitions();
     let arr = tools.as_array().unwrap();
-    assert_eq!(arr.len(), 19);
+    assert_eq!(arr.len(), 20);
 
     let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
     let expected_layer_types: HashSet<&str> = schema["$defs"]["Layer"]["oneOf"]

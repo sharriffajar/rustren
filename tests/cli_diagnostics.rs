@@ -527,7 +527,7 @@ fn mcp_tools_persist_and_sense_end_to_end() {
     assert_eq!(responses.len(), requests.len(), "{responses:#?}");
 
     let tools = responses[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 19);
+    assert_eq!(tools.len(), 20);
     for idx in [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15] {
         assert!(responses[idx].get("error").is_none(), "req[{idx}] failed: {:?}", responses[idx]);
     }
@@ -672,6 +672,46 @@ fn gate_matches_validate_on_html_source_and_determinism_warnings() {
         "json",
     ]);
     assert_eq!(exit_code(&gate_det), 1, "expected strict-determinism gate fail: {}", stdout(&gate_det));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn doctor_and_init_templates_work_zero_clone() {
+    let dir = std::env::temp_dir().join(format!("rustren_init_doctor_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // `rustren doctor --json` runs cleanly and reports structured checks
+    let doc = run(&["doctor", "--json"]);
+    assert_eq!(exit_code(&doc), 0, "doctor failed: {}", stderr(&doc));
+    let doc_json: serde_json::Value = serde_json::from_str(&stdout(&doc)).unwrap();
+    assert_eq!(doc_json["ok"], true);
+    assert!(doc_json["checks"].as_array().unwrap().iter().any(|c| c["name"] == "ffmpeg" && c["status"] == "ok"));
+
+    // All 3 zero-clone templates (`2d`, `html`, `three`) scaffold valid scenes that pass `rustren validate`!
+    for (tpl, entry) in [
+        ("2d", "scene.json"),
+        ("html", "scene.html"),
+        ("three", "scene.json"),
+    ] {
+        let proj = dir.join(format!("proj_{tpl}"));
+        let init_out = run(&["init", proj.to_str().unwrap(), "--template", tpl]);
+        assert_eq!(exit_code(&init_out), 0, "init {tpl} failed: {}", stderr(&init_out));
+        let entry_path = proj.join(entry);
+        assert!(entry_path.is_file(), "init {tpl} missing {}", entry_path.display());
+        let val_out = run(&["validate", entry_path.to_str().unwrap()]);
+        assert_eq!(
+            exit_code(&val_out),
+            0,
+            "init {tpl} produced invalid scene: {}",
+            stderr(&val_out)
+        );
+    }
+
+    // Re-running `init` without `--force` refuses to clobber existing project
+    let clobber = run(&["init", dir.join("proj_2d").to_str().unwrap(), "--template", "2d"]);
+    assert_ne!(exit_code(&clobber), 0, "init without --force must refuse overwriting");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

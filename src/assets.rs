@@ -975,6 +975,34 @@ fn pix_fmt_has_alpha(pix_fmt: &str) -> bool {
         || f == "pal8"
 }
 
+/// Standard user-level companion runtime directory for prebuilt zero-clone installs
+/// (`scripts/render_three.mjs`, `scripts/preview_three.mjs`, `three-kit/`, `assets/starter-mocap/`).
+pub fn rustren_share_dir() -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("RUSTREN_SHARE_DIR") {
+        let t = custom.trim();
+        if !t.is_empty() {
+            return Some(PathBuf::from(t));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(local) = std::env::var("LOCALAPPDATA")
+        && !local.trim().is_empty()
+    {
+        return Some(PathBuf::from(local).join("rustren").join("share"));
+    }
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+        && !xdg.trim().is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("rustren"));
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        return Some(PathBuf::from(home).join(".local").join("share").join("rustren"));
+    }
+    None
+}
+
 fn locate_three_script(
     script_name: &str,
     env_var: &str,
@@ -995,12 +1023,18 @@ fn locate_three_script(
     if let Some(dir) = base_dir {
         candidates.push(dir.join(&rel_script));
     }
+    if let Some(share) = rustren_share_dir() {
+        candidates.push(share.join(&rel_script));
+        candidates.push(share.join(script_name));
+    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
         candidates.push(dir.join(&rel_script));
+        candidates.push(dir.join("share").join(&rel_script));
         if let Some(parent) = dir.parent() {
             candidates.push(parent.join(&rel_script));
+            candidates.push(parent.join("share").join("rustren").join(&rel_script));
             if let Some(gp) = parent.parent() {
                 candidates.push(gp.join(&rel_script));
             }
@@ -1051,6 +1085,9 @@ pub fn collect_three_node_paths(
         for rel in ["node_modules", "out/three-test/node_modules"] {
             push_unique(cwd.join(rel));
         }
+    }
+    if let Some(share) = rustren_share_dir() {
+        push_unique(share.join("node_modules"));
     }
     if let Some(script_parent) = script.parent().and_then(|p| p.parent()) {
         push_unique(script_parent.join("node_modules"));

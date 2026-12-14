@@ -57,6 +57,7 @@ use clap::Parser;
 use cli::{Cli, Commands};
 
 fn main() -> Result<()> {
+    update::cleanup_old_self_binary();
     if std::env::var_os("RAYON_NUM_THREADS").is_none() {
         let cpus = std::thread::available_parallelism()
             .map(|n| n.get())
@@ -68,7 +69,10 @@ fn main() -> Result<()> {
     }
     let cli = Cli::parse();
 
-    if !matches!(cli.command, Commands::Mcp { .. } | Commands::Update { .. }) {
+    if !matches!(
+        cli.command,
+        Commands::Mcp { .. } | Commands::Update { .. } | Commands::Doctor { .. }
+    ) {
         update::maybe_print_update_notice();
     }
 
@@ -326,8 +330,23 @@ fn main() -> Result<()> {
             let beats = encoder::detect_audio_beats(&input, sensitivity)?;
             println!("{}", serde_json::to_string_pretty(&beats)?);
         }
-        Commands::Update { json } => {
-            update::run_update_command(json)?;
+        Commands::Update {
+            check,
+            version,
+            force,
+            json,
+        } => {
+            update::run_update_command(check, version.as_deref(), force, json)?;
+        }
+        Commands::Doctor { json } => {
+            cli::setup::cmd_doctor(json)?;
+        }
+        Commands::Init {
+            dir,
+            template,
+            force,
+        } => {
+            cli::setup::cmd_init(dir, template, force)?;
         }
     }
 

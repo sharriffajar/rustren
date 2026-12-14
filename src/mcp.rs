@@ -385,6 +385,14 @@ pub(crate) fn tool_definitions() -> Value {
             }),
             &["video_path"]
         ),
+        tool_def(
+            "check_update",
+            "Check if a newer prebuilt rustren release is available (read-only; never mutates the binary automatically — inform the user to run `rustren update`).",
+            json!({
+                "live": { "type": "boolean", "description": "Query GitHub Releases immediately instead of reading the 24h local cache (default: false)." }
+            }),
+            &[]
+        ),
     ])
 }
 
@@ -409,6 +417,30 @@ fn write_scene_atomically(scene_path: &Path, pretty: &str) -> Result<()> {
     Ok(())
 }
 
+fn attach_update_notice(payload: &mut Value, notice: Option<&crate::update::UpdateNotice>) {
+    if let (Some(obj), Some(n)) = (payload.as_object_mut(), notice) {
+        obj.insert("update_available".to_string(), json!(n));
+    }
+}
+
+fn build_initialize_result(notice: Option<&crate::update::UpdateNotice>) -> Value {
+    let mut server_info = json!({
+        "name": "rustren-mcp",
+        "version": env!("CARGO_PKG_VERSION")
+    });
+    let mut init_result = json!({
+        "protocolVersion": "2024-11-05",
+        "capabilities": { "tools": {} },
+        "serverInfo": server_info
+    });
+    if let Some(n) = notice {
+        server_info["update_available"] = json!(n);
+        init_result["serverInfo"] = server_info;
+        init_result["instructions"] = json!(n.message);
+    }
+    init_result
+}
+
 fn call_scene_action(scene_path: &Path, action_val: Value) -> Result<Value> {
     if !crate::cli::is_json_input(scene_path) {
         bail!(
@@ -416,6 +448,7 @@ fn call_scene_action(scene_path: &Path, action_val: Value) -> Result<Value> {
             scene_path.display()
         );
     }
+    let is_summary = action_val.get("action").and_then(|v| v.as_str()) == Some("get_scene_summary");
     let raw = std::fs::read_to_string(scene_path)
         .with_context(|| format!("Failed to read scene: {}", scene_path.display()))?;
     let root: Value = serde_json::from_str(&raw)
@@ -427,7 +460,14 @@ fn call_scene_action(scene_path: &Path, action_val: Value) -> Result<Value> {
     // canvas bounds + capabilities) inside `apply_action_to_json` BEFORE any disk write.
     let outcome = apply_action_to_json(&root, req)?;
     if !outcome.mutated {
-        return Ok(text_content(serde_json::to_string_pretty(&outcome.response)?));
+        let mut resp_val = serde_json::to_value(&outcome.response)?;
+        if is_summary {
+            attach_update_notice(
+                &mut resp_val,
+                crate::update::cached_update_notice().as_ref(),
+            );
+        }
+        return Ok(text_content(serde_json::to_string_pretty(&resp_val)?));
     }
 
     let pretty = outcome
@@ -476,23 +516,22 @@ fn validate_scene_tool(scene_path: &Path, args: &Value) -> Result<Value> {
         true,
         false,
     )?;
-    Ok(text_content(
-        json!({
-            "valid": true,
-            "format": report.format,
-            "schema_version": report.scene.schema_version,
-            "canvas": {
-                "width": report.scene.canvas.width,
-                "height": report.scene.canvas.height,
-                "fps": report.scene.canvas.fps,
-                "duration_secs": report.scene.canvas.duration_secs,
-            },
-            "root_layers": report.scene.layers.len(),
-            "warning_count": report.warnings.len(),
-            "warnings": report.warnings,
-        })
-        .to_string(),
-    ))
+    let mut payload = json!({
+        "valid": true,
+        "format": report.format,
+        "schema_version": report.scene.schema_version,
+        "canvas": {
+            "width": report.scene.canvas.width,
+            "height": report.scene.canvas.height,
+            "fps": report.scene.canvas.fps,
+            "duration_secs": report.scene.canvas.duration_secs,
+        },
+        "root_layers": report.scene.layers.len(),
+        "warning_count": report.warnings.len(),
+        "warnings": report.warnings,
+    });
+    attach_update_notice(&mut payload, crate::update::cached_update_notice().as_ref());
+    Ok(text_content(payload.to_string()))
 }
 
 fn saved_multi_snapshot_paths(output: &Path, times: &[f32]) -> Vec<PathBuf> {
@@ -922,11 +961,9 @@ pub fn handle_mcp_request(req: &Value, scene_path: &Path) -> Option<Value> {
     let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
 
     let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": "2024-11-05",
-            "capabilities": { "tools": {} },
-            "serverInfo": { "name": "rustren-mcp", "version": env!("CARGO_PKG_VERSION") }
-        })),
+        "initialize" => Ok(build_initialize_result(
+            crate::update::cached_update_notice().as_ref(),
+        )),
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
         "tools/call" => {
             let params = req.get("params").cloned().unwrap_or(json!({}));
@@ -949,6 +986,8 @@ pub fn handle_mcp_request(req: &Value, scene_path: &Path) -> Option<Value> {
                 )
                 .map(|b| text_content(serde_json::to_string_pretty(&b).unwrap_or_default())),
                 "qa_video" => crate::qa::run_qa_silent(Path::new(arg_str(&args, "video_path").unwrap_or("")))
+                    .map(|r| text_content(serde_json::to_string_pretty(&r).unwrap_or_default())),
+                "check_update" => crate::update::check_update_status(arg_bool(&args, "live").unwrap_or(false))
                     .map(|r| text_content(serde_json::to_string_pretty(&r).unwrap_or_default())),
                 other => {
                     if let Some(obj) = args.as_object_mut() {
@@ -1000,7 +1039,7 @@ mod tests {
 
         let list_resp = handle_mcp_request(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), dummy).unwrap();
         let tools = list_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 19);
+        assert_eq!(tools.len(), 20);
         for name in [
             "get_scene_summary",
             "get_layer_details",
@@ -1021,6 +1060,7 @@ mod tests {
             "render_video",
             "detect_beats",
             "qa_video",
+            "check_update",
         ] {
             let tool = tools
                 .iter()
@@ -1032,6 +1072,28 @@ mod tests {
                 "tool {name} must set additionalProperties: false"
             );
         }
+    }
+
+    #[test]
+    fn test_mcp_update_notice_surfaces_in_initialize_and_tool_payload() {
+        let none_init = build_initialize_result(None);
+        assert!(none_init.get("instructions").is_none());
+        assert!(none_init["serverInfo"].get("update_available").is_none());
+
+        let notice = crate::update::UpdateNotice::new(
+            "0.7.0",
+            "0.7.1",
+            "https://github.com/sharriffajar/rustren/releases/tag/v0.7.1".to_string(),
+        );
+        let init = build_initialize_result(Some(&notice));
+        assert_eq!(init["serverInfo"]["update_available"]["latest_version"], "0.7.1");
+        let instr = init["instructions"].as_str().unwrap();
+        assert!(instr.contains("v0.7.1") && instr.contains("rustren update"));
+
+        let mut payload = json!({ "valid": true });
+        attach_update_notice(&mut payload, Some(&notice));
+        assert_eq!(payload["update_available"]["upgrade_command"], "rustren update");
+        assert!(payload["update_available"]["message"].as_str().unwrap().contains("v0.7.1"));
     }
 
     #[test]

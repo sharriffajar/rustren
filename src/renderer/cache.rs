@@ -307,13 +307,12 @@ where
     F: FnOnce(&mut FontSystem, &mut SwashCache) -> Result<T>,
 {
     let font_sig = compute_fonts_fingerprint(&assets.fonts);
-    THREAD_FONT_SYS.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        let needs_init = match &*borrow {
-            Some((sig, _, _)) => *sig != font_sig,
-            None => true,
-        };
-        if needs_init {
+    // Take ownership out of the thread-local RefCell BEFORE running `f` so nested
+    // Rayon work-stealing on the same thread can never panic with `RefCell already borrowed`.
+    let existing = THREAD_FONT_SYS.with(|cell| cell.borrow_mut().take());
+    let entry = match existing {
+        Some((sig, fs, sc)) if sig == font_sig => (sig, fs, sc),
+        _ => {
             let mut fs = FontSystem::new();
             const BUNDLED_ALLO_FONTS: &[&[u8]] = &[
                 include_bytes!("../../assets/fonts/allo/Allo-Thin.otf"),
@@ -341,9 +340,24 @@ where
             for font_bytes in &assets.fonts {
                 fs.db_mut().load_font_data(font_bytes.clone());
             }
-            *borrow = Some((font_sig, fs, SwashCache::new()));
+            (font_sig, fs, SwashCache::new())
         }
-        let (_, font_system, swash_cache) = borrow.as_mut().unwrap();
-        f(font_system, swash_cache)
-    })
+    };
+
+    struct RestoreFontSys(Option<(u64, FontSystem, SwashCache)>);
+    impl Drop for RestoreFontSys {
+        fn drop(&mut self) {
+            if let Some(val) = self.0.take() {
+                let _ = THREAD_FONT_SYS.try_with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        *b = Some(val);
+                    }
+                });
+            }
+        }
+    }
+
+    let mut guard = RestoreFontSys(Some(entry));
+    let (_, font_system, swash_cache) = guard.0.as_mut().unwrap();
+    f(font_system, swash_cache)
 }

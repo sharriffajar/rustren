@@ -23,9 +23,7 @@ case "${OS}_${ARCH}" in
     if [ "$IS_TERMUX" = "1" ] || [ "$(uname -o 2>/dev/null || true)" = "Android" ]; then
       ASSET="rustren-android-aarch64.tar.gz"
     else
-      echo "Prebuilt binary not available for ${OS}/${ARCH}." >&2
-      echo "Install from crates.io instead: cargo install rustren" >&2
-      exit 1
+      ASSET="rustren-linux-aarch64.tar.gz"
     fi
     ;;
   Darwin_arm64|Darwin_aarch64)
@@ -50,6 +48,15 @@ tar -xzf "${TMP_DIR}/${ASSET}" -C "$TMP_DIR"
 install -m 755 "${TMP_DIR}/rustren" "${INSTALL_DIR}/rustren"
 
 echo "Installed rustren to ${INSTALL_DIR}/rustren"
+
+# Install companion 3D runtime (render_three.mjs, preview_three.mjs, three-kit, starter-mocap) if published in release
+SHARE_DIR="${RUSTREN_SHARE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/rustren}"
+RUNTIME_URL="https://github.com/${REPO}/releases/latest/download/rustren-runtime.tar.gz"
+if curl -fsSL "$RUNTIME_URL" -o "${TMP_DIR}/rustren-runtime.tar.gz" 2>/dev/null; then
+  mkdir -p "$SHARE_DIR"
+  tar -xzf "${TMP_DIR}/rustren-runtime.tar.gz" -C "$SHARE_DIR"
+  echo "Installed companion runtime to ${SHARE_DIR}"
+fi
 
 # Install agent skills for Claude Code / AI coding agents (disable with RUSTREN_NO_SKILLS=1)
 if [ "${RUSTREN_NO_SKILLS:-0}" != "1" ]; then

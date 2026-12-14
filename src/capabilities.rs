@@ -14,6 +14,8 @@ pub struct CapabilityRegistry {
     pub min_schema_version: &'static str,
     pub capabilities: Capabilities,
     pub http_api: HttpApiCapabilities,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_available: Option<crate::update::UpdateNotice>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -272,6 +274,7 @@ impl CapabilityRegistry {
                 jobs: "POST /jobs -> 202 {\"job_id\"}, GET /jobs/:id -> status, GET /jobs/:id/video -> video/mp4",
                 discovery: "GET / and GET /llms.txt -> Markdown API guide",
             },
+            update_available: crate::update::cached_update_notice(),
         }
     }
 }

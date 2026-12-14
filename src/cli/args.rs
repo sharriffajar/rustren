@@ -352,10 +352,37 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = 1.5)]
         sensitivity: f32,
     },
-    /// Check GitHub Releases for a newer version of rustren
+    /// Self-update rustren to the latest prebuilt GitHub Release (no Cargo required)
     Update {
+        /// Check for updates without downloading or installing
+        #[arg(long)]
+        check: bool,
+        /// Install a specific release tag (e.g. "v0.7.0")
+        #[arg(long)]
+        version: Option<String>,
+        /// Reinstall even if already on the latest version
+        #[arg(long)]
+        force: bool,
         /// Emit machine-readable JSON output
         #[arg(long)]
         json: bool,
+    },
+    /// Diagnose environment dependencies (ffmpeg, ffprobe, 3D runtime, node, chromium, skills, updates)
+    Doctor {
+        /// Emit machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+    },
+    /// Scaffold a ready-to-render rustren project without cloning the repository
+    Init {
+        /// Target directory to create (defaults to current directory)
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Starter template (`2d`, `html`, or `three`)
+        #[arg(long, value_enum, default_value_t = super::setup::InitTemplate::TwoD)]
+        template: super::setup::InitTemplate,
+        /// Overwrite existing files in the target directory
+        #[arg(long)]
+        force: bool,
     },
 }

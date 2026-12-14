@@ -515,9 +515,19 @@ function collectUniqueDirs(candidates, excludeDir) {
   return out;
 }
 
+function getRustrenShareDir() {
+  if (process.env.RUSTREN_SHARE_DIR) return path.resolve(process.env.RUSTREN_SHARE_DIR);
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    return path.join(process.env.LOCALAPPDATA, 'rustren', 'share');
+  }
+  if (process.env.XDG_DATA_HOME) return path.join(process.env.XDG_DATA_HOME, 'rustren');
+  return path.join(os.homedir(), '.local', 'share', 'rustren');
+}
+
 function collectSharedThreeKits(serveDir) {
+  const shareDir = getRustrenShareDir();
   return collectUniqueDirs(
-    [path.join(process.cwd(), 'three-kit'), path.join(SCRIPT_ROOT, 'three-kit')],
+    [path.join(process.cwd(), 'three-kit'), path.join(SCRIPT_ROOT, 'three-kit'), path.join(shareDir, 'three-kit')],
     path.join(serveDir, 'three-kit')
   );
 }
@@ -536,11 +546,13 @@ function collectSharedNodeModules(serveDir, cliNodeModules = []) {
       dirs.push(path.resolve(p));
     }
   }
+  const shareDir = getRustrenShareDir();
   dirs.push(
     path.join(process.cwd(), 'node_modules'),
     path.join(process.cwd(), 'out', 'three-test', 'node_modules'),
     path.join(SCRIPT_ROOT, 'node_modules'),
     path.join(SCRIPT_ROOT, 'out', 'three-test', 'node_modules'),
+    path.join(shareDir, 'node_modules'),
   );
   return collectUniqueDirs(dirs, path.join(serveDir, 'node_modules'));
 }

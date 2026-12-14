@@ -19,6 +19,9 @@ jobs:
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             asset: rustren-linux-x86_64.tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: rustren-linux-aarch64.tar.gz
           - os: macos-latest
             target: aarch64-apple-darwin
             asset: rustren-macos-aarch64.tar.gz
@@ -105,6 +108,21 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Package companion 3D runtime & skills bundle
+        run: |
+          mkdir -p runtime-stage/scripts runtime-stage/assets
+          cp scripts/render_three.mjs scripts/preview_three.mjs runtime-stage/scripts/
+          cp -r three-kit runtime-stage/three-kit
+          cp -r assets/starter-mocap runtime-stage/assets/starter-mocap
+          cp -r skills runtime-stage/skills
+          cp SKILL.md REFERENCE.md HTML.md runtime-stage/
+          tar -czf release-assets/rustren-runtime.tar.gz -C runtime-stage .
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          (cd release-assets && sha256sum rustren-*.tar.gz rustren-*.zip > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

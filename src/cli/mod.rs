@@ -2,6 +2,7 @@ pub mod args;
 pub mod gate;
 pub mod inspect;
 pub mod render;
+pub mod setup;
 
 pub(crate) use args::{Cli, Commands};
 

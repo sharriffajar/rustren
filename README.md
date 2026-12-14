@@ -17,12 +17,25 @@ Browserless 2.5D video render engine in Rust — built to be **fast** and **pred
 | Start Here | Best For | Entrypoint |
 | :--- | :--- | :--- |
 | **Visual Browser Editor** | Interactive editing, BYOK AI Director, Frame Notes, 44 free assets | [Rustren Studio](https://nvm.web.id/rustren/studio/) |
-| **CLI (`rustren`)** | Local 150+ fps MP4 rendering, CI/CD, batch video, `rustren qa` | `cargo install rustren` |
+| **CLI (`rustren`)** | Zero-clone prebuilt binary (`.exe`/Linux/macOS/Termux), 150+ fps MP4, `rustren update` self-updater | [Quick Install](#quick-install-prebuilt-binary--no-rust-or-git-clone-required) |
 | **AI Agent / MCP** | Claude Code, Cursor, Antigravity (pair with LottieFiles Creator MCP) | `rustren mcp` + [SKILL.md](SKILL.md) |
 | **HTTP Render API** | Serverless / programmatic cloud MP4 & `/snapshot` rendering | `rustren serve` / [`llms.txt`](https://nvm.web.id/rustren/llms.txt) |
 | **Hybrid 3D (Three.js)** | Zero-framework 1-canvas 3D stages + FFmpeg direct-overlay compositing (`<1s` Rust overlay overhead on 67s 1080p) | [HYBRID_3D_ARCHITECTURE.md](docs/HYBRID_3D_ARCHITECTURE.md) + [three-3d](skills/three-3d/SKILL.md) |
 
 > **Pipeline:** `JSON / HTML` → **Compiler (IR)** → **Schema Validate** → **Preview (`snapshot` / `layout`)** → **Renderer** → `MP4`
+
+### 30-Second Zero-Clone Start (No Rust / Cargo Required)
+```bash
+# Linux / macOS / Termux:
+curl -fsSL https://raw.githubusercontent.com/sharriffajar/rustren/main/scripts/install.sh | sh
+# Windows (PowerShell):
+# irm https://raw.githubusercontent.com/sharriffajar/rustren/main/scripts/install.ps1 | iex
+
+rustren doctor                  # verify ffmpeg, runtime, skills & update status
+rustren init my-video           # scaffold ready-to-render project (--template 2d|html|three)
+rustren render my-video/scene.json -o out.mp4
+rustren update                  # self-update prebuilt binary + 3D runtime + skills (no Cargo!)
+```
 
 `rustren` compiles declarative **JSON** or **HTML** scenes into MP4 videos or PNG frame snapshots without spawning a headless browser, DOM, or Chromium engine. Pre-encode raster frames are deterministic and inspectable at every stage. See [SCHEMA.md](SCHEMA.md) for the full scene reference and [SKILL.md](SKILL.md) for the AI agent playbook.
 
@@ -149,8 +162,8 @@ rustren render examples/cuboid_carousel.html -o cuboid.mp4
 - **`ffmpeg`** (and `ffprobe` for `video` layers) available in `PATH`
 - **Automatic GPU Hardware Encoding**: Probes for a working GPU H.264 encoder (`h264_nvenc`, `h264_videotoolbox`, `h264_qsv`) by default and falls back cleanly to `libx264` CPU encoding when unavailable. Override with `RUSTREN_HW_ENCODER=off` (force CPU) or an explicit encoder name.
 
-### Quick Install (Prebuilt Binary — No Rust Required)
-Always installs the latest GitHub Release automatically:
+### Quick Install (Prebuilt Binary — No Rust or Git Clone Required)
+Always installs the latest prebuilt binary (`.exe` / Linux `x86_64` & `aarch64` / macOS Apple Silicon / Android Termux) + companion 3D runtime + all 12 agent skills. Upgrade anytime with `rustren update` (SHA-256 verified self-update):
 
 **Linux (`x86_64`) / macOS (`Apple Silicon`) / Android Termux (`aarch64`):**
 ```bash
@@ -286,7 +299,7 @@ author → measure → repair loop without shelling out. Available in every buil
 | `diff_scenes` | Visual regression against another scene at `t` |
 | `render_preview` | Fast draft preview MP4 (default 480p / 12fps / crf 28 / ultrafast) for cheap motion checks |
 | `render_video` | Full-resolution MP4 render (`crf`, `preset`, `composition`) |
-| `detect_beats`, `qa_video` | Audio beat timestamps & post-render black/freeze/loudness QA |
+| `detect_beats`, `qa_video`, `check_update` | Audio beat timestamps, post-render black/freeze/loudness QA, and read-only update check for AI agents |
 
 ## HTTP Render API (`rustren serve`)
 Single-node, in-memory async job queue server (no external DB/persistence; horizontal scaling requires an external queue). Authenticate protected endpoints via `Authorization: Bearer <API_KEY>` or `x-api-key: <API_KEY>` when `RUSTREN_API_KEY` is set:

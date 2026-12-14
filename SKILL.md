@@ -64,7 +64,11 @@ rustren qa out.mp4 --json
 | `capabilities` | Machine-readable engine features | none |
 | `qa <video>` | Black/frozen frame & loudness smoke test | `--json` |
 | `diff <a> <b>` | Pixel MAE or `--structural` JSON diff | `-t`, `--structural` |
-| `update` | Check GitHub Releases for newer version | `--json` |
+| `doctor` | Verify binary, ffmpeg, runtime, Chromium & skills | `--json` |
+| `init [dir]` | Scaffold starter project (`2d`, `html`, `three`) | `--template`, `--force` |
+| `update` | Self-update prebuilt binary, runtime & skills | `--check`, `--version`, `--force`, `--json` |
+
+> **Update notices:** If MCP (`initialize`, `get_scene_summary`, `validate_scene`, `check_update`) or CLI reports `update_available`, briefly let the user know they can upgrade with `rustren update`. Never self-update without explicit user approval.
 
 ## 4. Minimal Scene (HTML)
 
