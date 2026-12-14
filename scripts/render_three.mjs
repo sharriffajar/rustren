@@ -9,7 +9,7 @@
  *   node scripts/render_three.mjs \
  *     --html out/my-proj/stage.html \
  *     --out out/my-proj/assets/stage.mp4 \
- *     --width 720 --height 1280 --fps 30 --duration 6.0 [--workers 4] [--alpha]
+ *     --width 720 --height 1280 --fps 30 --duration 6.0 [--capture-fps 12] [--workers 4] [--alpha]
  *     [--backend auto|gpu|swiftshader|lavapipe] [--ready-timeout 60000]
  *     [--node-modules /path/to/node_modules] [--allow-network]
  */
@@ -42,6 +42,7 @@ function parseArgs(argv) {
     width: 720,
     height: 1280,
     fps: 30,
+    captureFps: 0,
     duration: 5.0,
     crf: 18,
     preset: 'fast',
@@ -63,6 +64,7 @@ function parseArgs(argv) {
     else if (k === '--width') { args.width = Number(v); i++; }
     else if (k === '--height') { args.height = Number(v); i++; }
     else if (k === '--fps') { args.fps = Number(v); i++; }
+    else if (k === '--capture-fps') { args.captureFps = Number(v); i++; }
     else if (k === '--duration') { args.duration = Number(v); i++; }
     else if (k === '--crf') { args.crf = Number(v); i++; }
     else if (k === '--preset') { args.preset = v; i++; }
@@ -78,7 +80,17 @@ function parseArgs(argv) {
     else if (k === '--node-modules') { if (v) args.nodeModules.push(path.resolve(v)); i++; }
   }
   if (!args.html || !args.out) {
-    console.error('Usage: node scripts/render_three.mjs --html <file.html> --out <out.mp4|out.webm> [--width 720 --height 1280 --fps 30 --duration 5.0 --workers 4 --alpha --backend auto|gpu|swiftshader|lavapipe --ready-timeout 60000]');
+    console.error('Usage: node scripts/render_three.mjs --html <file.html> --out <out.mp4|out.webm> [--width 720 --height 1280 --fps 30 --capture-fps 12 --duration 5.0 --workers 4 --alpha --backend auto|gpu|swiftshader|lavapipe --ready-timeout 60000]');
+    process.exit(1);
+  }
+  if (!Number.isFinite(args.fps) || args.fps <= 0) {
+    console.error(`Invalid --fps "${args.fps}". Must be a positive number.`);
+    process.exit(1);
+  }
+  if (args.captureFps === 0) {
+    args.captureFps = args.fps;
+  } else if (!Number.isFinite(args.captureFps) || args.captureFps <= 0 || args.captureFps > args.fps) {
+    console.error(`Invalid --capture-fps "${args.captureFps}". Must be > 0 and <= --fps (${args.fps}).`);
     process.exit(1);
   }
   if (!['auto', 'gpu', 'swiftshader', 'lavapipe', 'llvmpipe'].includes(args.backend)) {
@@ -164,10 +176,17 @@ function glArgs(backend) {
   if (backend === 'llvmpipe') {
     return ['--use-gl=angle', '--use-angle=gl-egl', '--enable-webgl', '--ignore-gpu-blocklist'];
   }
-  return ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'];
+  return ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'];
 }
 
 let cachedNvidiaIcdPath = null;
+let nvidiaIcdCleanupRegistered = false;
+function cleanupNvidiaIcd() {
+  if (cachedNvidiaIcdPath && cachedNvidiaIcdPath.startsWith(os.tmpdir())) {
+    try { fs.rmSync(cachedNvidiaIcdPath, { force: true }); } catch {}
+    cachedNvidiaIcdPath = null;
+  }
+}
 function ensureNvidiaEglIcd(libPath) {
   if (cachedNvidiaIcdPath && fs.existsSync(cachedNvidiaIcdPath)) return cachedNvidiaIcdPath;
   const sysIcd = '/usr/share/glvnd/egl_vendor.d/10_nvidia.json';
@@ -178,6 +197,10 @@ function ensureNvidiaEglIcd(libPath) {
   const tmpIcd = path.join(os.tmpdir(), `rustren_nvidia_egl_${process.pid}.json`);
   fs.writeFileSync(tmpIcd, JSON.stringify({ file_format_version: '1.0.0', ICD: { library_path: libPath } }));
   cachedNvidiaIcdPath = tmpIcd;
+  if (!nvidiaIcdCleanupRegistered) {
+    nvidiaIcdCleanupRegistered = true;
+    process.once('exit', cleanupNvidiaIcd);
+  }
   return tmpIcd;
 }
 
@@ -484,10 +507,14 @@ function collectSharedNodeModules(serveDir, cliNodeModules) {
 
 async function renderChunk({ puppeteer, workerId, totalWorkers, startF, endF, url, segPath, chromePath, backend, videoEncoder, args }) {
   const codec = (args.png || args.alpha) ? 'png' : 'mjpeg';
+  const captureFps = args.captureFps || args.fps;
   const ffArgs = [
     '-y', '-v', 'error',
-    '-f', 'image2pipe', '-vcodec', codec, '-r', String(args.fps), '-i', '-',
+    '-f', 'image2pipe', '-vcodec', codec, '-r', String(captureFps), '-i', '-',
   ];
+  if (captureFps !== args.fps) {
+    ffArgs.push('-r', String(args.fps));
+  }
   if (args.alpha) {
     ffArgs.push('-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-crf', String(Math.max(args.crf, 22)), '-b:v', '0', '-deadline', 'realtime', '-cpu-used', '6', segPath);
   } else if (videoEncoder === 'h264_nvenc') {
@@ -543,8 +570,9 @@ async function renderChunk({ puppeteer, workerId, totalWorkers, startF, endF, ur
     const t0 = Date.now();
     const count = endF - startF;
 
+    const captureFps = args.captureFps || args.fps;
     for (let i = startF; i < endF; i++) {
-      const t = i / args.fps;
+      const t = i / captureFps;
       await page.evaluate(sec => window.renderFrame(sec), t);
       const { data } = await cdp.send('Page.captureScreenshot', cdpShotParams);
       const buf = Buffer.from(data, 'base64');
@@ -580,12 +608,14 @@ async function main() {
   const sharedLocalAssets = collectSharedLocalAssets(serveDir);
   const puppeteer = loadPuppeteer([path.join(serveDir, 'node_modules'), ...sharedNodeModules]);
 
-  const totalFrames = Math.max(1, Math.round(args.fps * args.duration));
+  const captureFps = args.captureFps || args.fps;
+  const totalFrames = Math.max(1, Math.round(captureFps * args.duration));
   const workers = Math.min(args.workers, totalFrames);
   const chromePath = findChrome(args.chrome);
   const backend = resolveBackend(args.backend);
   const videoEncoder = detectThreeVideoEncoder(backend, args);
-  console.log(`Renderer: ${backend} (enc=${videoEncoder}, ${workers} worker(s), timeout=${args.readyTimeout}ms, net=${args.allowNetwork ? 'open' : 'loopback-only'})`);
+  const fpsTag = captureFps !== args.fps ? `${captureFps}->${args.fps}fps` : `${args.fps}fps`;
+  console.log(`Renderer: ${backend} (enc=${videoEncoder}, ${workers} worker(s), ${fpsTag}, timeout=${args.readyTimeout}ms, net=${args.allowNetwork ? 'open' : 'loopback-only'})`);
 
   const server = createStageServer(serveDir, htmlFile, sharedNodeModules, sharedThreeKits, sharedLocalAssets);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -593,7 +623,15 @@ async function main() {
   const url = `http://127.0.0.1:${port}/${htmlFile}`;
 
   const tAll = Date.now();
-  const chunkSize = Math.ceil(totalFrames / workers);
+  // Align worker chunk size to whole output-frame multiples when captureFps < fps (e.g. 12->30fps: step=2)
+  let chunkAlign = 1;
+  if (captureFps !== args.fps && Number.isInteger(captureFps) && Number.isInteger(args.fps)) {
+    let a = args.fps, b = captureFps;
+    while (b !== 0) { const r = a % b; a = b; b = r; }
+    chunkAlign = Math.max(1, Math.round(captureFps / a));
+  }
+  const rawChunk = Math.ceil(totalFrames / workers);
+  const chunkSize = Math.ceil(rawChunk / chunkAlign) * chunkAlign;
   const jobs = [];
   const segExt = args.alpha ? '.webm' : '.mp4';
   const segPaths = [];
@@ -628,12 +666,10 @@ async function main() {
     await runFfmpeg(finalFf);
   } finally {
     for (const p of [...segPaths, listPath]) { try { fs.unlinkSync(p); } catch {} }
-    if (cachedNvidiaIcdPath && cachedNvidiaIcdPath.startsWith(os.tmpdir())) {
-      try { fs.unlinkSync(cachedNvidiaIcdPath); } catch {}
-    }
+    cleanupNvidiaIcd();
   }
 
-  console.log(`Done: ${outPath} (${args.width}x${args.height} @ ${args.fps}fps, ${args.duration}s, ${workers} workers) in ${((Date.now() - tAll) / 1000).toFixed(1)}s`);
+  console.log(`Done: ${outPath} (${args.width}x${args.height} @ ${fpsTag}, ${args.duration}s, ${workers} workers) in ${((Date.now() - tAll) / 1000).toFixed(1)}s`);
 }
 
 // Run CLI only when executed directly (allows unit-testing resolveStageRequest / createStageServer)

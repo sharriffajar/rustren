@@ -69,6 +69,7 @@ pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
                 "FLEX_CHILD_XY_IGNORED" => format!("{n} relative container children specify static x/y (or cx/cy) ignored by flex layout (e.g.: {preview})"),
                 "AUDIO_MISSING_TRIM_END" => format!("{n} audio tracks are missing trim_end_sec (e.g.: {preview})"),
                 "TEXT_ANCHOR_VS_ALIGN" => format!("{n} centered-anchor text layers with max_width use text_align=\"left\" (e.g.: {preview})"),
+                "TEXT_ALIGN_NEEDS_MAX_WIDTH" => format!("{n} root text layers use text_align without max_width or matching anchor (e.g.: {preview})"),
                 "SVG_MISSING_VIEWBOX" => format!("{n} inline <svg> layers declare width/height without a viewBox attribute (e.g.: {preview})"),
                 _ => format!("{n} {category} warnings (e.g.: {preview})"),
             };
@@ -202,6 +203,7 @@ fn fix_for(code: &str) -> Option<String> {
         "FLEX_CHILD_XY_IGNORED" => "set position=\"absolute\" on the child to honor static x/y (or cx/cy), or remove static coordinates and use flex alignment/gap/padding",
         "AUDIO_MISSING_TRIM_END" => "set trim_end_sec <= canvas.duration_secs (or trim-end in HTML) on each audio track",
         "TEXT_ANCHOR_VS_ALIGN" => "add text_align=\"center\" (or text-align=\"center\" in HTML) to center-align wrapped text lines",
+        "TEXT_ALIGN_NEEDS_MAX_WIDTH" => "add max_width to give text_align a layout box, or set a matching anchor (e.g. anchor=\"center\" or \"top_right\")",
         "SVG_MISSING_VIEWBOX" => "add viewBox=\"0 0 W H\" (exact camelCase) on the <svg> opening tag so width/height scaling works",
         _ => return None,
     };
@@ -272,6 +274,27 @@ fn lint_layers(
                         "TEXT_ANCHOR_VS_ALIGN",
                         &path,
                         format!("{path} text has centered anchor with max_width but text_align=\"left\"; text lines will stay left-aligned inside the box"),
+                    );
+                }
+                let align_without_box = !in_container
+                    && max_width.is_none()
+                    && match text_align {
+                        TextAlignSpec::Center => !matches!(
+                            layer.anchor,
+                            AnchorSpec::TopCenter | AnchorSpec::Center | AnchorSpec::BottomCenter
+                        ),
+                        TextAlignSpec::Right | TextAlignSpec::End => !matches!(
+                            layer.anchor,
+                            AnchorSpec::TopRight | AnchorSpec::CenterRight | AnchorSpec::BottomRight
+                        ),
+                        TextAlignSpec::Left | TextAlignSpec::Start => false,
+                    };
+                if align_without_box {
+                    push_group(
+                        groups,
+                        "TEXT_ALIGN_NEEDS_MAX_WIDTH",
+                        &path,
+                        format!("{path} text uses text_align without max_width or matching anchor; without a box width it renders left-aligned starting at x"),
                     );
                 }
                 if *font_size < ctx.min_font_px {

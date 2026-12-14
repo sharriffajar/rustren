@@ -30,17 +30,22 @@ export async function loadWavEnvelope(url, fps = 24) {
   const ab = await res.arrayBuffer();
   const dv = new DataView(ab);
 
-  // Parse standard RIFF/WAVE chunks cleanly
-  let channels = 1, sampleRate = 48000, bitsPerSample = 16;
+  // Parse standard RIFF/WAVE chunks cleanly (8/16/24/32-bit integer PCM & 32-bit IEEE float)
+  let audioFormat = 1, channels = 1, sampleRate = 48000, bitsPerSample = 16;
   let dataOffset = 44, dataBytes = ab.byteLength - 44;
   let off = 12;
   while (off + 8 <= ab.byteLength) {
     const id = String.fromCharCode(dv.getUint8(off), dv.getUint8(off + 1), dv.getUint8(off + 2), dv.getUint8(off + 3));
     const sz = dv.getUint32(off + 4, true);
     if (id === 'fmt ') {
+      audioFormat = dv.getUint16(off + 8, true);
       channels = dv.getUint16(off + 10, true);
       sampleRate = dv.getUint32(off + 12, true);
       bitsPerSample = dv.getUint16(off + 22, true);
+      // WAVE_FORMAT_EXTENSIBLE (0xFFFE): first 2 bytes of SubFormat GUID carry real format tag (1=PCM, 3=IEEE float)
+      if (audioFormat === 0xfffe && sz >= 40 && off + 34 <= ab.byteLength) {
+        audioFormat = dv.getUint16(off + 32, true);
+      }
     } else if (id === 'data') {
       dataOffset = off + 8;
       dataBytes = Math.min(sz, ab.byteLength - dataOffset);
@@ -49,8 +54,15 @@ export async function loadWavEnvelope(url, fps = 24) {
     off += 8 + sz + (sz & 1);
   }
 
-  const bytesPerSample = Math.max(1, bitsPerSample >> 3);
-  const frameStride = channels * bytesPerSample;
+  if (audioFormat !== 1 && audioFormat !== 3) {
+    throw new Error(`Unsupported WAV format tag ${audioFormat} in ${url} (expected PCM=1 or IEEE float=3)`);
+  }
+  if (![8, 16, 24, 32].includes(bitsPerSample)) {
+    throw new Error(`Unsupported WAV bitsPerSample=${bitsPerSample} in ${url} (expected 8, 16, 24, or 32)`);
+  }
+
+  const bytesPerSample = bitsPerSample >> 3;
+  const frameStride = Math.max(1, channels) * bytesPerSample;
   const totalSamples = Math.floor(dataBytes / frameStride);
   const samplesPerFrame = Math.max(1, Math.round(sampleRate / fps));
   const numFrames = Math.max(1, Math.ceil(totalSamples / samplesPerFrame));
@@ -64,7 +76,20 @@ export async function loadWavEnvelope(url, fps = 24) {
     let cnt = 0;
     for (let s = sStart; s < sEnd; s++) {
       const bytePos = dataOffset + s * frameStride;
-      const val = bitsPerSample === 16 ? (dv.getInt16(bytePos, true) / 32768) : ((dv.getUint8(bytePos) - 128) / 128);
+      if (bytePos + bytesPerSample > ab.byteLength) break;
+      let val = 0;
+      if (audioFormat === 3 && bitsPerSample === 32) {
+        val = dv.getFloat32(bytePos, true);
+      } else if (bitsPerSample === 16) {
+        val = dv.getInt16(bytePos, true) / 32768;
+      } else if (bitsPerSample === 24) {
+        const i24 = (dv.getUint8(bytePos) | (dv.getUint8(bytePos + 1) << 8) | (dv.getUint8(bytePos + 2) << 16)) << 8 >> 8;
+        val = i24 / 8388608;
+      } else if (bitsPerSample === 32) {
+        val = dv.getInt32(bytePos, true) / 2147483648;
+      } else {
+        val = (dv.getUint8(bytePos) - 128) / 128;
+      }
       sumSq += val * val;
       cnt++;
     }
@@ -696,7 +721,7 @@ export function attachFace2D(humanoid, {
 
     // Smooth deterministic natural blink every ~3.4s (closes over 0.14s)
     let blinkAmt = 0;
-    if (blink && expr !== 'happy' && expr !== 'shock') {
+    if (blink && expr !== 'happy' && expr !== 'shock' && expr !== 'wink') {
       const cyc = ((t + blinkOffset) % 3.4 + 3.4) % 3.4;
       if (cyc > 3.22 && cyc < 3.36) {
         const u = (cyc - 3.22) / 0.14;
@@ -740,7 +765,16 @@ export function attachFace2D(humanoid, {
 
   setState(0, { expr: 'neutral', mouth: 'closed' });
 
+  function dispose() {
+    if (faceMesh.parent) faceMesh.parent.remove(faceMesh);
+    for (let i = 0; i < hiddenParts.length; i++) hiddenParts[i].visible = true;
+    geo.dispose();
+    mat.dispose();
+    tex.dispose();
+  }
+
   return {
+    object: faceMesh,
     mesh: faceMesh,
     anchor,
     texture: tex,
@@ -748,5 +782,6 @@ export function attachFace2D(humanoid, {
     setStyle,
     setSpriteSheet,
     setState,
+    dispose,
   };
 }

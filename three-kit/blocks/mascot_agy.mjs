@@ -87,7 +87,7 @@ export async function createAgyMascot({
   rotationY = 0,
   scale = 0.45,
   baseHoverY = 0.88,
-  logoUrl = './three-kit/assets/agy_logo.png',
+  logoUrl = new URL('../assets/agy_logo.png', import.meta.url).href,
   ring1Radius = 1.54,
   ring2Radius = 1.80,
   showUnderGlow = true,
@@ -158,7 +158,21 @@ export async function createAgyMascot({
   const faceTex = track(new THREE.CanvasTexture(faceCanvas));
   faceTex.colorSpace = THREE.SRGBColorSpace;
 
-  function drawVisorFace(mood, t, gazeX, gazeY, blinkAmt) {
+  let lastFaceKey = '';
+  function drawVisorFace(mood, t, gazeX = 0, gazeY = 0, blinkAmt = 0) {
+    const qGX = Math.round(gazeX * 20) / 20;
+    const qGY = Math.round(gazeY * 20) / 20;
+    const qBlink = Math.round(blinkAmt * 12) / 12;
+    let animPart = '';
+    if (mood === 'coding') {
+      animPart = Math.sin(t * 8) > -0.25 ? '1' : '0';
+    } else if (mood === 'thinking' || mood === 'celebrate') {
+      animPart = String(Math.round(t * 30));
+    }
+    const faceKey = `${mood}|${qGX}|${qGY}|${qBlink}|${animPart}`;
+    if (faceKey === lastFaceKey) return;
+    lastFaceKey = faceKey;
+
     fctx.fillStyle = '#070B14';
     fctx.fillRect(0, 0, 512, 256);
 
@@ -169,8 +183,8 @@ export async function createAgyMascot({
     fctx.fillStyle = grad;
     fctx.fillRect(0, 0, 512, 256);
 
-    const ox = gazeX * 26;
-    const oy = gazeY * 14;
+    const ox = qGX * 26;
+    const oy = qGY * 14;
     const lx = 188 + ox;
     const rx = 324 + ox;
     const cy = 126 + oy;
@@ -234,7 +248,7 @@ export async function createAgyMascot({
         fctx.restore();
       });
     } else {
-      const h = Math.max(6, 56 * (1 - blinkAmt));
+      const h = Math.max(6, 56 * (1 - qBlink));
       fctx.fillStyle = '#60A5FA';
       fctx.shadowColor = '#4285F4';
       fctx.shadowBlur = 24;
@@ -254,7 +268,7 @@ export async function createAgyMascot({
         fctx.closePath();
         fctx.fill();
 
-        if (blinkAmt < 0.5) {
+        if (qBlink < 0.5) {
           fctx.shadowBlur = 0;
           fctx.fillStyle = '#FFFFFF';
           fctx.beginPath();

@@ -497,14 +497,20 @@ export function createNprSkyDome(style = 'anime', radius = 42) {
       }
     `,
   });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 24, 16), mat);
+  const geo = new THREE.SphereGeometry(radius, 24, 16);
+  const mesh = new THREE.Mesh(geo, mat);
   function setStyle(nextStyle) {
     const np = NPR_STYLE_PRESETS[resolveStyleName(nextStyle)];
     mat.uniforms.uTop.value.set(np.bgTop);
     mat.uniforms.uBot.value.set(np.bgBot);
     mat.uniforms.uStyle.value = np.id;
   }
-  return { mesh, material: mat, setStyle };
+  function dispose() {
+    if (mesh.parent) mesh.parent.remove(mesh);
+    geo.dispose();
+    mat.dispose();
+  }
+  return { object: mesh, mesh, material: mat, setStyle, dispose };
 }
 
 /**
@@ -583,7 +589,8 @@ export function createNprPostPass(renderer, { width, height, style = 'anime' } =
       }
     `,
   });
-  postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
+  const postGeo = new THREE.PlaneGeometry(2, 2);
+  postScene.add(new THREE.Mesh(postGeo, postMat));
 
   function setStyle(nextStyle) {
     postMat.uniforms.uGrain.value = NPR_STYLE_PRESETS[resolveStyleName(nextStyle)].paperGrain;
@@ -601,5 +608,11 @@ export function createNprPostPass(renderer, { width, height, style = 'anime' } =
     renderer.autoClear = prevAutoClear;
   }
 
-  return { render, setStyle, material: postMat };
+  function dispose() {
+    fbTex.dispose();
+    postMat.dispose();
+    postGeo.dispose();
+  }
+
+  return { render, setStyle, material: postMat, dispose };
 }

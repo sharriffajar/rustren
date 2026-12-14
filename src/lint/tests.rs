@@ -291,6 +291,73 @@ fn test_text_anchor_vs_align_warning_and_clean() {
 }
 
 #[test]
+fn test_text_align_needs_max_width_warning_and_clean() {
+    // Root text with text_align="center" and default top_left anchor, no max_width -> warn
+    let bad_center = parse_scene(
+        r##"{
+        "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+        "layers": [{
+            "type": "text", "content": "Headline", "x": 640, "y": 200,
+            "font_size": 48, "color": "#FFFFFF", "text_align": "center"
+        }]
+    }"##,
+    );
+    assert!(
+        collect_lint_warnings_structured(&bad_center)
+            .iter()
+            .any(|w| w.code == "TEXT_ALIGN_NEEDS_MAX_WIDTH" && w.fix.is_some())
+    );
+
+    // Root text with text_align="right" and default top_left anchor, no max_width -> warn
+    let bad_right = parse_scene(
+        r##"{
+        "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+        "layers": [{
+            "type": "text", "content": "Caption", "x": 1200, "y": 200,
+            "font_size": 36, "color": "#FFFFFF", "text_align": "right"
+        }]
+    }"##,
+    );
+    assert!(
+        collect_lint_warnings_structured(&bad_right)
+            .iter()
+            .any(|w| w.code == "TEXT_ALIGN_NEEDS_MAX_WIDTH")
+    );
+
+    // Root text with text_align="center" AND matching anchor="center" -> clean
+    let clean_anchor = parse_scene(
+        r##"{
+        "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+        "layers": [{
+            "type": "text", "content": "Headline", "x": 640, "y": 200,
+            "font_size": 48, "color": "#FFFFFF", "anchor": "center", "text_align": "center"
+        }]
+    }"##,
+    );
+    assert!(
+        !collect_lint_warnings_structured(&clean_anchor)
+            .iter()
+            .any(|w| w.code == "TEXT_ALIGN_NEEDS_MAX_WIDTH")
+    );
+
+    // Root text with text_align="center" AND max_width -> clean
+    let clean_box = parse_scene(
+        r##"{
+        "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
+        "layers": [{
+            "type": "text", "content": "Headline", "x": 190, "y": 200,
+            "font_size": 48, "color": "#FFFFFF", "max_width": 900, "text_align": "center"
+        }]
+    }"##,
+    );
+    assert!(
+        !collect_lint_warnings_structured(&clean_box)
+            .iter()
+            .any(|w| w.code == "TEXT_ALIGN_NEEDS_MAX_WIDTH")
+    );
+}
+
+#[test]
 fn test_svg_missing_viewbox_warning_and_clean() {
     // Inline SVG with width/height and no viewBox -> warn
     let bad = parse_scene(
