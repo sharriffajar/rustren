@@ -1119,6 +1119,7 @@ export async function loadModularHumanoid(url, {
     bones,
     parts,
     clips,
+    resetPose: resetAllBones,
     setOutfit,
     attachProp,
     setPose,

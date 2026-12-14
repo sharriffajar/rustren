@@ -118,6 +118,14 @@
       "cost": "very_low",
       "use_for": "3D-to-2D Non-Photorealistic Rendering (NPR) style kit turning ANY 3D .glb or rigged SkinnedMesh into authentic 2D animation with free 360° camera motion and zero flattening. Presets: 'anime' (Spider-Verse 2-step cel + violet halftone + golden rim + ink + 12fps on-twos), 'vector' (Kurzgesagt flat matte graphic + telephoto 21°), 'manga' (Risograph 3-ink + 45° screentone + G-pen variable ink + 12fps paper grain).",
       "snippet": "const npr = applyNprToHumanoid(hero, { style: 'anime', role: 'male' }); const post = createNprPostPass(renderer, { width: W, height: H, style: 'anime' }); hero.setClipPose('run', steppedTime(t, 12)); post.render(scene, camera, t);"
+    },
+    {
+      "id": "face_2d",
+      "path": "three-kit/blocks/face_2d.mjs",
+      "exports": ["attachFace2D", "loadWavEnvelope", "mouthFromAmplitude", "FACE_EXPRESSIONS", "FACE_MOUTHS"],
+      "cost": "very_low",
+      "use_for": "Skin-tight raycast-conformed 2D vector facial expression & automatic WAV lip-sync kit mounted to a humanoid's Head bone. Supports 3 NPR styles ('anime'|'vector'|'manga'), 8 expressions (neutral/happy/excited/angry/sad/shock/smug/wink), 8 Preston-Blair lip-sync visemes, eye gaze (lookX/lookY), blush, sweatdrop, and custom PNG sprite sheets. 100% stateless & bit-exact across --workers N.",
+      "snippet": "const face = attachFace2D(hero, { style: 'anime', role: 'male' }); const env = await loadWavEnvelope('./vo.wav', 24); face.setState(t, { expr: 'excited', audioAmp: env.sampleAt(t), lookX: 0.4 });"
     }
   ],
   "offline_forge": {
