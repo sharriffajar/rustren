@@ -478,6 +478,9 @@ fn test_surface_effects_and_particles_determinism() {
 
 #[test]
 fn test_shadow_container_fx_cache_hits() {
+    let _cache_obs_guard = super::cache::CACHE_OBSERVATION_LOCK
+        .write()
+        .unwrap_or_else(|e| e.into_inner());
     let empty_assets = AssetStore {
         fonts: vec![],
         images: HashMap::new(),

@@ -639,6 +639,14 @@ fn find_first_three_src(layers: &[crate::schema::Layer]) -> Option<String> {
 }
 
 fn snapshot_three_tool(scene_path: &Path, args: &Value) -> Result<Value> {
+    snapshot_three_tool_with_script(scene_path, args, None)
+}
+
+fn snapshot_three_tool_with_script(
+    scene_path: &Path,
+    args: &Value,
+    script_override: Option<&Path>,
+) -> Result<Value> {
     let (scene, _) = load_scene_with_format(scene_path, None)?;
     let src = match arg_str(args, "src") {
         Some(s) => s.to_string(),
@@ -655,12 +663,15 @@ fn snapshot_three_tool(scene_path: &Path, args: &Value) -> Result<Value> {
         Path::new(".rustren_cache"),
         scene_path.parent(),
     )?;
-    let script = crate::assets::locate_preview_three_script(&html_path, scene_path.parent())
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Could not locate scripts/preview_three.mjs for snapshot_three (set RUSTREN_THREE_PREVIEW_SCRIPT or run from repo root)"
-            )
-        })?;
+    let script = match script_override {
+        Some(p) => p.to_path_buf(),
+        None => crate::assets::locate_preview_three_script(&html_path, scene_path.parent())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Could not locate scripts/preview_three.mjs for snapshot_three (set RUSTREN_THREE_PREVIEW_SCRIPT or run from repo root)"
+                )
+            })?,
+    };
 
     let times: Vec<f32> = args
         .get("times")
@@ -1256,20 +1267,56 @@ mod tests {
         assert_eq!(three_box["w"], 1280.0);
         assert_eq!(three_box["h"], 720.0);
 
-        // 2. snapshot_three auto-discovers `stage.html`, snaps 2 keyframes without full MP4 encode, returns inline PNG!
-        let snap_resp = call(
+        // 2. snapshot_three auto-discovers `stage.html`, passes exact CLI args, and returns inline base64 PNG!
+        // Always verified with a zero-dependency Node mock script (CI-safe without Chrome/puppeteer).
+        let mock_script = dir.join("mock_preview_three.mjs");
+        std::fs::write(
+            &mock_script,
+            r#"import fs from 'fs';
+const args = process.argv.slice(2);
+const outIdx = args.indexOf('--out');
+const htmlIdx = args.indexOf('--html');
+if (args[0] !== 'snap' || outIdx < 0 || htmlIdx < 0 || !fs.existsSync(args[htmlIdx + 1])) {
+  console.error('invalid args:', args);
+  process.exit(2);
+}
+// Minimal valid 1x1 PNG
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRX0AAAAASUVORK5CYII=', 'base64');
+fs.writeFileSync(args[outIdx + 1], png);
+"#,
+        )
+        .unwrap();
+        let mock_out = dir.join("mock_three_snap.png");
+        let mock_res = snapshot_three_tool_with_script(
             &scene_path,
-            "snapshot_three",
-            json!({ "times": [0.0, 1.0], "width": 320, "height": 180, "cols": 2, "output": out_png }),
-        );
-        assert!(snap_resp.get("error").is_none(), "{snap_resp}");
-        let content = snap_resp["result"]["content"].as_array().unwrap();
-        assert_eq!(content.len(), 2, "expected [text, image] from snapshot_three");
-        assert_eq!(content[1]["type"], "image");
-        assert_eq!(content[1]["mimeType"], "image/png");
-        let disk_bytes = std::fs::read(&out_png).unwrap();
-        assert!(disk_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-        assert_eq!(content[1]["data"].as_str().unwrap(), encode_base64(&disk_bytes));
+            &json!({ "times": [0.0, 1.0], "width": 320, "height": 180, "cols": 2, "output": mock_out }),
+            Some(&mock_script),
+        )
+        .unwrap();
+        let mock_content = mock_res["content"].as_array().unwrap();
+        assert_eq!(mock_content.len(), 2, "expected [text, image] from snapshot_three");
+        assert_eq!(mock_content[1]["type"], "image");
+        assert_eq!(mock_content[1]["mimeType"], "image/png");
+        let mock_bytes = std::fs::read(&mock_out).unwrap();
+        assert!(mock_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(mock_content[1]["data"].as_str().unwrap(), encode_base64(&mock_bytes));
+
+        // 3. When local puppeteer-core is installed, ALSO exercise real scripts/preview_three.mjs + Chromium!
+        if Path::new("node_modules/puppeteer-core").exists() {
+            let snap_resp = call(
+                &scene_path,
+                "snapshot_three",
+                json!({ "times": [0.0, 1.0], "width": 320, "height": 180, "cols": 2, "output": out_png }),
+            );
+            assert!(snap_resp.get("error").is_none(), "{snap_resp}");
+            let content = snap_resp["result"]["content"].as_array().unwrap();
+            assert_eq!(content.len(), 2, "expected [text, image] from snapshot_three");
+            assert_eq!(content[1]["type"], "image");
+            assert_eq!(content[1]["mimeType"], "image/png");
+            let disk_bytes = std::fs::read(&out_png).unwrap();
+            assert!(disk_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+            assert_eq!(content[1]["data"].as_str().unwrap(), encode_base64(&disk_bytes));
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

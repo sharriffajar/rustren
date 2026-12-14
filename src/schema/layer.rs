@@ -192,7 +192,6 @@ impl Layer {
         )
     }
 
-    #[cfg(feature = "server")]
     pub(crate) fn kind_name(&self) -> &'static str {
         match &self.kind {
             LayerKind::Text { .. } => "text",

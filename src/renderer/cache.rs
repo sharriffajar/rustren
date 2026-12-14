@@ -184,7 +184,10 @@ pub fn record_frame_dedup_hits(count: u64) {
     }
 }
 
-pub fn clear_render_caches() {
+#[cfg(test)]
+pub(super) static CACHE_OBSERVATION_LOCK: RwLock<()> = RwLock::new(());
+
+fn clear_render_caches_inner() {
     GLOBAL_BLUR_CACHE
         .write()
         .unwrap_or_else(|e| e.into_inner())
@@ -213,7 +216,15 @@ pub fn clear_render_caches() {
     super::lottie::bump_lottie_cache_epoch();
 }
 
+pub fn clear_render_caches() {
+    #[cfg(test)]
+    let _guard = CACHE_OBSERVATION_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    clear_render_caches_inner();
+}
+
 pub fn reset_cache_stats() {
+    #[cfg(test)]
+    let _guard = CACHE_OBSERVATION_LOCK.read().unwrap_or_else(|e| e.into_inner());
     SVG_CACHE_HITS.store(0, Ordering::Relaxed);
     SVG_CACHE_MISSES.store(0, Ordering::Relaxed);
     BLUR_CACHE_HITS.store(0, Ordering::Relaxed);
@@ -221,7 +232,7 @@ pub fn reset_cache_stats() {
     FRAME_DEDUP_HITS.store(0, Ordering::Relaxed);
     FRAME_DEDUP_MISSES.store(0, Ordering::Relaxed);
     text::reset_text_cache_stats();
-    clear_render_caches();
+    clear_render_caches_inner();
 }
 
 pub fn get_cache_stats() -> (u64, u64, u64, u64) {
