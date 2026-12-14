@@ -108,8 +108,8 @@
       "path": "three-kit/blocks/modular_humanoid.mjs",
       "exports": ["loadModularHumanoid"],
       "cost": "low_to_med",
-      "use_for": "54-bone Mixamo/Rigify humanoid controller with automatic bind-inverse skeleton repair, universal Mixamo .fbx/.glb + Quaternius/Rigify CC0 .glb motion-capture retargeter (`loadClip`, `loadClips`, `setClipPose`, `blendClips`, pure-roll `mode:'hybrid'`, `inPlace:'auto'` + `rootVelocity`, per-clip floor calibration), live modular outfit recoloring (`setOutfit`), and bone prop slots (`attachProp(..., { lockUpright })`). Bundled CC0 starter pack at `/starter-mocap/quaternius_ual_basic_cc0.glb`. Bit-exact across --workers N.",
-      "snippet": "const hero = await loadModularHumanoid('./assets/male.glb', { outfit: { shirt: '#d94848', pants: '#1e2430', shoes: '#f1f5f9' } }); await hero.loadClips('/starter-mocap/quaternius_ual_basic_cc0.glb'); hero.setClipPose('Idle_Talking_Loop', t);"
+      "use_for": "54-bone Mixamo/Rigify humanoid controller with automatic bind-inverse skeleton repair, universal bidirectional Mixamo .fbx/.glb <-> Quaternius/Rigify CC0 .glb motion-capture retargeter (`loadClip`, `loadClips`, `setClipPose`, `blendClips`, pure-roll `mode:'hybrid'`, `inPlace:'auto'` + `rootVelocity`, per-clip floor calibration), live modular outfit recoloring (`setOutfit`), and bone prop slots (`attachProp(..., { lockUpright })`). Bundled CC0 starter character & 12-clip pack at `/starter-mocap/`. Bit-exact across --workers N.",
+      "snippet": "const hero = await loadModularHumanoid('/starter-mocap/quaternius_mannequin_cc0.glb'); await hero.loadClips('/starter-mocap/quaternius_ual_basic_cc0.glb'); hero.setClipPose('Idle_Talking_Loop', t);"
     },
     {
       "id": "npr_2d_styles",

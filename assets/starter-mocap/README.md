@@ -1,12 +1,13 @@
-# Public CC0 Basic Mocap Starter Pack & Mixamo Guide
+# Public CC0 Starter Character & Basic Mocap Pack + Mixamo Guide
 
-This folder bundles a **100% public-domain (`CC0 1.0`)** starter pack of 12 essential humanoid animations so anyone who clones `rustren` can immediately test rigged character animation (`three-kit/blocks/modular_humanoid.mjs`) out of the box—no account or external downloads required.
+This folder bundles a **100% public-domain (`CC0 1.0`)** starter character (`434 KB`) and 12 essential humanoid animations (`277 KB`) so anyone who clones `rustren` can render a fully animated 3D / 3D-to-2D character right out of the box—no account or external downloads required.
 
 ---
 
-## 1. Included Public Starter Pack (`CC0 1.0`)
+## 1. Included Public Starter Assets (`CC0 1.0`)
 
-- **File**: `quaternius_ual_basic_cc0.glb` (`277 KB`, skeleton + 52-bone rotation tracks + Hips translation, mesh pruned)
+- **Starter Character**: `quaternius_mannequin_cc0.glb` (`434 KB`, 52-bone Rigify articulated humanoid mannequin, mesh welded & pruned)
+- **Starter Animations**: `quaternius_ual_basic_cc0.glb` (`277 KB`, skeleton + 52-bone rotation tracks + Hips translation, mesh pruned)
 - **Source & Credit**: Extracted from the free **Universal Animation Library (Standard)** created by **[@Quaternius](https://quaternius.com)** ([itch.io pack](https://quaternius.itch.io/universal-animation-library))
 - **License**: **CC0 1.0 Universal (Public Domain)** — free for personal, open-source, and commercial projects with no royalties or attribution required (full text in [`LICENSE-CC0.txt`](./LICENSE-CC0.txt)).
 - **12 Basic Clips Included**:
@@ -16,17 +17,19 @@ This folder bundles a **100% public-domain (`CC0 1.0`)** starter pack of 12 esse
   - `Sitting_Idle_Loop`, `Sitting_Talking_Loop`
   - `Dance_Loop`, `Interact`
 
-### Quick Usage in Any `<three>` Stage
+### Zero-Download Quickstart in Any `<three>` Stage
 `scripts/render_three.mjs` automatically mounts this directory at `/starter-mocap/`:
 
 ```js
 import { loadModularHumanoid } from '/three-kit/blocks/modular_humanoid.mjs';
+import { applyNprToObject, steppedTime } from '/three-kit/blocks/npr_2d_styles.mjs';
 
-const hero = await loadModularHumanoid('./assets/character.glb');
+const hero = await loadModularHumanoid('/starter-mocap/quaternius_mannequin_cc0.glb');
+applyNprToObject(hero.object, { style: 'anime', outline: true }); // or 'vector' / 'manga'
 await hero.loadClips('/starter-mocap/quaternius_ual_basic_cc0.glb');
 
 window.renderFrame = (t) => {
-  hero.setClipPose('Idle_Talking_Loop', t);
+  hero.setClipPose('Idle_Talking_Loop', steppedTime(t, 12));
   renderer.render(scene, camera);
 };
 ```
@@ -47,7 +50,7 @@ window.renderFrame = (t) => {
    - **Keyframe Reduction**: `none`
    - *(Tip: For **Walking / Running**, check **In Place** if you want in-place loops — though `modular_humanoid.mjs` also auto-strips root-motion drift with `inPlace: 'auto'` and exposes `clip.rootVelocity.z` for zero-skate ground locking!)*
 3. Drop your downloaded `.fbx` files into **`local-assets/mocap/`** (already gitignored).
-4. Load them directly in any `stage.html` via the automatic `/mocap/` mount, or search your local library with the CLI:
+4. Load them directly in any `stage.html` via the automatic `/mocap/` mount (works on both custom characters and `quaternius_mannequin_cc0.glb`!), or search your local library with the CLI:
    ```bash
    node scripts/mocap_catalog.mjs search "talking" --inspect
    ```
