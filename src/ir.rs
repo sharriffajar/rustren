@@ -12,75 +12,29 @@ pub use crate::schema::{Animation, Canvas, Layer, Scene};
 
 /// Scene yang sudah dikompilasi dari input file (JSON/HTML/TSX).
 /// Renderer dan tooling lain hanya mengkonsumsi enum ini.
+#[derive(Debug, Clone)]
 pub enum CompiledScene {
     /// Scene statis — sudah fully materialized. Cocok untuk JSON & HTML.
-    /// Renderer tinggal iterasi frames dari `Scene`.
     Static(Scene),
-
-    /// Scene dinamis — butuh evaluasi per-frame. Untuk TSX dengan hooks.
-    /// Field ini diisi oleh TsxCompiler di Sprint 7.
-    #[allow(dead_code)] // tidak dipakai di Sprint 5, diaktifkan Sprint 7
-    Dynamic {
-        /// Source AST untuk caching (parsed once, evaluated N times)
-        #[allow(dead_code)]
-        source_hash: u64,
-        /// Evaluator closure: (frame_idx, fps) -> Scene
-        #[allow(dead_code)]
-        evaluator: Box<dyn Fn(u32, u32) -> Scene + Send + Sync>,
-    },
-}
-
-impl std::fmt::Debug for CompiledScene {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CompiledScene::Static(scene) => f.debug_tuple("Static").field(scene).finish(),
-            CompiledScene::Dynamic { source_hash, .. } => f
-                .debug_struct("Dynamic")
-                .field("source_hash", source_hash)
-                .finish(),
-        }
-    }
-}
-
-impl Clone for CompiledScene {
-    fn clone(&self) -> Self {
-        match self {
-            CompiledScene::Static(scene) => CompiledScene::Static(scene.clone()),
-            CompiledScene::Dynamic { .. } => {
-                panic!("Dynamic scene cloning is not implemented yet")
-            }
-        }
-    }
 }
 
 impl CompiledScene {
-    /// Helper: extract static Scene. Panic kalau Dynamic (Sprint 7 akan handle).
+    /// Extract static Scene.
     pub fn as_static(&self) -> &Scene {
-        match self {
-            CompiledScene::Static(s) => s,
-            CompiledScene::Dynamic { .. } => {
-                panic!("Dynamic scene evaluation is not implemented yet")
-            }
-        }
+        let CompiledScene::Static(s) = self;
+        s
     }
 
-    /// Helper: extract mutable static Scene.
+    /// Extract mutable static Scene.
     pub fn as_static_mut(&mut self) -> &mut Scene {
-        match self {
-            CompiledScene::Static(s) => s,
-            CompiledScene::Dynamic { .. } => {
-                panic!("Dynamic scene evaluation is not implemented yet")
-            }
-        }
+        let CompiledScene::Static(s) = self;
+        s
     }
 
-    /// Helper: untuk Sprint 5 — semua scene di-anggap static.
-    /// Render N frames dari Scene yang sama.
-    #[allow(dead_code)]
+    /// Total frames for a given fps.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn frame_count(&self, fps: u32) -> u32 {
-        match self {
-            CompiledScene::Static(s) => (s.canvas.duration_secs * fps as f32).ceil() as u32,
-            CompiledScene::Dynamic { .. } => 0, // Sprint 7
-        }
+        let CompiledScene::Static(s) = self;
+        (s.canvas.duration_secs * fps as f32).ceil() as u32
     }
 }

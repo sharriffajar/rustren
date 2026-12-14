@@ -380,37 +380,57 @@ fn eval_keyframes_step(
     Some((last, last, 1.0))
 }
 
+fn anim_effective_start(a: &Animation) -> f32 {
+    if !a.keyframes.is_empty() {
+        a.keyframes[0].time
+    } else {
+        a.start_sec
+    }
+}
+
 pub fn eval_property(
     animations: &[Animation],
     prop: AnimProperty,
     time_sec: f32,
     default: f32,
 ) -> f32 {
-    let mut matching = animations.iter().filter(|a| a.property == prop).peekable();
-    let Some(first) = matching.peek().copied() else {
+    let mut matched: Vec<&Animation> = animations.iter().filter(|a| a.property == prop).collect();
+    if matched.is_empty() {
         return default;
-    };
+    }
+    // Sort by start time if authored out-of-order so earlier windows aren't skipped!
+    if matched.len() > 1
+        && matched
+            .windows(2)
+            .any(|w| anim_effective_start(w[0]) > anim_effective_start(w[1]))
+    {
+        matched.sort_by(|a, b| anim_effective_start(a).total_cmp(&anim_effective_start(b)));
+    }
+    let first = matched[0];
     if let Some(expr_str) = &first.expr
+        && matched.len() == 1
         && let Ok(v) = eval_math_expression(expr_str, time_sec, default)
     {
         return v;
     }
-    if !first.keyframes.is_empty() {
-        if time_sec <= first.keyframes[0].time {
-            return match first.keyframes[0].value {
+    if first.expr.is_none() {
+        if !first.keyframes.is_empty() {
+            if time_sec <= first.keyframes[0].time {
+                return match first.keyframes[0].value {
+                    AnimValue::Number(v) => v,
+                    AnimValue::Color(_) => default,
+                };
+            }
+        } else if time_sec <= first.start_sec {
+            return match first.from {
                 AnimValue::Number(v) => v,
                 AnimValue::Color(_) => default,
             };
         }
-    } else if time_sec <= first.start_sec {
-        return match first.from {
-            AnimValue::Number(v) => v,
-            AnimValue::Color(_) => default,
-        };
     }
 
     let mut result = default;
-    for anim in matching {
+    for anim in matched {
         if let Some(expr_str) = &anim.expr
             && let Ok(v) = eval_math_expression(expr_str, time_sec, result)
         {
@@ -419,7 +439,7 @@ pub fn eval_property(
         }
         if !anim.keyframes.is_empty() {
             if time_sec < anim.keyframes[0].time {
-                break;
+                continue;
             }
             if let Some((k0, k1, eased_t)) = eval_keyframes_step(&anim.keyframes, time_sec)
                 && let (AnimValue::Number(v0), AnimValue::Number(v1)) = (&k0.value, &k1.value)
@@ -429,7 +449,7 @@ pub fn eval_property(
             continue;
         }
         if time_sec < anim.start_sec {
-            break;
+            continue;
         }
         let (AnimValue::Number(from), AnimValue::Number(to)) = (&anim.from, &anim.to) else {
             continue;
@@ -478,10 +498,18 @@ pub fn eval_color_property(
     time_sec: f32,
     default: Option<&str>,
 ) -> Option<String> {
-    let mut matching = animations.iter().filter(|a| a.property == prop).peekable();
-    let Some(first) = matching.peek().copied() else {
+    let mut matched: Vec<&Animation> = animations.iter().filter(|a| a.property == prop).collect();
+    if matched.is_empty() {
         return default.map(|s| s.to_string());
-    };
+    }
+    if matched.len() > 1
+        && matched
+            .windows(2)
+            .any(|w| anim_effective_start(w[0]) > anim_effective_start(w[1]))
+    {
+        matched.sort_by(|a, b| anim_effective_start(a).total_cmp(&anim_effective_start(b)));
+    }
+    let first = matched[0];
     if !first.keyframes.is_empty() {
         if time_sec <= first.keyframes[0].time {
             return match &first.keyframes[0].value {
@@ -497,10 +525,10 @@ pub fn eval_color_property(
     }
 
     let mut result = default.map(|s| s.to_string());
-    for anim in matching {
+    for anim in matched {
         if !anim.keyframes.is_empty() {
             if time_sec < anim.keyframes[0].time {
-                break;
+                continue;
             }
             if let Some((k0, k1, eased_t)) = eval_keyframes_step(&anim.keyframes, time_sec)
                 && let (AnimValue::Color(c0s), AnimValue::Color(c1s)) = (&k0.value, &k1.value)
@@ -525,7 +553,7 @@ pub fn eval_color_property(
             continue;
         }
         if time_sec < anim.start_sec {
-            break;
+            continue;
         }
         let (AnimValue::Color(from_s), AnimValue::Color(to_s)) = (&anim.from, &anim.to) else {
             continue;

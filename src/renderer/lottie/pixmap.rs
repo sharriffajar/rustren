@@ -50,62 +50,8 @@ pub(super) fn release_zeroed_pixmap(mut pm: Pixmap, dirty: Option<(u32, u32, u32
 
 /// Fast tight bounding box of all non-transparent pixels in a Pixmap: `(min_x, min_y, max_x, max_y)` inclusive.
 pub(super) fn find_alpha_bounds(pm: &Pixmap) -> Option<(u32, u32, u32, u32)> {
-    let w = pm.width() as usize;
-    let h = pm.height() as usize;
-    let data = pm.data();
-    let (_, pixels, _) = unsafe { data.align_to::<u32>() };
-    if pixels.len() != w * h {
-        return Some((
-            0,
-            0,
-            pm.width().saturating_sub(1),
-            pm.height().saturating_sub(1),
-        ));
-    }
-
-    let mut min_y = h;
-    let mut max_y = 0usize;
-    let mut min_x = w;
-    let mut max_x = 0usize;
-
-    for y in 0..h {
-        let row = &pixels[y * w..(y + 1) * w];
-        // Fast scan for first non-zero pixel in row
-        let mut first = None;
-        for (x, &px) in row.iter().enumerate() {
-            if px != 0 {
-                first = Some(x);
-                break;
-            }
-        }
-        let Some(fx) = first else {
-            continue;
-        };
-        if y < min_y {
-            min_y = y;
-        }
-        max_y = y;
-        if fx < min_x {
-            min_x = fx;
-        }
-        // Scan backwards from right edge for last non-zero pixel
-        let mut lx = fx;
-        for x in (fx.max(max_x)..w).rev() {
-            if row[x] != 0 {
-                lx = x;
-                break;
-            }
-        }
-        if lx > max_x {
-            max_x = lx;
-        }
-    }
-
-    if min_y <= max_y && min_x <= max_x {
-        Some((min_x as u32, min_y as u32, max_x as u32, max_y as u32))
-    } else {
-        None
-    }
+    crate::renderer::living_raster::find_alpha_bounds(pm)
+        .map(|(x0, y0, x1, y1)| (x0 as u32, y0 as u32, x1 as u32, y1 as u32))
 }
 
 fn expand_bounds(bounds: (u32, u32, u32, u32), pad: u32, w: u32, h: u32) -> (u32, u32, u32, u32) {

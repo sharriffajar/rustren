@@ -241,6 +241,9 @@ fn compute_text_raster_key(
             feed(t.as_bytes());
         }
         feed(&g.angle.to_bits().to_le_bytes());
+        for opt in [g.cx, g.cy, g.fx, g.fy, g.r] {
+            feed(&opt.map(f32::to_bits).unwrap_or(u32::MAX).to_le_bytes());
+        }
         for st in &g.stops {
             feed(&st.offset.to_bits().to_le_bytes());
             feed(st.color.as_bytes());

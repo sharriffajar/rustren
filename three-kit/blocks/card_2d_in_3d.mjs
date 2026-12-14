@@ -52,23 +52,31 @@ export function createCard2DIn3D({
   group.position.set(position[0], position[1], position[2]);
   group.rotation.set(rotation[0], rotation[1], rotation[2]);
 
+  const disposables = [];
   const frameGeo = new THREE.BoxGeometry(width + framePad, height + framePad, depth);
   const frameMat = new THREE.MeshBasicMaterial({ color: frameColor });
+  const frameEdgeGeo = new THREE.EdgesGeometry(frameGeo, 20);
+  const frameEdgeMat = new THREE.LineBasicMaterial({ color: inkColor });
+  disposables.push(frameGeo, frameMat, frameEdgeGeo, frameEdgeMat);
   const frame = new THREE.Mesh(frameGeo, frameMat);
   frame.position.z = -depth / 2;
-  frame.add(new THREE.LineSegments(new THREE.EdgesGeometry(frameGeo, 20), new THREE.LineBasicMaterial({ color: inkColor })));
+  frame.add(new THREE.LineSegments(frameEdgeGeo, frameEdgeMat));
   group.add(frame);
 
-  const face = new THREE.Mesh(
-    new THREE.PlaneGeometry(width, height),
-    new THREE.MeshBasicMaterial({ map: texture, transparent: true })
-  );
+  const faceGeo = new THREE.PlaneGeometry(width, height);
+  const faceMat = new THREE.MeshBasicMaterial({ map: texture, transparent: true });
+  disposables.push(faceGeo, faceMat);
+  const face = new THREE.Mesh(faceGeo, faceMat);
   face.position.z = 0.02;
   group.add(face);
 
   if (glowColor !== null) {
-    const rimGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(width + framePad + 0.08, height + framePad + 0.08, 0.08));
-    group.add(new THREE.LineSegments(rimGeo, new THREE.LineBasicMaterial({ color: glowColor })));
+    const tmpRimBox = new THREE.BoxGeometry(width + framePad + 0.08, height + framePad + 0.08, 0.08);
+    const rimGeo = new THREE.EdgesGeometry(tmpRimBox);
+    tmpRimBox.dispose();
+    const rimMat = new THREE.LineBasicMaterial({ color: glowColor });
+    disposables.push(rimGeo, rimMat);
+    group.add(new THREE.LineSegments(rimGeo, rimMat));
   }
 
   const baseY = position[1];
@@ -78,6 +86,10 @@ export function createCard2DIn3D({
       if (bobAmp > 0) {
         group.position.y = baseY + Math.sin(t * bobSpeed + bobPhase) * bobAmp;
       }
+    },
+    dispose() {
+      if (group.parent) group.parent.remove(group);
+      for (const d of disposables) d.dispose();
     },
   };
 }

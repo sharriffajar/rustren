@@ -150,10 +150,14 @@ pub(super) fn render_layer_scoped(
             let blink_sig = finished_cursor_blink_signature(layer, time_sec);
             let _ = write!(
                 &mut *buf,
-                "{:?}|{:?}|{:?}|{:x}|{:x}|{:x}|{:?}|{:x}|{:x}|{}|{:x}|",
+                "{:?}|{:?}|{:?}|{:x}|{:x}|{:x}|{:x}|{:x}|{:x}|{:x}|{:?}|{:x}|{:x}|{}|{:x}|",
                 layer.kind,
                 layer.position,
                 layer.anchor,
+                layer.scale_x.to_bits(),
+                layer.scale_y.to_bits(),
+                layer.pivot_x.to_bits(),
+                layer.pivot_y.to_bits(),
                 layer.skew_x.to_bits(),
                 layer.skew_y.to_bits(),
                 layer.blur.to_bits(),

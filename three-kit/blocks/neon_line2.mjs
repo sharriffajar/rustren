@@ -7,8 +7,7 @@ import * as THREE from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-
-const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+import { clamp01 } from './_utils.mjs';
 
 export function createNeonLine2({
   points,

@@ -48,7 +48,6 @@ pub(crate) use cli::render::{
 #[allow(unused_imports)]
 pub use cli::render::{
     render_scene_to_file, render_scene_to_file_with_base, render_scene_to_file_with_budget,
-    render_scene_to_file_with_options, render_scene_to_file_with_profile,
 };
 pub use lint::collect_lint_warnings;
 

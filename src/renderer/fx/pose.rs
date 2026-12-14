@@ -178,9 +178,12 @@ fn layer_kind_fx_static(kind: &LayerKind, time_sec: f32) -> bool {
             ..
         } => *path_progress >= 1.0 && stroke_dashoffset.is_none() && stroke_dasharray.is_none(),
         LayerKind::Container {
-            children, timeline, ..
+            children,
+            timeline,
+            stagger_secs,
+            ..
         } => {
-            if *timeline != crate::schema::TimelineMode::Global {
+            if *timeline != crate::schema::TimelineMode::Global || *stagger_secs > 0.0 {
                 return false;
             }
             children.iter().all(|c| {
@@ -195,7 +198,13 @@ fn layer_kind_fx_static(kind: &LayerKind, time_sec: f32) -> bool {
 }
 
 fn is_layer_fx_geometry_static(layer: &Layer, time_sec: f32) -> bool {
-    if layer.grain > 0.0 {
+    if layer.grain > 0.0
+        || layer.uv_warp.is_some()
+        || layer.relight.is_some()
+        || layer.wave_warp.is_some()
+        || layer.echo.is_some()
+        || layer.track_matte != crate::schema::TrackMatteMode::None
+    {
         return false;
     }
     if !layer.animations.iter().all(|a| {

@@ -7,7 +7,6 @@ use super::layout::{
     LayoutBox, apply_anchor, build_pivot_transform_with_skew, compute_flex_layout,
     effective_end_sec, resolve_child_timelines, resolve_xy,
 };
-use super::render_layer_with_transform;
 use super::svg_draw::{build_rounded_rect, draw_styled_path};
 use super::text;
 use crate::animation::{eval_color_property, eval_property};
@@ -433,24 +432,24 @@ pub(super) fn render_container_layer(
                 *stagger_secs,
                 children,
             );
-            let mut active_children: Vec<(&Layer, LayoutBox, f32, f32, f32)> = children
+            let mut active_children: Vec<(&Layer, LayoutBox, f32, f32, bool, f32)> = children
                 .iter()
                 .zip(child_boxes)
                 .zip(child_timelines)
                 .filter_map(|((child, cbox), c_time)| {
-                    c_time.map(|(ct, cdur, _skip_win)| {
+                    c_time.map(|(ct, cdur, skip_win)| {
                         let z = eval_property(
                             &child.animations,
                             AnimProperty::ZIndex,
                             ct,
                             child.z_index,
                         );
-                        (child, cbox, ct, cdur, z)
+                        (child, cbox, ct, cdur, skip_win, z)
                     })
                 })
                 .collect();
-            if active_children.iter().any(|(_, _, _, _, z)| *z != 0.0) {
-                active_children.sort_by(|a, b| a.4.total_cmp(&b.4));
+            if active_children.iter().any(|(_, _, _, _, _, z)| *z != 0.0) {
+                active_children.sort_by(|a, b| a.5.total_cmp(&b.5));
             }
 
             if *clip {
@@ -458,7 +457,7 @@ pub(super) fn render_container_layer(
                 let ph = (ch.ceil() as u32).max(1);
                 let mut child_pixmap = cache::ScratchPixmap::new(pw, ph)
                     .ok_or_else(|| anyhow!("Failed to allocate container pixmap {}x{}", pw, ph))?;
-                for (child, cbox, ct, cdur, _) in active_children {
+                for (child, cbox, ct, cdur, skip_win, _) in active_children {
                     let local_box = LayoutBox {
                         x: cbox.x,
                         y: cbox.y,
@@ -467,7 +466,7 @@ pub(super) fn render_container_layer(
                         parent_x: 0.0,
                         parent_y: 0.0,
                     };
-                    render_layer_with_transform(
+                    super::render_layer_with_transform_scoped(
                         child,
                         cdur,
                         ct,
@@ -477,6 +476,7 @@ pub(super) fn render_container_layer(
                         &mut child_pixmap,
                         Some(local_box),
                         if *cascade_opacity { op } else { 1.0 },
+                        skip_win,
                         Transform::identity(),
                     )?;
                 }
@@ -500,7 +500,7 @@ pub(super) fn render_container_layer(
                 pixmap.draw_pixmap(0, 0, child_pixmap.as_ref(), &paint, composite_xform, None);
             } else {
                 let child_parent_xform = xform.post_concat(parent_transform);
-                for (child, cbox, ct, cdur, _) in active_children {
+                for (child, cbox, ct, cdur, skip_win, _) in active_children {
                     let abs_box = LayoutBox {
                         x: cx + cbox.x,
                         y: cy + cbox.y,
@@ -509,7 +509,7 @@ pub(super) fn render_container_layer(
                         parent_x: cx,
                         parent_y: cy,
                     };
-                    render_layer_with_transform(
+                    super::render_layer_with_transform_scoped(
                         child,
                         cdur,
                         ct,
@@ -519,6 +519,7 @@ pub(super) fn render_container_layer(
                         pixmap,
                         Some(abs_box),
                         if *cascade_opacity { op } else { 1.0 },
+                        skip_win,
                         child_parent_xform,
                     )?;
                 }

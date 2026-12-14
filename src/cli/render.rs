@@ -349,29 +349,6 @@ pub fn render_scene_to_file(scene: &Scene, output: &Path, cache_dir: &Path) -> R
     render_scene_to_file_with_base(scene, output, cache_dir, None, 18, "medium", false)
 }
 
-#[allow(dead_code)]
-pub fn render_scene_to_file_with_options(
-    scene: &Scene,
-    output: &Path,
-    cache_dir: &Path,
-    crf: u8,
-    preset: &str,
-) -> Result<()> {
-    render_scene_to_file_with_base(scene, output, cache_dir, None, crf, preset, false)
-}
-
-#[allow(dead_code)]
-pub fn render_scene_to_file_with_profile(
-    scene: &Scene,
-    output: &Path,
-    cache_dir: &Path,
-    crf: u8,
-    preset: &str,
-    profile: bool,
-) -> Result<()> {
-    render_scene_to_file_with_base(scene, output, cache_dir, None, crf, preset, profile)
-}
-
 /// Render a scene whose assets resolve against `base_dir` (the scene file's
 /// directory) first, then the working directory.
 #[allow(clippy::too_many_arguments)]

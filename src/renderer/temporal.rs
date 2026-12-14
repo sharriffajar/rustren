@@ -18,7 +18,7 @@ pub(super) fn hash_bytes_fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
+pub(super) fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
     if layer.start_sec > 0.0
         || layer.grain > 0.0
         || layer.z_index != 0.0
@@ -31,18 +31,12 @@ fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
             .wave_warp
             .as_ref()
             .is_some_and(|w| w.speed.abs() > 1e-6)
+        || layer.parent.is_some()
     {
         return false;
     }
-    let end = layer
-        .end_sec
-        .or_else(|| layer.duration_secs.map(|d| layer.start_sec + d));
-    if let Some(e) = end
-        && e < scene_duration - 1e-5
-    {
-        return false;
-    }
-    if layer.parent.is_some() {
+    let end = effective_end_sec(layer, scene_duration);
+    if end < scene_duration - 1e-4 {
         return false;
     }
     match &layer.kind {
@@ -62,9 +56,18 @@ fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
         | LayerKind::Text {
             dynamic: Some(_), ..
         } => false,
-        LayerKind::Container { children, .. } => children
-            .iter()
-            .all(|c| is_layer_fully_static(c, scene_duration)),
+        LayerKind::Container {
+            children,
+            timeline,
+            stagger_secs,
+            ..
+        } => {
+            *stagger_secs <= 0.0
+                && *timeline != crate::schema::TimelineMode::Series
+                && children
+                    .iter()
+                    .all(|c| is_layer_fully_static(c, scene_duration))
+        }
         _ => true,
     }
 }
@@ -147,6 +150,9 @@ fn fnv1a_feed(h: &mut u64, bytes: &[u8]) {
 fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mut u64) -> bool {
     if layer.grain > 0.0
         || layer.echo.is_some()
+        || layer.uv_warp.is_some()
+        || layer.relight.is_some()
+        || layer.motion_blur > 0.01
         || layer.track_matte != TrackMatteMode::None
         || layer
             .wave_warp
@@ -161,6 +167,10 @@ fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mu
     }
 
     for a in &layer.animations {
+        // Expressions like `val * t` depend on the layer's true static base value (not 0.0); bail safely.
+        if a.expr.is_some() {
+            return false;
+        }
         fnv1a_feed(h, &[a.property as u8]);
         if matches!(a.property, AnimProperty::Color | AnimProperty::BorderColor) {
             if let Some(col) = eval_color_property(&layer.animations, a.property, time_sec, None) {

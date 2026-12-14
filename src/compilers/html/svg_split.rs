@@ -118,6 +118,7 @@ pub(super) fn try_parse_animated_svg_layers(
     let base_dash = parse_dash_array(get_attr_str(el, "stroke-dasharray").as_deref());
     let base_opacity = get_attr_f32(el, "opacity").unwrap_or(1.0);
     let rotation = get_attr_f32(el, "rotation").unwrap_or(0.0);
+    let scale = get_attr_f32(el, "scale").unwrap_or(1.0);
     let svg_open = build_svg_open_tag(el);
 
     let wrap_in_container = is_inside_container && base_layer.position == PositionSpec::Relative;
@@ -129,7 +130,7 @@ pub(super) fn try_parse_animated_svg_layers(
         }
         layer.kind = LayerKind::Svg {
             x: layer_x, y: layer_y, width, height, src, path_progress,
-            stroke_dashoffset, stroke_dasharray, opacity, rotation, scale: 1.0,
+            stroke_dashoffset, stroke_dasharray, opacity, rotation, scale,
         };
         layer.animations = animations;
         layer

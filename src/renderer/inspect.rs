@@ -673,11 +673,17 @@ fn inspect_layer_layout(
             ..
         } => {
             let (vx, vy) = resolve_xy(layer, layout_override, *x, *y, local_t);
-            let (sw, sh) = assets
-                .videos
-                .get(src)
-                .map(|v| (v.width as f32, v.height as f32))
-                .unwrap_or((0.0, 0.0));
+            let (sw, sh) = match &layer.kind {
+                LayerKind::Three { alpha, .. } => assets
+                    .get_three_video(src, layer, scene_duration, *width, *height, *alpha)
+                    .map(|v| (v.width as f32, v.height as f32))
+                    .unwrap_or((0.0, 0.0)),
+                _ => assets
+                    .videos
+                    .get(src)
+                    .map(|v| (v.width as f32, v.height as f32))
+                    .unwrap_or((0.0, 0.0)),
+            };
             let base_w = layout_override.map(|b| b.w).or(*width).unwrap_or(sw);
             let base_h = layout_override.map(|b| b.h).or(*height).unwrap_or(sh);
             let s = eval_property(&layer.animations, AnimProperty::Scale, local_t, *scale);

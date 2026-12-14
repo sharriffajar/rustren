@@ -642,7 +642,8 @@ pub fn render_mesh3d_to_pixmap(
     // View matrix: camera at (0, 0, distance) looking at origin.
     // Distance derived from the projected radius so the object always fits the view;
     // a small margin keeps the silhouette off the clipping edge.
-    let half_fov = (fov.to_radians() / 2.0).tan();
+    let safe_fov = if fov.is_finite() { fov.clamp(1.0, 179.0) } else { 45.0 };
+    let half_fov = (safe_fov.to_radians() / 2.0).tan();
     let view_dist = (radius * scale * 1.15 / half_fov).max(0.5);
     let view = Mat4::look_at_rh(
         Vec3::new(0.0, 0.0, view_dist),
@@ -651,15 +652,19 @@ pub fn render_mesh3d_to_pixmap(
     );
 
     // Projection matrix
-    let aspect = width / height;
-    let proj = Mat4::perspective_rh(fov.to_radians(), aspect, 0.1, 1000.0);
+    let aspect = (width / height.max(1.0)).max(1e-4);
+    let proj = Mat4::perspective_rh(safe_fov.to_radians(), aspect, 0.1, 1000.0);
 
     // MVP
     let mvp = proj * view * model;
 
-    // Light direction is authored in world space; bring it into view space so it
-    // stays fixed relative to the camera while the mesh spins.
-    let light_dir_vec = Vec3::new(light_dir[0], light_dir[1], light_dir[2]).normalize();
+    // Light direction is authored in world space; guard against zero vector before normalize.
+    let raw_light = Vec3::new(light_dir[0], light_dir[1], light_dir[2]);
+    let light_dir_vec = if raw_light.length_squared() > 1e-8 {
+        raw_light.normalize()
+    } else {
+        Vec3::new(0.3, 0.8, 0.5).normalize()
+    };
     let view_rot = glam::Mat3::from_mat4(view);
     let normal_matrix = view_rot * glam::Mat3::from_mat4(model);
     let light_view = (view_rot * light_dir_vec).normalize();
@@ -1043,31 +1048,14 @@ fn draw_line(
 
 #[cfg(feature = "exp-3d")]
 fn parse_color(hex: &str) -> Option<[f32; 4]> {
-    let hex = hex.trim_start_matches('#');
-    if hex.len() == 6 {
-        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-        Some([r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0])
-    } else if hex.len() == 8 {
-        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-        let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
-        Some([
+    crate::animation::parse_rgba_u8(hex).map(|[r, g, b, a]| {
+        [
             r as f32 / 255.0,
             g as f32 / 255.0,
             b as f32 / 255.0,
             a as f32 / 255.0,
-        ])
-    } else if hex.len() == 3 {
-        let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).ok()?;
-        let g = u8::from_str_radix(&hex[1..2].repeat(2), 16).ok()?;
-        let b = u8::from_str_radix(&hex[2..3].repeat(2), 16).ok()?;
-        Some([r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0])
-    } else {
-        None
-    }
+        ]
+    })
 }
 
 #[cfg(test)]

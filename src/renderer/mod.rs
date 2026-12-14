@@ -595,57 +595,7 @@ fn conservative_overlay_layer_bbox(
 }
 
 fn is_overlay_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool {
-    if layer.start_sec > 0.0
-        || layer.grain > 0.0
-        || layer.z_index != 0.0
-        || !layer.animations.is_empty()
-        || layer.uv_warp.is_some()
-        || layer.relight.is_some()
-        || layer.echo.is_some()
-        || layer.track_matte != TrackMatteMode::None
-        || layer
-            .wave_warp
-            .as_ref()
-            .is_some_and(|w| w.speed.abs() > 1e-6)
-        || layer.parent.is_some()
-    {
-        return false;
-    }
-    let end = effective_end_sec(layer, scene_duration);
-    if end < scene_duration - 1e-4 {
-        return false;
-    }
-    match &layer.kind {
-        LayerKind::Video { .. }
-        | LayerKind::Three { .. }
-        | LayerKind::Waveform { .. }
-        | LayerKind::Lottie { .. }
-        | LayerKind::Particles { .. }
-        | LayerKind::Caption { .. } => false,
-        LayerKind::Path {
-            morph_keyframes, ..
-        } if !morph_keyframes.is_empty() => false,
-        LayerKind::Text {
-            text_animator: Some(_),
-            ..
-        }
-        | LayerKind::Text {
-            dynamic: Some(_), ..
-        } => false,
-        LayerKind::Container {
-            children,
-            timeline,
-            stagger_secs,
-            ..
-        } => {
-            *stagger_secs <= 0.0
-                && *timeline != crate::schema::TimelineMode::Series
-                && children
-                    .iter()
-                    .all(|c| is_overlay_layer_fully_static(c, scene_duration))
-        }
-        _ => true,
-    }
+    temporal::is_layer_fully_static(layer, scene_duration)
 }
 
 /// Detect whether `scene` qualifies for the FFmpeg Direct-Overlay Fast-Path
@@ -1807,6 +1757,35 @@ fn render_layer_with_transform(
     parent_opacity: f32,
     parent_transform: Transform,
 ) -> Result<()> {
+    render_layer_with_transform_scoped(
+        layer,
+        scene_duration,
+        time_sec,
+        assets,
+        font_system,
+        swash_cache,
+        pixmap,
+        layout_override,
+        parent_opacity,
+        false,
+        parent_transform,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_layer_with_transform_scoped(
+    layer: &Layer,
+    scene_duration: f32,
+    time_sec: f32,
+    assets: &AssetStore,
+    font_system: &mut FontSystem,
+    swash_cache: &mut SwashCache,
+    pixmap: &mut Pixmap,
+    layout_override: Option<LayoutBox>,
+    parent_opacity: f32,
+    skip_window_check: bool,
+    parent_transform: Transform,
+) -> Result<()> {
     if let Some(ref echo) = layer.echo
         && echo.count > 0
     {
@@ -1863,7 +1842,7 @@ fn render_layer_with_transform(
             &mut layer_pm,
             layout_override,
             parent_opacity,
-            false,
+            skip_window_check,
             Transform::identity(),
         )?;
         render_layer_scoped(
@@ -1876,7 +1855,7 @@ fn render_layer_with_transform(
             &mut matte_pm,
             layout_override,
             1.0,
-            false,
+            skip_window_check,
             Transform::identity(),
         )?;
 
@@ -1936,7 +1915,7 @@ fn render_layer_with_transform(
         pixmap,
         layout_override,
         parent_opacity,
-        false,
+        skip_window_check,
         parent_transform,
     )
 }

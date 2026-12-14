@@ -397,6 +397,38 @@ impl Drop for AssetStore {
 }
 
 impl AssetStore {
+    /// Look up a `<three>` pre-rendered video asset, handling both root layers and
+    /// `<three>` layers nested inside `local`/`series` containers where `scene_duration`
+    /// is narrowed to the container's local duration while the asset was stored against
+    /// `canvas.duration_secs`.
+    pub fn get_three_video(
+        &self,
+        src: &str,
+        layer: &Layer,
+        scene_duration: f32,
+        width: Option<f32>,
+        height: Option<f32>,
+        alpha: bool,
+    ) -> Option<&VideoAsset> {
+        let key = three_video_store_key(src, layer, scene_duration, width, height, alpha);
+        if let Some(v) = self.videos.get(&key) {
+            return Some(v);
+        }
+        let w_tag = width
+            .map(|v| format!("{}", ((v.round().max(16.0) as u32 + 1) & !1).max(2)))
+            .unwrap_or_else(|| "auto".to_string());
+        let h_tag = height
+            .map(|v| format!("{}", ((v.round().max(16.0) as u32 + 1) & !1).max(2)))
+            .unwrap_or_else(|| "auto".to_string());
+        let prefix = format!("three://{src}#w={w_tag}&h={h_tag}&dur=");
+        let suffix = format!("&alpha={}", u8::from(alpha));
+        self.videos
+            .iter()
+            .find(|(k, _)| k.starts_with(&prefix) && k.ends_with(&suffix))
+            .map(|(_, v)| v)
+            .or_else(|| self.videos.get(src))
+    }
+
     /// Shot-windowed memory eviction: drops decoded `RgbaImage` assets whose
     /// latest active `end_sec` across the entire scene has already passed
     /// `evict_before_sec`. Keeps long-form (5-20 min) renders bounded to active
@@ -411,6 +443,7 @@ impl AssetStore {
             crate::schema::TimelineMode::Global,
             0.0,
             scene.canvas.duration_secs,
+            0.0,
             &mut last_use,
         );
         let before = self.images.len();
@@ -429,33 +462,55 @@ fn collect_image_last_use(
     mode: crate::schema::TimelineMode,
     parent_start: f32,
     parent_end: f32,
+    stagger_secs: f32,
     out: &mut HashMap<String, f32>,
 ) {
-    let mut cursor = parent_start;
-    for layer in layers {
+    let local_dur = (parent_end - parent_start).max(0.0);
+    let mut series_cursor = 0.0f32;
+    for (i, layer) in layers.iter().enumerate() {
+        let stagger = if stagger_secs > 0.0 {
+            (i as f32) * stagger_secs
+        } else {
+            0.0
+        };
         let (eff_start, eff_end) = match mode {
-            crate::schema::TimelineMode::Global => (
-                layer.start_sec.max(parent_start),
-                layer.end_sec.unwrap_or(parent_end).min(parent_end),
-            ),
-            crate::schema::TimelineMode::Local => {
-                let s = parent_start + layer.start_sec;
-                let e = layer
+            crate::schema::TimelineMode::Global => {
+                // With stagger > 0, child sees ct = t - stagger, so active [start, end] shifts by +stagger
+                let c_end = layer
                     .end_sec
-                    .map(|end| parent_start + end)
+                    .or_else(|| layer.duration_secs.map(|d| layer.start_sec + d))
+                    .map(|e| e + stagger)
+                    .unwrap_or(parent_end);
+                (
+                    (layer.start_sec + stagger).max(parent_start),
+                    c_end.min(parent_end),
+                )
+            }
+            crate::schema::TimelineMode::Local => {
+                let s = parent_start + layer.start_sec + stagger;
+                let c_local_end = layer
+                    .end_sec
+                    .or_else(|| layer.duration_secs.map(|d| layer.start_sec + d));
+                let e = c_local_end
+                    .map(|end| parent_start + end + stagger)
                     .unwrap_or(parent_end)
                     .min(parent_end);
                 (s, e)
             }
             crate::schema::TimelineMode::Series => {
-                let dur = layer
-                    .end_sec
-                    .map(|e| (e - layer.start_sec).max(0.0))
-                    .unwrap_or((parent_end - cursor).max(0.0));
-                let s = cursor;
-                let e = (s + dur).min(parent_end);
-                cursor = e;
-                (s, e)
+                // Mirror renderer/layout.rs::resolve_child_timelines exactly!
+                let c_start = (series_cursor + layer.start_sec + stagger - layer.overlap_secs)
+                    .max(0.0);
+                let c_dur = layer
+                    .duration_secs
+                    .or_else(|| layer.end_sec.map(|e| (e - layer.start_sec).max(0.0)))
+                    .unwrap_or((local_dur - c_start).max(0.0));
+                let c_end = c_start + c_dur;
+                series_cursor = c_end;
+                (
+                    parent_start + c_start,
+                    (parent_start + c_end).min(parent_end),
+                )
             }
         };
         let mut record_use = |src: &str| {
@@ -483,6 +538,7 @@ fn collect_image_last_use(
                 crate::schema::TimelineMode::Global,
                 eff_start,
                 eff_end,
+                0.0,
                 out,
             );
         }
@@ -494,9 +550,12 @@ fn collect_image_last_use(
                 }
             }
             LayerKind::Container {
-                children, timeline, ..
+                children,
+                timeline,
+                stagger_secs: child_stagger,
+                ..
             } => {
-                collect_image_last_use(children, *timeline, eff_start, eff_end, out);
+                collect_image_last_use(children, *timeline, eff_start, eff_end, *child_stagger, out);
             }
             _ => {}
         }

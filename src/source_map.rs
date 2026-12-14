@@ -15,6 +15,7 @@ pub struct TagRef {
     pub name: String,
     pub start: usize,
     pub closing: bool,
+    pub self_closing: bool,
     pub attrs: Vec<AttrRef>,
 }
 
@@ -93,6 +94,7 @@ pub fn scan_tags(src: &str) -> Vec<TagRef> {
         let name = src[name_start..j].to_ascii_lowercase();
         let mut attrs = Vec::new();
         let mut in_quote: Option<u8> = None;
+        let mut self_closing = false;
 
         while j < n {
             let b = bytes[j];
@@ -107,6 +109,15 @@ pub fn scan_tags(src: &str) -> Vec<TagRef> {
                 continue;
             }
             if b == b'>' {
+                if !closing {
+                    let mut p = j;
+                    while p > start + 1 && bytes[p - 1].is_ascii_whitespace() {
+                        p -= 1;
+                    }
+                    if p > start + 1 && bytes[p - 1] == b'/' {
+                        self_closing = true;
+                    }
+                }
                 j += 1;
                 break;
             }
@@ -159,7 +170,7 @@ pub fn scan_tags(src: &str) -> Vec<TagRef> {
             j = next_j;
         }
 
-        tags.push(TagRef { name, start, closing, attrs });
+        tags.push(TagRef { name, start, closing, self_closing, attrs });
         i = j;
     }
     tags
@@ -268,7 +279,7 @@ pub fn lint_html_source(src: &str) -> Vec<SourceIssue> {
                 .attr("src")
                 .and_then(|a| a.value.as_deref())
                 .is_some_and(|v| v.trim_start().starts_with('<'));
-            if !has_inline_src {
+            if !has_inline_src && !tag.self_closing {
                 svg_depth += 1;
             } else {
                 *counters.entry(tag.name.as_str()).or_insert(0) += 1;

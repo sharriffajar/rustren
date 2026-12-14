@@ -102,7 +102,7 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
     ("circle", &["cx", "cy", "r", "color", "gradient", "border_color", "border_width", "path_progress", "stroke_dashoffset", "opacity", "scale"]),
     ("text", &["x", "y", "content", "dynamic", "spans", "font_size", "line_height", "letter_spacing", "font_family", "font_weight", "text_align", "direction", "color", "gradient", "outline", "opacity", "max_width", "scale", "text_animator"]),
     ("image", &["x", "y", "width", "height", "src", "fit", "opacity", "rotation", "scale"]),
-    ("svg", &["x", "y", "width", "height", "src", "path_progress", "stroke_dashoffset", "stroke_dasharray", "opacity", "rotation"]),
+    ("svg", &["x", "y", "width", "height", "src", "path_progress", "stroke_dashoffset", "stroke_dasharray", "opacity", "rotation", "scale"]),
     ("video", &["x", "y", "width", "height", "src", "fit", "trim_start_sec", "trim_end_sec", "playback_rate", "loop_video", "loop", "focal_x", "focal_y", "luma_key", "volume", "muted", "opacity", "rotation", "scale"]),
     ("three", &["x", "y", "width", "height", "src", "alpha", "workers", "fit", "focal_x", "focal_y", "opacity", "rotation", "scale"]),
     ("waveform", &["x", "y", "width", "height", "bars", "bar_gap", "color", "seed", "speed", "audio_src", "audio_offset_sec", "sensitivity", "opacity", "rotation", "scale"]),

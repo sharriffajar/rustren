@@ -1,23 +1,21 @@
 /**
- * three-kit/blocks/fxaa_renderer.mjs — Zero-loss, 100% color-exact Backbuffer-Copy sRGB FXAA 3.11.
+ * three-kit/blocks/fxaa_renderer.mjs — Zero-loss, color-exact & alpha-preserving
+ * Backbuffer-Copy sRGB FXAA 3.11 (+ optional 12fps Manga paper grain finalizer).
  *
- * On CPU software WebGL (Mesa llvmpipe / SwiftShader), `WebGLRenderer({ antialias: true })`
- * triggers 4x software MSAA that costs ~2.3x-3.2x total frame time (+500-920ms/frame).
- * Standard offscreen HalfFloat EffectComposer pipelines break Three.js linear-vs-sRGB alpha
- * blending on translucent glass/steam/volumetric sprites.
- *
- * This block renders natively to the default backbuffer (`antialias: false`) with 100% native
- * Three.js ACESFilmicToneMapping + sRGB blending, copies the completed backbuffer via
- * `renderer.copyFramebufferToTexture(fbTex)`, and runs a single pure-sRGB FXAA 3.11 pass
- * (`toneMapped: false`). Result: 9.9/10 pixel parity with 4x MSAA at ~19ms cost (2.1-3.0x faster).
+ * Single authoritative FXAA 3.11 pass shared by both standalone PBR scenes and
+ * `npr_2d_styles.mjs` (`createNprPostPass`). Preserves RGBA alpha for `--alpha`
+ * WebM renders, matches actual WebGL drawing-buffer dimensions (DPR-safe), and
+ * runs bit-exact across `--workers N`.
  */
 import * as THREE from 'three';
 
-export function createFastFxaaRenderer(renderer, { width, height } = {}) {
+export function createFastFxaaRenderer(renderer, { width, height, grain = 0.0 } = {}) {
   const size = new THREE.Vector2();
   renderer.getDrawingBufferSize(size);
-  const w = Math.max(1, Math.round(width || size.x || 1280));
-  const h = Math.max(1, Math.round(height || size.y || 720));
+  const dpr = typeof renderer.getPixelRatio === 'function' ? renderer.getPixelRatio() : 1;
+  // Prefer actual drawing-buffer pixel size so DPR > 1 never crops the backbuffer copy
+  const w = Math.max(1, Math.round(size.x > 0 ? size.x : (width || 1280) * dpr));
+  const h = Math.max(1, Math.round(size.y > 0 ? size.y : (height || 720) * dpr));
 
   const fbTex = new THREE.FramebufferTexture(w, h);
   fbTex.minFilter = THREE.LinearFilter;
@@ -30,6 +28,8 @@ export function createFastFxaaRenderer(renderer, { width, height } = {}) {
     uniforms: {
       tDiffuse: { value: fbTex },
       uInvRes: { value: new THREE.Vector2(1 / w, 1 / h) },
+      uGrain: { value: grain },
+      uTime: { value: 0.0 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -41,14 +41,22 @@ export function createFastFxaaRenderer(renderer, { width, height } = {}) {
     fragmentShader: `
       uniform sampler2D tDiffuse;
       uniform vec2 uInvRes;
+      uniform float uGrain;
+      uniform float uTime;
       varying vec2 vUv;
 
       float luma(vec3 c) {
         return dot(c, vec3(0.299, 0.587, 0.114));
       }
+      float hash12(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
 
       void main() {
-        vec3 cM  = texture2D(tDiffuse, vUv).rgb;
+        vec4 cM4 = texture2D(tDiffuse, vUv);
+        vec3 cM  = cM4.rgb;
         vec3 cNW = texture2D(tDiffuse, vUv + vec2(-1.0, -1.0) * uInvRes).rgb;
         vec3 cNE = texture2D(tDiffuse, vUv + vec2( 1.0, -1.0) * uInvRes).rgb;
         vec3 cSW = texture2D(tDiffuse, vUv + vec2(-1.0,  1.0) * uInvRes).rgb;
@@ -62,41 +70,52 @@ export function createFastFxaaRenderer(renderer, { width, height } = {}) {
 
         float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
         float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
-        if (lMax - lMin < max(0.0312, lMax * 0.125)) {
-          gl_FragColor = vec4(cM, 1.0);
-          return;
+        vec3 col = cM;
+        if (lMax - lMin >= max(0.0312, lMax * 0.125)) {
+          vec2 dir = vec2(
+            -((lNW + lNE) - (lSW + lSE)),
+             ((lNW + lSW) - (lNE + lSE))
+          );
+          float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+          float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+          dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * uInvRes;
+
+          vec3 rgbA = 0.5 * (
+            texture2D(tDiffuse, vUv + dir * (1.0 / 3.0 - 0.5)).rgb +
+            texture2D(tDiffuse, vUv + dir * (2.0 / 3.0 - 0.5)).rgb
+          );
+          vec3 rgbB = rgbA * 0.5 + 0.25 * (
+            texture2D(tDiffuse, vUv + dir * -0.5).rgb +
+            texture2D(tDiffuse, vUv + dir *  0.5).rgb
+          );
+          float lB = luma(rgbB);
+          col = (lB < lMin || lB > lMax) ? rgbA : rgbB;
         }
 
-        vec2 dir = vec2(
-          -((lNW + lNE) - (lSW + lSE)),
-           ((lNW + lSW) - (lNE + lSE))
-        );
-        float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
-        float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-        dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * uInvRes;
-
-        vec3 rgbA = 0.5 * (
-          texture2D(tDiffuse, vUv + dir * (1.0 / 3.0 - 0.5)).rgb +
-          texture2D(tDiffuse, vUv + dir * (2.0 / 3.0 - 0.5)).rgb
-        );
-        vec3 rgbB = rgbA * 0.5 + 0.25 * (
-          texture2D(tDiffuse, vUv + dir * -0.5).rgb +
-          texture2D(tDiffuse, vUv + dir *  0.5).rgb
-        );
-        float lB = luma(rgbB);
-        gl_FragColor = vec4((lB < lMin || lB > lMax) ? rgbA : rgbB, 1.0);
+        if (uGrain > 0.001 && cM4.a > 0.01) {
+          float tStep = floor(uTime * 12.0);
+          float g = (hash12(floor(gl_FragCoord.xy * 0.85) + tStep * 7.3) - 0.5) * uGrain;
+          col = clamp(col + vec3(g, g * 0.95, g * 0.82), 0.0, 1.0);
+        }
+        gl_FragColor = vec4(col, cM4.a);
       }
     `,
     depthTest: false,
     depthWrite: false,
+    transparent: false,
     toneMapped: false,
   });
 
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   fxaaScene.add(new THREE.Mesh(quadGeo, fxaaMat));
 
-  function render(scene, camera) {
+  function setGrain(g) {
+    fxaaMat.uniforms.uGrain.value = Number(g) || 0.0;
+  }
+
+  function render(scene, camera, t = 0) {
     renderer.render(scene, camera);
+    fxaaMat.uniforms.uTime.value = t;
     renderer.copyFramebufferToTexture(fbTex);
     const prevAuto = renderer.autoClear;
     renderer.autoClear = false;
@@ -110,5 +129,5 @@ export function createFastFxaaRenderer(renderer, { width, height } = {}) {
     fxaaMat.dispose();
   }
 
-  return { render, dispose, texture: fbTex };
+  return { render, setGrain, dispose, texture: fbTex, material: fxaaMat };
 }

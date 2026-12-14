@@ -117,6 +117,12 @@ pub fn compute_plane_camera_transform(
 /// Cache of pre-baked 1/4-resolution blurred twins for O(1) rack focus on static image planes.
 static RACK_FOCUS_BLUR_CACHE: OnceLock<Mutex<HashMap<String, Arc<Pixmap>>>> = OnceLock::new();
 
+pub(super) fn clear_rack_focus_cache() {
+    if let Some(cache) = RACK_FOCUS_BLUR_CACHE.get() {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
 thread_local! {
     /// Per-thread SIMD resizer for fast 1/4-res downsampling.
     static CAM25D_RESIZER: RefCell<Resizer> = RefCell::new(Resizer::new());
@@ -531,17 +537,51 @@ pub fn composite_world_layer(
         None
     };
 
-    // Blurred 1/4-res twin (cached O(1) only for truly static image planes)
-    let is_static_image = matches!(&layer.kind, LayerKind::Image { .. })
+    // Blurred 1/4-res twin (cached O(1) only for truly static image planes; full transform+fx key!)
+    let is_static_image = !super::cache::cache_disabled("blur")
+        && matches!(&layer.kind, LayerKind::Image { .. })
         && layer.animations.is_empty()
         && layer.uv_warp.is_none()
-        && layer.relight.is_none();
+        && layer.relight.is_none()
+        && layer.wave_warp.is_none()
+        && layer.grain <= 0.0
+        && layer.parent.is_none()
+        && layer.track_matte == crate::schema::TrackMatteMode::None;
 
     if is_static_image {
-        let LayerKind::Image { src, .. } = &layer.kind else {
+        let LayerKind::Image {
+            src,
+            x,
+            y,
+            width,
+            height,
+            fit,
+            opacity,
+            rotation,
+            scale,
+        } = &layer.kind
+        else {
             unreachable!()
         };
-        let key = format!("{}|{}x{}", src, layer_pm.width(), layer_pm.height());
+        let key = format!(
+            "{}|{}x{}|{:x},{:x},{:?},{:?},{:?},{:x},{:x},{:x},{:?}|{:x},{:x},{:x},{:?}",
+            src,
+            layer_pm.width(),
+            layer_pm.height(),
+            x.to_bits(),
+            y.to_bits(),
+            width.map(f32::to_bits),
+            height.map(f32::to_bits),
+            fit,
+            opacity.to_bits(),
+            rotation.to_bits(),
+            scale.to_bits(),
+            layer.anchor,
+            layer.scale_x.to_bits(),
+            layer.scale_y.to_bits(),
+            layer.blur.to_bits(),
+            layer.shadow,
+        );
         let cache = RACK_FOCUS_BLUR_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
         let blurred_arc: Arc<Pixmap> = if let Some(hit) = cache
             .lock()

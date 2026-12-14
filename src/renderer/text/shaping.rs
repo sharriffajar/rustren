@@ -16,6 +16,10 @@ thread_local! {
         std::cell::RefCell::new(HashMap::new());
 }
 
+pub(in super::super) fn clear_text_measure_cache() {
+    THREAD_TEXT_MEASURE_CACHE.with(|c| c.borrow_mut().clear());
+}
+
 pub(in super::super) fn is_rtl_content(
     content: &str,
     spans: &[TextSpan],

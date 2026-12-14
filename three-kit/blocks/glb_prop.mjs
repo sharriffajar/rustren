@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { seekMixerStateless } from './_utils.mjs';
 
 export async function loadGlbProp(url, {
   metaUrl = null,
@@ -51,20 +52,38 @@ export async function loadGlbProp(url, {
     if (selected) {
       mixer = new THREE.AnimationMixer(gltf.scene);
       const action = mixer.clipAction(selected);
+      if (!loop) {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      }
       action.play();
-      clipDuration = Math.max(0.001, selected.duration);
+      clipDuration = selected.duration > 0 ? selected.duration : 0;
     }
   }
 
   function update(t) {
     if (!mixer) return;
     let lt = Math.max(0, (t - start) * timeScale);
-    if (loop && clipDuration > 0) {
+    if (clipDuration <= 0) {
+      lt = 0;
+    } else if (loop) {
       lt = lt % clipDuration;
-    } else if (clipDuration > 0) {
+    } else {
       lt = Math.min(lt, clipDuration);
     }
-    mixer.setTime(lt);
+    seekMixerStateless(mixer, lt);
+  }
+
+  function dispose() {
+    if (mixer) mixer.stopAllAction();
+    if (root.parent) root.parent.remove(root);
+    gltf.scene.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) m.dispose();
+      }
+    });
   }
 
   update(0);
@@ -75,5 +94,6 @@ export async function loadGlbProp(url, {
     mixer,
     animations: gltf.animations || [],
     update,
+    dispose,
   };
 }

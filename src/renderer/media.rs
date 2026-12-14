@@ -11,7 +11,7 @@ use tiny_skia::{
 
 use super::cache::{
     MAX_SVG_RASTER_CACHE_ENTRIES, SVG_CACHE_HITS, SVG_CACHE_MISSES, THREAD_SVG_CACHE,
-    THREAD_SVG_RASTER_CACHE, cache_disabled,
+    cache_disabled,
 };
 use super::layout::{LayoutBox, apply_anchor, build_pivot_transform_with_skew, resolve_xy};
 use super::lottie;
@@ -153,7 +153,6 @@ pub(super) fn clear_svg_raster_cache() {
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
-    THREAD_SVG_RASTER_CACHE.with(|c| c.borrow_mut().clear());
 }
 
 /// Returns `true` if `layer` is guaranteed to overwrite 100% of the canvas
@@ -1084,17 +1083,8 @@ pub(super) fn render_video_layer(
             scale,
             ..
         } => {
-            let key = crate::assets::three_video_store_key(
-                src,
-                layer,
-                scene_duration,
-                *width,
-                *height,
-                *alpha,
-            );
             let video = assets
-                .videos
-                .get(&key)
+                .get_three_video(src, layer, scene_duration, *width, *height, *alpha)
                 .ok_or_else(|| anyhow!("Three.js stage video not preloaded: {}", src))?;
             let local_t = (time_sec - layer.start_sec).max(0.0);
             let frame_idx = video_frame_index_at(

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use scraper::ElementRef;
 
-use super::attrs::{attr_f32, attr_str, get_attr_f32, get_attr_str, parse_easing_attr};
+use super::attrs::{attr_bool, attr_f32, attr_str, get_attr_f32, get_attr_str, parse_easing_attr};
 use crate::schema::*;
 
 pub(super) fn parse_animations(elem: &ElementRef) -> Result<Vec<Animation>> {
@@ -45,7 +45,8 @@ pub(super) fn parse_animation_elem(a_elem: &ElementRef) -> Result<Animation> {
         "z" | "z_index" => AnimProperty::ZIndex,
         "cx" => AnimProperty::Cx,
         "cy" => AnimProperty::Cy,
-        "r" | "radius" => AnimProperty::Radius,
+        "r" => AnimProperty::R,
+        "radius" => AnimProperty::Radius,
         "color" | "background" => AnimProperty::Color,
         "border_color" => AnimProperty::BorderColor,
         "path_progress" => AnimProperty::PathProgress,
@@ -79,7 +80,7 @@ pub(super) fn parse_animation_elem(a_elem: &ElementRef) -> Result<Animation> {
         bezier: None,
         spring: None,
         repeat,
-        yoyo: get_attr_str(a_elem, "yoyo").is_some(),
+        yoyo: attr_bool(a_elem, &["yoyo"]),
     })
 }
 

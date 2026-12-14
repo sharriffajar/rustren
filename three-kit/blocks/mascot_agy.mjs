@@ -10,38 +10,7 @@
  * 100% stateless & multi-worker deterministic: every animation is a pure f(t).
  */
 import * as THREE from 'three';
-
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function makeContactShadowDisc(radius, alpha = 0.56) {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 60);
-  g.addColorStop(0, `rgba(6,4,14,${alpha})`);
-  g.addColorStop(0.55, `rgba(6,4,14,${(alpha * 0.45).toFixed(2)})`);
-  g.addColorStop(1, 'rgba(6,4,14,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
-  const geo = new THREE.PlaneGeometry(radius * 2, radius * 2);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.rotation.x = -Math.PI / 2;
-  return { mesh, geo, mat, tex };
-}
+import { mulberry32, makeContactShadowDisc } from './_utils.mjs';
 
 function makeOrbTexture() {
   const c = document.createElement('canvas');
@@ -163,6 +132,7 @@ export async function createAgyMascot({
     const qGX = Math.round(gazeX * 20) / 20;
     const qGY = Math.round(gazeY * 20) / 20;
     const qBlink = Math.round(blinkAmt * 12) / 12;
+    const qT = Math.round(t * 30) / 30;
     let animPart = '';
     if (mood === 'coding') {
       animPart = Math.sin(t * 8) > -0.25 ? '1' : '0';
@@ -208,14 +178,14 @@ export async function createAgyMascot({
     } else if (mood === 'thinking') {
       const cols = ['#4285F4', '#EA4335', '#FBBC05', '#34A853'];
       for (let i = 0; i < 4; i++) {
-        const ang = t * 4.5 + (i * Math.PI) / 2;
+        const ang = qT * 4.5 + (i * Math.PI) / 2;
         const dx = 256 + Math.cos(ang) * 62;
         const dy = 128 + Math.sin(ang) * 26;
         fctx.fillStyle = cols[i];
         fctx.shadowColor = cols[i];
         fctx.shadowBlur = 20;
         fctx.beginPath();
-        fctx.arc(dx, dy, 13 + Math.sin(t * 6 + i) * 3, 0, Math.PI * 2);
+        fctx.arc(dx, dy, 13 + Math.sin(qT * 6 + i) * 3, 0, Math.PI * 2);
         fctx.fill();
       }
     } else if (mood === 'coding') {
@@ -226,7 +196,7 @@ export async function createAgyMascot({
       fctx.shadowColor = '#10B981';
       fctx.shadowBlur = 22;
       fctx.fillText('>', lx, cy);
-      const blinkCur = Math.sin(t * 8) > -0.25 ? '_' : '';
+      const blinkCur = animPart === '1' ? '_' : '';
       fctx.fillText(blinkCur, rx, cy + 4);
     } else if (mood === 'celebrate') {
       fctx.fillStyle = '#FBBC05';
@@ -235,7 +205,7 @@ export async function createAgyMascot({
       [lx, rx].forEach((ex, idx) => {
         fctx.save();
         fctx.translate(ex, cy);
-        fctx.rotate(t * (idx === 0 ? 2.4 : -2.4));
+        fctx.rotate(qT * (idx === 0 ? 2.4 : -2.4));
         fctx.beginPath();
         for (let k = 0; k < 8; k++) {
           const r = k % 2 === 0 ? 33 : 13;
@@ -534,6 +504,7 @@ export async function createAgyMascot({
     const speaking = Boolean(opts.speaking);
     const isExtreme = Boolean(opts.isExtreme);
     const visible = opts.visible !== undefined ? Boolean(opts.visible) : true;
+    root.visible = visible;
 
     let hoverLocalY = Math.sin(sec * 2.4) * 0.14;
     let tiltZ = Math.sin(sec * 1.5) * 0.045;

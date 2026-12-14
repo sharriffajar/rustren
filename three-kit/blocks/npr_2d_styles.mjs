@@ -15,6 +15,7 @@
  * Zero offscreen render targets, 100% pure-sRGB backbuffer FXAA, bit-exact across `--workers N`.
  */
 import * as THREE from 'three';
+import { createFastFxaaRenderer } from './fxaa_renderer.mjs';
 
 export const NPR_STYLE_IDS = {
   anime: 0,
@@ -289,6 +290,12 @@ export function createNprSurfaceMaterial({
   const baseCol = new THREE.Color(color);
   const shadCol = shadowColor ? new THREE.Color(shadowColor) : deriveShadowColor(baseCol, sn);
 
+  const ld = Array.isArray(lightDir)
+    ? new THREE.Vector3(lightDir[0], lightDir[1], lightDir[2])
+    : (lightDir && typeof lightDir.clone === 'function' ? lightDir.clone() : DEFAULT_LIGHT_DIR.clone());
+  if (ld.lengthSq() < 1e-8) ld.copy(DEFAULT_LIGHT_DIR);
+  ld.normalize();
+
   return new THREE.ShaderMaterial({
     vertexShader: NPR_SURFACE_VERT,
     fragmentShader: NPR_SURFACE_FRAG,
@@ -297,7 +304,7 @@ export function createNprSurfaceMaterial({
       uColor: { value: baseCol },
       uShadowColor: { value: shadCol },
       uRimColor: { value: new THREE.Color(rimColor || preset.rim) },
-      uLightDir: { value: lightDir.clone().normalize() },
+      uLightDir: { value: ld },
       uIsSkin: { value: isSkin ? 1.0 : 0.0 },
       uIsFlatDark: { value: isFlatDark ? 1.0 : 0.0 },
     },
@@ -334,8 +341,11 @@ export function attachInkOutline(mesh, {
   if (mesh.isSkinnedMesh) {
     hull = new THREE.SkinnedMesh(mesh.geometry, outMat);
     hull.bind(mesh.skeleton, mesh.bindMatrix);
+    hull.position.copy(mesh.position);
+    hull.quaternion.copy(mesh.quaternion);
+    hull.scale.copy(mesh.scale);
     hull.frustumCulled = false;
-    mesh.parent.add(hull);
+    if (mesh.parent) mesh.parent.add(hull);
   } else {
     hull = new THREE.Mesh(mesh.geometry, outMat);
     mesh.add(hull);
@@ -391,8 +401,16 @@ export function applyNprToHumanoid(humanoid, {
     }
   }
 
+  function dispose() {
+    for (const { mat } of surfaceEntries) mat.dispose();
+    for (const { hull, material } of outlineEntries) {
+      if (hull.parent) hull.parent.remove(hull);
+      material.dispose();
+    }
+  }
+
   setStyle(style);
-  return { setStyle, materials: surfaceEntries, outlines: outlineEntries };
+  return { setStyle, dispose, materials: surfaceEntries, outlines: outlineEntries };
 }
 
 /**
@@ -413,7 +431,7 @@ export function applyNprToObject(rootObj, {
   const meshes = [];
 
   rootObj.traverse((o) => {
-    if (o.isMesh && !o.userData.__isNprOutline) meshes.push(o);
+    if (o.isMesh && !o.userData.__isNprOutline && !o.userData.__isFace2D) meshes.push(o);
   });
 
   for (const mesh of meshes) {
@@ -454,7 +472,20 @@ export function applyNprToObject(rootObj, {
     }
   }
 
-  return { setStyle, entries, outlines, edgeLines };
+  function dispose() {
+    for (const { mat } of entries) mat.dispose();
+    for (const { hull, material } of outlines) {
+      if (hull.parent) hull.parent.remove(hull);
+      material.dispose();
+    }
+    for (const { segs, lineMat } of edgeLines) {
+      if (segs.parent) segs.parent.remove(segs);
+      segs.geometry.dispose();
+      lineMat.dispose();
+    }
+  }
+
+  return { setStyle, dispose, entries, outlines, edgeLines };
 }
 
 /**
@@ -515,104 +546,13 @@ export function createNprSkyDome(style = 'anime', radius = 42) {
 
 /**
  * Single-pass Backbuffer-Copy pure-sRGB FXAA 3.11 + optional 12fps Manga paper grain finalizer.
- * Zero offscreen WebGLRenderTarget overhead; bit-exact across `--workers N`.
+ * Delegates to shared `createFastFxaaRenderer` (zero duplicated FXAA shader, preserves alpha & DPR).
  */
 export function createNprPostPass(renderer, { width, height, style = 'anime' } = {}) {
-  const size = new THREE.Vector2();
-  renderer.getDrawingBufferSize(size);
-  const w = Math.max(1, Math.round(width || size.x || 1280));
-  const h = Math.max(1, Math.round(height || size.y || 720));
-
-  const fbTex = new THREE.FramebufferTexture(w, h);
-  fbTex.minFilter = THREE.LinearFilter;
-  fbTex.magFilter = THREE.LinearFilter;
-  fbTex.generateMipmaps = false;
-
-  const postScene = new THREE.Scene();
-  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const preset = NPR_STYLE_PRESETS[resolveStyleName(style)];
-
-  const postMat = new THREE.ShaderMaterial({
-    toneMapped: false,
-    uniforms: {
-      tDiffuse: { value: fbTex },
-      uInvRes: { value: new THREE.Vector2(1 / w, 1 / h) },
-      uGrain: { value: preset.paperGrain },
-      uTime: { value: 0.0 },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
-    `,
-    fragmentShader: `
-      uniform sampler2D tDiffuse;
-      uniform vec2 uInvRes;
-      uniform float uGrain;
-      uniform float uTime;
-      varying vec2 vUv;
-
-      float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-      float hash12(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-      }
-
-      vec3 fxaa(vec2 uv) {
-        vec3 cM  = texture2D(tDiffuse, uv).rgb;
-        vec3 cNW = texture2D(tDiffuse, uv + vec2(-1.0, -1.0) * uInvRes).rgb;
-        vec3 cNE = texture2D(tDiffuse, uv + vec2( 1.0, -1.0) * uInvRes).rgb;
-        vec3 cSW = texture2D(tDiffuse, uv + vec2(-1.0,  1.0) * uInvRes).rgb;
-        vec3 cSE = texture2D(tDiffuse, uv + vec2( 1.0,  1.0) * uInvRes).rgb;
-        float lM = luma(cM), lNW = luma(cNW), lNE = luma(cNE), lSW = luma(cSW), lSE = luma(cSE);
-        float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
-        float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
-        if (lMax - lMin < max(0.0312, lMax * 0.125)) return cM;
-        vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
-        float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
-        float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-        dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * uInvRes;
-        vec3 rgbA = 0.5 * (texture2D(tDiffuse, uv + dir * (1.0/3.0 - 0.5)).rgb + texture2D(tDiffuse, uv + dir * (2.0/3.0 - 0.5)).rgb);
-        vec3 rgbB = rgbA * 0.5 + 0.25 * (texture2D(tDiffuse, uv + dir * -0.5).rgb + texture2D(tDiffuse, uv + dir * 0.5).rgb);
-        float lB = luma(rgbB);
-        return (lB < lMin || lB > lMax) ? rgbA : rgbB;
-      }
-
-      void main() {
-        vec3 col = fxaa(vUv);
-        if (uGrain > 0.001) {
-          float tStep = floor(uTime * 12.0);
-          float g = (hash12(floor(gl_FragCoord.xy * 0.85) + tStep * 7.3) - 0.5) * uGrain;
-          col += vec3(g, g * 0.95, g * 0.82);
-        }
-        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-      }
-    `,
-  });
-  const postGeo = new THREE.PlaneGeometry(2, 2);
-  postScene.add(new THREE.Mesh(postGeo, postMat));
-
+  const fxaa = createFastFxaaRenderer(renderer, { width, height, grain: preset.paperGrain });
   function setStyle(nextStyle) {
-    postMat.uniforms.uGrain.value = NPR_STYLE_PRESETS[resolveStyleName(nextStyle)].paperGrain;
+    fxaa.setGrain(NPR_STYLE_PRESETS[resolveStyleName(nextStyle)].paperGrain);
   }
-
-  function render(scene, camera, t = 0) {
-    const prevAutoClear = renderer.autoClear;
-    renderer.autoClear = true;
-    renderer.render(scene, camera);
-    postMat.uniforms.uTime.value = t;
-    renderer.copyFramebufferToTexture(fbTex);
-    renderer.autoClear = false;
-    renderer.clear(false, true, false);
-    renderer.render(postScene, postCam);
-    renderer.autoClear = prevAutoClear;
-  }
-
-  function dispose() {
-    fbTex.dispose();
-    postMat.dispose();
-    postGeo.dispose();
-  }
-
-  return { render, setStyle, material: postMat, dispose };
+  return { render: fxaa.render, setStyle, material: fxaa.material, dispose: fxaa.dispose };
 }

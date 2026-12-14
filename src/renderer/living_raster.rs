@@ -299,12 +299,8 @@ pub fn apply_rigidity_uv_warp(
 }
 
 fn parse_hex_rgb_f32(hex: &str) -> (f32, f32, f32) {
-    let h = hex.trim_start_matches('#');
-    if h.len() >= 6 {
-        let r = u8::from_str_radix(&h[0..2], 16).unwrap_or(255) as f32 / 255.0;
-        let g = u8::from_str_radix(&h[2..4], 16).unwrap_or(220) as f32 / 255.0;
-        let b = u8::from_str_radix(&h[4..6], 16).unwrap_or(170) as f32 / 255.0;
-        return (r, g, b);
+    if let Some([r, g, b, _]) = crate::animation::parse_rgba_u8(hex) {
+        return (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
     }
     (1.0, 0.88, 0.67)
 }

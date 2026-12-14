@@ -2068,6 +2068,10 @@
           "type": "number",
           "default": 0.0
         },
+        "scale": {
+          "type": "number",
+          "default": 1.0
+        },
         "animations": {
           "type": "array",
           "items": {

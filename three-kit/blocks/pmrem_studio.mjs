@@ -73,7 +73,14 @@ export function createPmremStudio(renderer, scene, {
     lights: { hemi, key, rim },
     update(_t) {},
     dispose() {
-      if (pmremTarget) pmremTarget.dispose();
+      if (pmremTarget) {
+        if (scene.environment === pmremTarget.texture) scene.environment = null;
+        pmremTarget.dispose();
+      }
+      if (group.parent) group.parent.remove(group);
+      hemi.dispose();
+      key.dispose();
+      rim.dispose();
     },
   };
 }

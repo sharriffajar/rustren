@@ -25,14 +25,18 @@ export const FACE_MOUTHS = ['closed', 'smile', 'sad', 'A', 'O', 'E', 'F', 'shock
  * Use with `mouthFromAmplitude(env[frame], t)` for deterministic audio-synced lip-sync!
  */
 export async function loadWavEnvelope(url, fps = 24) {
+  if (!Number.isFinite(fps) || fps <= 0) {
+    throw new Error(`Invalid fps=${fps} for loadWavEnvelope (must be > 0)`);
+  }
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to fetch WAV ${url}: ${res.status}`);
   const ab = await res.arrayBuffer();
+  if (ab.byteLength < 12) throw new Error(`Invalid WAV buffer (${ab.byteLength} bytes) in ${url}`);
   const dv = new DataView(ab);
 
   // Parse standard RIFF/WAVE chunks cleanly (8/16/24/32-bit integer PCM & 32-bit IEEE float)
   let audioFormat = 1, channels = 1, sampleRate = 48000, bitsPerSample = 16;
-  let dataOffset = 44, dataBytes = ab.byteLength - 44;
+  let dataOffset = 0, dataBytes = 0, foundData = false;
   let off = 12;
   while (off + 8 <= ab.byteLength) {
     const id = String.fromCharCode(dv.getUint8(off), dv.getUint8(off + 1), dv.getUint8(off + 2), dv.getUint8(off + 3));
@@ -48,7 +52,8 @@ export async function loadWavEnvelope(url, fps = 24) {
       }
     } else if (id === 'data') {
       dataOffset = off + 8;
-      dataBytes = Math.min(sz, ab.byteLength - dataOffset);
+      dataBytes = Math.max(0, Math.min(sz, ab.byteLength - dataOffset));
+      foundData = true;
       break;
     }
     off += 8 + sz + (sz & 1);
@@ -60,10 +65,18 @@ export async function loadWavEnvelope(url, fps = 24) {
   if (![8, 16, 24, 32].includes(bitsPerSample)) {
     throw new Error(`Unsupported WAV bitsPerSample=${bitsPerSample} in ${url} (expected 8, 16, 24, or 32)`);
   }
+  if (!Number.isFinite(sampleRate) || sampleRate <= 0) {
+    throw new Error(`Invalid WAV sampleRate=${sampleRate} in ${url}`);
+  }
+  if (!foundData || dataBytes <= 0) {
+    return { fps, duration: 0, values: new Float32Array(0), sampleAt: () => 0 };
+  }
 
+  const chCount = Math.max(1, channels);
   const bytesPerSample = bitsPerSample >> 3;
-  const frameStride = Math.max(1, channels) * bytesPerSample;
+  const frameStride = chCount * bytesPerSample;
   const totalSamples = Math.floor(dataBytes / frameStride);
+  const duration = totalSamples / sampleRate;
   const samplesPerFrame = Math.max(1, Math.round(sampleRate / fps));
   const numFrames = Math.max(1, Math.ceil(totalSamples / samplesPerFrame));
   const raw = new Float32Array(numFrames);
@@ -75,22 +88,27 @@ export async function loadWavEnvelope(url, fps = 24) {
     let sumSq = 0;
     let cnt = 0;
     for (let s = sStart; s < sEnd; s++) {
-      const bytePos = dataOffset + s * frameStride;
-      if (bytePos + bytesPerSample > ab.byteLength) break;
-      let val = 0;
-      if (audioFormat === 3 && bitsPerSample === 32) {
-        val = dv.getFloat32(bytePos, true);
-      } else if (bitsPerSample === 16) {
-        val = dv.getInt16(bytePos, true) / 32768;
-      } else if (bitsPerSample === 24) {
-        const i24 = (dv.getUint8(bytePos) | (dv.getUint8(bytePos + 1) << 8) | (dv.getUint8(bytePos + 2) << 16)) << 8 >> 8;
-        val = i24 / 8388608;
-      } else if (bitsPerSample === 32) {
-        val = dv.getInt32(bytePos, true) / 2147483648;
-      } else {
-        val = (dv.getUint8(bytePos) - 128) / 128;
+      const frameBase = dataOffset + s * frameStride;
+      if (frameBase + frameStride > ab.byteLength) break;
+      // Average across ALL channels so right-panned stereo vocals are never lost!
+      let mono = 0;
+      for (let ch = 0; ch < chCount; ch++) {
+        const bytePos = frameBase + ch * bytesPerSample;
+        if (audioFormat === 3 && bitsPerSample === 32) {
+          mono += dv.getFloat32(bytePos, true);
+        } else if (bitsPerSample === 16) {
+          mono += dv.getInt16(bytePos, true) / 32768;
+        } else if (bitsPerSample === 24) {
+          const i24 = (dv.getUint8(bytePos) | (dv.getUint8(bytePos + 1) << 8) | (dv.getUint8(bytePos + 2) << 16)) << 8 >> 8;
+          mono += i24 / 8388608;
+        } else if (bitsPerSample === 32) {
+          mono += dv.getInt32(bytePos, true) / 2147483648;
+        } else {
+          mono += (dv.getUint8(bytePos) - 128) / 128;
+        }
       }
-      sumSq += val * val;
+      mono /= chCount;
+      sumSq += mono * mono;
       cnt++;
     }
     const rms = cnt > 0 ? Math.sqrt(sumSq / cnt) : 0;
@@ -106,10 +124,12 @@ export async function loadWavEnvelope(url, fps = 24) {
   }
   return {
     fps,
-    duration: totalSamples / sampleRate,
+    duration,
     values: out,
     sampleAt(t) {
-      const idx = Math.max(0, Math.min(out.length - 1, Math.floor(t * fps)));
+      if (!Number.isFinite(t) || t < 0 || t >= duration) return 0;
+      // +1e-6 guards IEEE-754 multiples (e.g. (123/30)*30 = 122.99999999999999) against off-by-1 drops
+      const idx = Math.max(0, Math.min(out.length - 1, Math.floor(t * fps + 1e-6)));
       return out[idx] || 0;
     },
   };
@@ -270,6 +290,10 @@ function drawVectorFace(ctx, W, H, state) {
     ctx.drawImage(state.spriteImg, col * sw, row * sh, sw, sh, 0, 0, W, H);
     return;
   }
+
+  // Scale canonical 512x512 vector art space cleanly to any target `resolution` (256, 512, 1024, etc.)
+  ctx.save();
+  ctx.scale(W / 512, H / 512);
 
   const style = state.style || 'anime';
   const expr = state.expr || 'neutral';
@@ -624,6 +648,7 @@ function drawVectorFace(ctx, W, H, state) {
     ctx.fill();
     ctx.restore();
   }
+  ctx.restore();
 }
 
 /**
@@ -673,6 +698,7 @@ export function attachFace2D(humanoid, {
       if (humanoid.parts?.[k]) {
         for (const m of humanoid.parts[k]) {
           m.visible = false;
+          m.userData.__face2dHidden = true;
           hiddenParts.push(m);
         }
       }
@@ -766,8 +792,13 @@ export function attachFace2D(humanoid, {
   setState(0, { expr: 'neutral', mouth: 'closed' });
 
   function dispose() {
+    if (typeof humanoid.detachProp === 'function') humanoid.detachProp(anchor);
+    else if (anchor.parent) anchor.parent.remove(anchor);
     if (faceMesh.parent) faceMesh.parent.remove(faceMesh);
-    for (let i = 0; i < hiddenParts.length; i++) hiddenParts[i].visible = true;
+    for (let i = 0; i < hiddenParts.length; i++) {
+      hiddenParts[i].userData.__face2dHidden = false;
+      hiddenParts[i].visible = true;
+    }
     geo.dispose();
     mat.dispose();
     tex.dispose();

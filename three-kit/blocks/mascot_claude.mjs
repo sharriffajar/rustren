@@ -7,6 +7,7 @@
  * 100% stateless & multi-worker deterministic: every animation is a pure f(t).
  */
 import * as THREE from 'three';
+import { makeContactShadowDisc } from './_utils.mjs';
 
 const PALETTES = {
   vermilion: { body: 0xff4a26, legs: 0xd63418, eyes: 0x1b1818 },
@@ -44,27 +45,6 @@ function makeBeveledBoxGeo(w, h, d, bevel = 0.03, bevelSegments = 1) {
   flat.computeVertexNormals();
   geo.dispose();
   return flat;
-}
-
-function makeContactShadowDisc(radius, alpha = 0.60) {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 60);
-  g.addColorStop(0, `rgba(6,4,14,${alpha})`);
-  g.addColorStop(0.55, `rgba(6,4,14,${(alpha * 0.45).toFixed(2)})`);
-  g.addColorStop(1, 'rgba(6,4,14,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
-  const geo = new THREE.PlaneGeometry(radius * 2, radius * 2);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.rotation.x = -Math.PI / 2;
-  return { mesh, geo, mat, tex };
 }
 
 /**

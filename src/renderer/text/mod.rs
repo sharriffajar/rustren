@@ -15,7 +15,8 @@ use super::layout::{LayoutBox, apply_anchor, build_pivot_transform_with_skew, re
 pub(super) use dynamic::resolve_dynamic_text;
 pub(super) use raster::{clear_text_raster_cache, get_text_cache_stats, reset_text_cache_stats};
 pub(super) use shaping::{
-    is_rtl_content, measure_text_size, measure_text_size_and_lines, resolve_text_box_width,
+    clear_text_measure_cache, is_rtl_content, measure_text_size, measure_text_size_and_lines,
+    resolve_text_box_width,
 };
 
 #[allow(clippy::too_many_arguments)]

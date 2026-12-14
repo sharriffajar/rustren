@@ -275,6 +275,8 @@ export interface BaseLayer {
   shadow?: Shadow;
   /** default: 1.0; min: 0; max: 1 */
   opacity?: number;
+  /** default: 1.0 */
+  scale?: number;
   /** default: "top_left" */
   anchor?: "top_left" | "top_center" | "top_right" | "center_left" | "center" | "center_right" | "bottom_left" | "bottom_center" | "bottom_right";
   /** Horizontal scale multiplier composed with scale; default: 1.0 */
@@ -341,8 +343,6 @@ export interface ContainerLayer extends BaseLayer {
   height?: number;
   /** default: 0.0 */
   radius?: number;
-  /** default: 1.0 */
-  scale?: number;
   /** Clockwise rotation in degrees; default: 0.0 */
   rotation?: number;
   /** If true, children are clipped to container bounds and radius (overflow: hidden); default: false */
@@ -374,8 +374,6 @@ export interface RectLayer extends BaseLayer {
   height: number;
   /** default: 0.0 */
   radius?: number;
-  /** default: 1.0 */
-  scale?: number;
   /** Clockwise rotation in degrees; default: 0.0 */
   rotation?: number;
   color: HexColor;
@@ -405,8 +403,6 @@ export interface CircleLayer extends BaseLayer {
   path_progress?: number;
   /** Stroke dash offset (px) */
   stroke_dashoffset?: number;
-  /** Circle radius scale factor (pivoted at cx, cy); default: 1.0 */
-  scale?: number;
 }
 
 export interface TextLayer extends BaseLayer {
@@ -436,8 +432,6 @@ export interface TextLayer extends BaseLayer {
   color?: HexColor;
   gradient?: LinearGradient;
   outline?: Record<string, unknown>;
-  /** Scale factor for font_size and line_height; default: 1.0 */
-  scale?: number;
   text_animator?: TextAnimator;
   /** Text wrapping max width (px); recommended inside containers */
   max_width?: number;
@@ -477,8 +471,6 @@ export interface ImageLayer extends BaseLayer {
   fit?: "fill" | "cover" | "contain";
   /** default: 0.0 */
   rotation?: number;
-  /** Image scale factor from center; default: 1.0 */
-  scale?: number;
 }
 
 export interface VideoLayer extends BaseLayer {
@@ -517,8 +509,6 @@ export interface VideoLayer extends BaseLayer {
   muted?: boolean;
   /** Rotation angle in degrees; default: 0.0 */
   rotation?: number;
-  /** Video scale factor from center; default: 1.0 */
-  scale?: number;
 }
 
 export interface ThreeLayer extends BaseLayer {
@@ -541,8 +531,6 @@ export interface ThreeLayer extends BaseLayer {
   focal_y?: number;
   /** Rotation angle in degrees; default: 0.0 */
   rotation?: number;
-  /** Video scale factor from center; default: 1.0 */
-  scale?: number;
   /** Render Three.js stage with transparent background (VP9 yuva420p WebM); default: false */
   alpha?: boolean;
   /** Parallel headless Chromium worker count for Three.js pre-rendering; min: 1 */
@@ -571,8 +559,6 @@ export interface WaveformLayer extends BaseLayer {
   speed?: number;
   /** default: 0.0 */
   rotation?: number;
-  /** default: 1.0 */
-  scale?: number;
   /** Audio file path/URL to drive bar amplitudes from real PCM audio */
   audio_src?: string;
   /** Offset in seconds into audio_src; default: 0.0 */
@@ -603,8 +589,6 @@ export interface LottieLayer extends BaseLayer {
   color_overrides?: Record<string, unknown>;
   /** default: 0.0 */
   rotation?: number;
-  /** default: 1.0 */
-  scale?: number;
 }
 
 export interface ParticlesLayer extends BaseLayer {
@@ -639,8 +623,6 @@ export interface ParticlesLayer extends BaseLayer {
   shape?: "circle" | "rect" | "confetti";
   /** default: 0.0 */
   rotation?: number;
-  /** default: 1.0 */
-  scale?: number;
 }
 
 export interface Mesh3dLayer extends BaseLayer {
@@ -659,8 +641,6 @@ export interface Mesh3dLayer extends BaseLayer {
   src?: string;
   /** PNG/JPEG texture sampled with vertex UVs (requires exp-3d) */
   texture?: string;
-  /** default: 1.0 */
-  scale?: number;
   /** default: 0.0 */
   rotation?: number;
   /** default: 0.0 */
@@ -706,8 +686,6 @@ export interface CaptionLayer extends BaseLayer {
   radius?: number;
   outline?: Record<string, unknown>;
   max_width?: number;
-  /** default: 1.0 */
-  scale?: number;
 }
 
 export interface PathLayer extends BaseLayer {
@@ -731,8 +709,6 @@ export interface PathLayer extends BaseLayer {
   border_width?: number;
   /** default: 0.0 */
   rotation?: number;
-  /** default: 1.0 */
-  scale?: number;
 }
 
 export interface IncludeLayer {

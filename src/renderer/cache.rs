@@ -47,11 +47,6 @@ pub(super) fn cache_disabled(name: &str) -> bool {
     *all || names.iter().any(|n| n == name)
 }
 
-#[allow(dead_code)]
-pub(super) fn caches_disabled() -> bool {
-    cache_disabled("any")
-}
-
 pub(super) static SVG_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
 pub(super) static SVG_CACHE_MISSES: AtomicU64 = AtomicU64::new(0);
 pub(super) static BLUR_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
@@ -82,9 +77,8 @@ const MAX_THREAD_RGBA_POOL_ENTRIES: usize = 32;
 const MAX_POOLED_RGBA_BYTES: usize = 32 * 1024 * 1024;
 
 thread_local! {
-    static THREAD_FONT_SYS: RefCell<Option<(usize, FontSystem, SwashCache)>> = const { RefCell::new(None) };
+    static THREAD_FONT_SYS: RefCell<Option<(u64, FontSystem, SwashCache)>> = const { RefCell::new(None) };
     pub(super) static THREAD_SVG_CACHE: RefCell<HashMap<(u64, usize), resvg::usvg::Tree>> = RefCell::new(HashMap::new());
-    pub(super) static THREAD_SVG_RASTER_CACHE: RefCell<HashMap<(u64, usize, u32, u32), Pixmap>> = RefCell::new(HashMap::new());
     static THREAD_FX_SCRATCH: RefCell<Option<Pixmap>> = const { RefCell::new(None) };
     static THREAD_RGBA_POOL: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
     pub(super) static THREAD_SIG_BUF: RefCell<String> = const { RefCell::new(String::new()) };
@@ -133,11 +127,6 @@ impl ScratchPixmap {
         let buf = take_scratch_rgba(needed, true);
         let pm = Pixmap::from_vec(buf, size)?;
         Some(Self { pm: Some(pm) })
-    }
-
-    #[allow(dead_code)]
-    pub(super) fn into_pixmap(mut self) -> Pixmap {
-        self.pm.take().expect("ScratchPixmap already consumed")
     }
 }
 
@@ -213,11 +202,14 @@ pub fn clear_render_caches() {
         .unwrap_or_else(|e| e.into_inner())
         .clear();
     THREAD_RGBA_POOL.with(|cell| cell.borrow_mut().clear());
+    THREAD_FONT_SYS.with(|cell| { *cell.borrow_mut() = None; });
     GLOBAL_FRAME_POOL
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
     text::clear_text_raster_cache();
+    text::clear_text_measure_cache();
+    super::camera25d::clear_rack_focus_cache();
     super::lottie::bump_lottie_cache_epoch();
 }
 
@@ -274,15 +266,40 @@ pub(super) fn return_fx_scratch_pixmap(mut pm: Pixmap, dirty: Option<(u32, u32, 
     });
 }
 
+fn compute_fonts_fingerprint(fonts: &[Vec<u8>]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    feed(&(fonts.len() as u64).to_le_bytes());
+    for font in fonts {
+        feed(&(font.len() as u64).to_le_bytes());
+        // Sample head, middle, and tail slices so huge TTF/OTF files fingerprint in O(1) while distinguishing any distinct font
+        let n = font.len();
+        feed(&font[..n.min(256)]);
+        if n > 512 {
+            let mid = n / 2;
+            feed(&font[mid - 128..mid + 128]);
+        }
+        if n > 256 {
+            feed(&font[n - 256..]);
+        }
+    }
+    h
+}
+
 pub(super) fn with_thread_font_system<T, F>(assets: &AssetStore, f: F) -> Result<T>
 where
     F: FnOnce(&mut FontSystem, &mut SwashCache) -> Result<T>,
 {
-    let font_count = assets.fonts.len();
+    let font_sig = compute_fonts_fingerprint(&assets.fonts);
     THREAD_FONT_SYS.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let needs_init = match &*borrow {
-            Some((count, _, _)) => *count != font_count,
+            Some((sig, _, _)) => *sig != font_sig,
             None => true,
         };
         if needs_init {
@@ -313,7 +330,7 @@ where
             for font_bytes in &assets.fonts {
                 fs.db_mut().load_font_data(font_bytes.clone());
             }
-            *borrow = Some((font_count, fs, SwashCache::new()));
+            *borrow = Some((font_sig, fs, SwashCache::new()));
         }
         let (_, font_system, swash_cache) = borrow.as_mut().unwrap();
         f(font_system, swash_cache)

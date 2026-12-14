@@ -165,6 +165,7 @@ class BaseLayer(TypedDict, total=False):
     motion_blur: float
     shadow: Shadow
     opacity: float
+    scale: float
     anchor: Literal["top_left", "top_center", "top_right", "center_left", "center", "center_right", "bottom_left", "bottom_center", "bottom_right"]
     scale_x: float
     scale_y: float
@@ -206,7 +207,6 @@ class ContainerLayer(TypedDict, total=False):
     width: float
     height: float
     radius: float
-    scale: float
     rotation: float
     clip: bool
     clip_feather: float
@@ -228,7 +228,6 @@ class RectLayer(TypedDict, total=False):
     width: float
     height: float
     radius: float
-    scale: float
     rotation: float
     color: str
     gradient: LinearGradient
@@ -249,7 +248,6 @@ class CircleLayer(TypedDict, total=False):
     border_width: float
     path_progress: float
     stroke_dashoffset: float
-    scale: float
 
 class TextLayer(TypedDict, total=False):
     """TextLayer."""
@@ -269,7 +267,6 @@ class TextLayer(TypedDict, total=False):
     color: str
     gradient: LinearGradient
     outline: dict[str, Any]
-    scale: float
     text_animator: TextAnimator
     max_width: float
 
@@ -296,7 +293,6 @@ class ImageLayer(TypedDict, total=False):
     src: str
     fit: Literal["fill", "cover", "contain"]
     rotation: float
-    scale: float
 
 class VideoLayer(TypedDict, total=False):
     """VideoLayer. Required: src."""
@@ -318,7 +314,6 @@ class VideoLayer(TypedDict, total=False):
     volume: float
     muted: bool
     rotation: float
-    scale: float
 
 class ThreeLayer(TypedDict, total=False):
     """ThreeLayer. Required: src."""
@@ -332,7 +327,6 @@ class ThreeLayer(TypedDict, total=False):
     focal_x: float
     focal_y: float
     rotation: float
-    scale: float
     alpha: bool
     workers: int
 
@@ -349,7 +343,6 @@ class WaveformLayer(TypedDict, total=False):
     seed: int
     speed: float
     rotation: float
-    scale: float
     audio_src: str
     audio_offset_sec: float
     sensitivity: float
@@ -367,7 +360,6 @@ class LottieLayer(TypedDict, total=False):
     progress: float
     color_overrides: dict[str, Any]
     rotation: float
-    scale: float
 
 class ParticlesLayer(TypedDict, total=False):
     """ParticlesLayer."""
@@ -387,7 +379,6 @@ class ParticlesLayer(TypedDict, total=False):
     colors: list[str]
     shape: Literal["circle", "rect", "confetti"]
     rotation: float
-    scale: float
 
 class Mesh3dLayer(TypedDict, total=False):
     """Mesh3dLayer."""
@@ -399,7 +390,6 @@ class Mesh3dLayer(TypedDict, total=False):
     primitive: Literal["cube", "sphere", "pyramid", "torus"]
     src: str
     texture: str
-    scale: float
     rotation: float
     rotate_z: float
     fov: float
@@ -427,7 +417,6 @@ class CaptionLayer(TypedDict, total=False):
     radius: float
     outline: dict[str, Any]
     max_width: float
-    scale: float
 
 class PathLayer(TypedDict, total=False):
     """PathLayer."""
@@ -443,7 +432,6 @@ class PathLayer(TypedDict, total=False):
     border_color: str
     border_width: float
     rotation: float
-    scale: float
 
 class IncludeLayer(TypedDict, total=False):
     """Reusable component. Required: src."""

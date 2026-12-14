@@ -12,10 +12,10 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import * as THREE from 'three';
+import { fileURLToPath } from 'node:url';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
-const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_MOCAP_DIR = process.env.RUSTREN_MOCAP_DIR
   || path.join(REPO_ROOT, 'local-assets', 'mocap');
 
@@ -42,7 +42,7 @@ function inspectFbxFile(fullPath) {
   if (!clip) return { hasClip: false };
 
   const posTr = clip.tracks.find((t) => /Hips\.position$/i.test(t.name));
-  let travelCm = 0, loopDistCm = 0, minY = 0, maxY = 0;
+  let travelCm = 0, loopDistCm = 0, minY = 0, maxY = 0, spanX = 0, spanZ = 0;
   if (posTr && posTr.values.length >= 6) {
     const v = posTr.values;
     const n = v.length / 3;
@@ -51,21 +51,33 @@ function inspectFbxFile(fullPath) {
     const dz = v[(n - 1) * 3 + 2] - v[2];
     travelCm = Math.hypot(dx, dz);
     loopDistCm = Math.hypot(dx, dy, dz);
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     minY = Infinity;
     maxY = -Infinity;
-    for (let i = 1; i < v.length; i += 3) {
-      if (v[i] < minY) minY = v[i];
-      if (v[i] > maxY) maxY = v[i];
+    for (let i = 0; i < v.length; i += 3) {
+      if (v[i] < minX) minX = v[i];
+      if (v[i] > maxX) maxX = v[i];
+      if (v[i + 1] < minY) minY = v[i + 1];
+      if (v[i + 1] > maxY) maxY = v[i + 1];
+      if (v[i + 2] < minZ) minZ = v[i + 2];
+      if (v[i + 2] > maxZ) maxZ = v[i + 2];
     }
+    spanX = maxX - minX;
+    spanZ = maxZ - minZ;
   }
+  const flags = [];
+  if (minY > 0 && minY < 65) flags.push('CROUCH/LOW');
+  if (spanX > 65 || spanZ > 65) flags.push(`WANDER(${Math.round(spanX)}x${Math.round(spanZ)}cm)`);
   const kind = travelCm > 20 ? `ROOT_MOTION(${Math.round(travelCm)}cm)` : (loopDistCm < 5 ? 'SEAMLESS_LOOP' : 'ONE_SHOT');
   return {
     hasClip: true,
     duration: Number(clip.duration.toFixed(3)),
     tracks: clip.tracks.length,
     hipsY: [Math.round(minY), Math.round(maxY)],
+    spanXZ: [Math.round(spanX), Math.round(spanZ)],
     travelCm: Math.round(travelCm),
     kind,
+    flags,
   };
 }
 
@@ -122,7 +134,8 @@ if (cmd === 'stats') {
     const kb = Math.round(fs.statSync(full).size / 1024);
     if (inspect) {
       const meta = inspectFbxFile(full);
-      console.log(`  /mocap/${f.padEnd(44)} ${String(kb).padStart(4)}KB  dur=${String(meta.duration).padStart(5)}s  hipsY=${meta.hipsY?.join('..').padStart(7)}  ${meta.kind}`);
+      const warn = meta.flags?.length ? `  [${meta.flags.join(', ')}]` : '';
+      console.log(`  /mocap/${f.padEnd(44)} ${String(kb).padStart(4)}KB  dur=${String(meta.duration).padStart(5)}s  hipsY=${meta.hipsY?.join('..').padStart(7)}  ${meta.kind}${warn}`);
     } else {
       console.log(`  /mocap/${f.padEnd(44)} ${String(kb).padStart(4)}KB  (${cleanLabel(f)})`);
     }

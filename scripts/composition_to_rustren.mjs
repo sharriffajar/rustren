@@ -20,10 +20,11 @@ function normalizeColor(c) {
   if (c.startsWith('#')) return c;
   const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
   if (m) {
-    const r = Number(m[1]).toString(16).padStart(2, '0');
-    const g = Number(m[2]).toString(16).padStart(2, '0');
-    const b = Number(m[3]).toString(16).padStart(2, '0');
-    const a = m[4] !== undefined ? Math.round(Number(m[4]) * 255).toString(16).padStart(2, '0') : 'ff';
+    const clamp255 = (n) => Math.max(0, Math.min(255, Math.round(Number(n))));
+    const r = clamp255(m[1]).toString(16).padStart(2, '0');
+    const g = clamp255(m[2]).toString(16).padStart(2, '0');
+    const b = clamp255(m[3]).toString(16).padStart(2, '0');
+    const a = m[4] !== undefined ? clamp255(Number(m[4]) * 255).toString(16).padStart(2, '0') : 'ff';
     return `#${r}${g}${b}${a}`;
   }
   return null;
@@ -31,8 +32,8 @@ function normalizeColor(c) {
 
 function mapEasing(e) {
   if (!e) return 'linear';
-  if (e.includes('Expo') || e.includes('Out')) return 'ease_out';
   if (e.includes('InOut')) return 'ease_in_out';
+  if (e.includes('Expo') || e.includes('Out')) return 'ease_out';
   if (e.includes('In')) return 'ease_in';
   return 'linear';
 }
@@ -86,7 +87,7 @@ function convertNode(node, seqFromFrame, seqEndSec, parentW = width, parentH = h
   const anims = convertAnims(node.animations, seqFromFrame);
 
   if (node.type === 'grid') {
-    const cell = st.cellSize || 72;
+    const cell = Math.max(1, Number(st.cellSize) || 72);
     const stroke = normalizeColor(st.strokeColor) || '#172033';
     let lines = '';
     for (let gx = 0; gx <= width; gx += cell) lines += `<line x1="${gx}" y1="0" x2="${gx}" y2="${height}" stroke="${stroke}" stroke-width="${st.strokeWidth || 1}"/>`;

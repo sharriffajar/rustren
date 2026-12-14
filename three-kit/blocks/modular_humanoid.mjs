@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { clamp01 } from './_utils.mjs';
 
 const HYBRID_DELTA_BONES = new Set([
   'Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head',
@@ -75,7 +76,6 @@ const AXIS_X = new THREE.Vector3(1, 0, 0); // Character's LEFT (+X when facing +
 const AXIS_Y = new THREE.Vector3(0, 1, 0); // Character's UP   (+Y)
 const AXIS_Z = new THREE.Vector3(0, 0, 1); // Character's FWD  (+Z)
 
-const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const lerp = (a, b, u) => a + (b - a) * u;
 
 function repairRestSkeletonFromBindInverses(root) {
@@ -354,6 +354,11 @@ export async function loadModularHumanoid(url, {
         } else {
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           mats.forEach((m) => {
+            if (m.isShaderMaterial && m.uniforms?.uColor?.value?.set) {
+              m.uniforms.uColor.value.set(val);
+              return;
+            }
+            if (!m.color) return;
             m.map = null;
             m.emissiveMap = null;
             if (m.emissive) m.emissive.setHex(0x000000);
@@ -410,7 +415,20 @@ export async function loadModularHumanoid(url, {
       lockUpright,
     };
     attachedProps.push(entry);
+    syncAttachedProps();
     return anchor;
+  }
+
+  function detachProp(anchorOrObj) {
+    const idx = attachedProps.findIndex(
+      (e) => e.anchor === anchorOrObj || e.anchor.children.includes(anchorOrObj)
+    );
+    if (idx >= 0) {
+      const [removed] = attachedProps.splice(idx, 1);
+      if (removed.anchor.parent) removed.anchor.parent.remove(removed.anchor);
+      return true;
+    }
+    return false;
   }
 
   const tmpBonePos = new THREE.Vector3();
@@ -775,10 +793,10 @@ export async function loadModularHumanoid(url, {
     }
 
     // Subtle deterministic natural eye blink (~every 3.4s)
-    if (blink && parts.eyes) {
+    if (parts.eyes) {
       const bCycle = ((t + phaseOffset * 0.7) % 3.4 + 3.4) % 3.4;
-      const eyeVis = !(bCycle > 3.26 && bCycle < 3.36);
-      parts.eyes.forEach((m) => { m.visible = eyeVis; });
+      const eyeVis = blink ? !(bCycle > 3.26 && bCycle < 3.36) : true;
+      parts.eyes.forEach((m) => { if (!m.userData.__face2dHidden) m.visible = eyeVis; });
     }
 
     syncAttachedProps();
@@ -943,7 +961,7 @@ export async function loadModularHumanoid(url, {
             rx = hipsRestPosRoot.x + (vSrc.x - srcHipsRestPos.x) * scaleRatio;
             rz = hipsRestPosRoot.z + (vSrc.z - srcHipsRestPos.z) * scaleRatio;
           }
-          const ry = vSrc.y * scaleRatio + groundOffset;
+          const ry = vSrc.y * scaleRatio;
           vRoot.set(rx, ry, rz).applyMatrix4(hipsParentInvMat);
           outVals[k * 3] = vRoot.x;
           outVals[k * 3 + 1] = vRoot.y;
@@ -967,19 +985,14 @@ export async function loadModularHumanoid(url, {
       floorShiftY: 0,
     };
 
-    // Single per-clip floor calibration: find lowest shoe sole height across the whole cycle
-    // so planted feet kiss y = 0.000 exactly while mid-air flight stays untouched!
+    // Single per-clip floor calibration measured in root-local meters (immune to parent transforms!),
+    // followed by explicit user `groundOffset` so autoFloor never cancels groundOffset.
+    let totalShiftY = groundOffset;
     if (autoFloor && hipsBone && Object.keys(footRestClearance).length > 0) {
-      const savedPos = root.position.clone();
-      const savedRot = root.rotation.clone();
-      const savedScale = root.scale.clone();
-      root.position.set(0, 0, 0);
-      root.rotation.set(0, 0, 0);
-      root.scale.setScalar(1);
-
       let minSoleY = Infinity;
       const sampleCount = 32;
       const wp = new THREE.Vector3();
+      const invRootMat = new THREE.Matrix4();
       for (let s = 0; s <= sampleCount; s++) {
         const st = (s / sampleCount) * duration;
         resetAllBones();
@@ -990,8 +1003,9 @@ export async function loadModularHumanoid(url, {
           else et.bone.position.set(v[0], v[1], v[2]);
         }
         root.updateMatrixWorld(true);
+        invRootMat.copy(root.matrixWorld).invert();
         for (const [fn, clearance] of Object.entries(footRestClearance)) {
-          bones[fn].getWorldPosition(wp);
+          bones[fn].getWorldPosition(wp).applyMatrix4(invRootMat);
           const soleY = wp.y - clearance;
           if (soleY < minSoleY) minSoleY = soleY;
         }
@@ -999,28 +1013,26 @@ export async function loadModularHumanoid(url, {
 
       if (Number.isFinite(minSoleY) && Math.abs(minSoleY) < 0.35) {
         entry.floorShiftY = -minSoleY;
-        // Bake constant floor shift straight into Hips position track!
-        const hipsTrack = evaluatedTracks.find((et) => et.cleanName === 'Hips' && et.prop === 'position');
-        if (hipsTrack) {
-          // Exact world->local delta vector via two-point transform
-          const p0 = new THREE.Vector3(0, 0, 0).applyMatrix4(hipsParentInvMat);
-          const p1 = new THREE.Vector3(0, entry.floorShiftY, 0).applyMatrix4(hipsParentInvMat);
-          const shiftLocal = new THREE.Vector3().subVectors(p1, p0);
-          const vals = hipsTrack.track.values;
-          for (let k = 0; k < vals.length; k += 3) {
-            vals[k] += shiftLocal.x;
-            vals[k + 1] += shiftLocal.y;
-            vals[k + 2] += shiftLocal.z;
-          }
-          hipsTrack.interpolant = hipsTrack.track.createInterpolant();
-        }
+        totalShiftY += entry.floorShiftY;
       }
-
-      root.position.copy(savedPos);
-      root.rotation.copy(savedRot);
-      root.scale.copy(savedScale);
-      root.updateMatrixWorld(true);
       resetAllBones();
+      root.updateMatrixWorld(true);
+    }
+
+    if (Math.abs(totalShiftY) > 1e-6) {
+      const hipsTrack = evaluatedTracks.find((et) => et.cleanName === 'Hips' && et.prop === 'position');
+      if (hipsTrack) {
+        const p0 = new THREE.Vector3(0, 0, 0).applyMatrix4(hipsParentInvMat);
+        const p1 = new THREE.Vector3(0, totalShiftY, 0).applyMatrix4(hipsParentInvMat);
+        const shiftLocal = new THREE.Vector3().subVectors(p1, p0);
+        const vals = hipsTrack.track.values;
+        for (let k = 0; k < vals.length; k += 3) {
+          vals[k] += shiftLocal.x;
+          vals[k + 1] += shiftLocal.y;
+          vals[k + 2] += shiftLocal.z;
+        }
+        hipsTrack.interpolant = hipsTrack.track.createInterpolant();
+      }
     }
 
     clips[clipName] = entry;
@@ -1109,10 +1121,10 @@ export async function loadModularHumanoid(url, {
       rot('Head', AXIS_X, headPitch);
     }
 
-    if (blink && parts.eyes) {
+    if (parts.eyes) {
       const bCycle = ((t + phaseOffset * 0.7) % 3.4 + 3.4) % 3.4;
-      const eyeVis = !(bCycle > 3.26 && bCycle < 3.36);
-      parts.eyes.forEach((m) => { m.visible = eyeVis; });
+      const eyeVis = blink ? !(bCycle > 3.26 && bCycle < 3.36) : true;
+      parts.eyes.forEach((m) => { if (!m.userData.__face2dHidden) m.visible = eyeVis; });
     }
 
     syncAttachedProps();
@@ -1171,13 +1183,25 @@ export async function loadModularHumanoid(url, {
       rot('Head', AXIS_X, headPitch);
     }
 
-    if (blink && parts.eyes) {
+    if (parts.eyes) {
       const bCycle = ((tA) % 3.4 + 3.4) % 3.4;
-      const eyeVis = !(bCycle > 3.26 && bCycle < 3.36);
-      parts.eyes.forEach((m) => { m.visible = eyeVis; });
+      const eyeVis = blink ? !(bCycle > 3.26 && bCycle < 3.36) : true;
+      parts.eyes.forEach((m) => { if (!m.userData.__face2dHidden) m.visible = eyeVis; });
     }
 
     syncAttachedProps();
+  }
+
+  function dispose() {
+    attachedProps.length = 0;
+    if (root.parent) root.parent.remove(root);
+    root.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) m.dispose();
+      }
+    });
   }
 
   if (outfit) setOutfit(outfit);
@@ -1192,11 +1216,13 @@ export async function loadModularHumanoid(url, {
     resetPose: resetAllBones,
     setOutfit,
     attachProp,
+    detachProp,
     setPose,
     retargetClip,
     loadClip,
     loadClips,
     setClipPose,
     blendClips,
+    dispose,
   };
 }

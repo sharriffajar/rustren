@@ -71,5 +71,10 @@ export function createCelPalette({
     addEdges,
     addHull,
     box,
+    dispose() {
+      gradientMap.dispose();
+      inkLineMat.dispose();
+      inkHullMat.dispose();
+    },
   };
 }

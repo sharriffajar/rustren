@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { gsap } from 'gsap';
+import { clamp01, seekMixerStateless } from './blocks/_utils.mjs';
 
 // Disable real-time lag smoothing; director drives GSAP strictly via totalTime(t, true).
 gsap.ticker.lagSmoothing(0);
@@ -16,8 +17,6 @@ const v3 = (a, fallback = [0, 0, 0]) => {
   const src = Array.isArray(a) ? a : fallback;
   return new THREE.Vector3(src[0] ?? 0, src[1] ?? 0, src[2] ?? 0);
 };
-
-const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
 function makeCurve(points) {
   return new THREE.CatmullRomCurve3(points.map(p => v3(p)), false, 'catmullrom', 0.5);
@@ -220,9 +219,16 @@ export function createDirector(camera, opts = {}) {
     return api;
   }
 
+  let hasSeeked = false;
+
   /** O(1) deterministic seek to elapsed time `t` (seconds). Safe for any worker chunk. */
   function seek(t) {
     const sec = Math.max(0, Number(t) || 0);
+    if (!hasSeeked) {
+      hasSeeked = true;
+      // GSAP skips totalTime(0) when timeline starts at 0; nudge once so fromTo(..., 0) renders frame 0 identically!
+      if (sec === 0) tl.totalTime(1e-6, true);
+    }
     tl.totalTime(sec, true);
 
     if (cameraBeats.length > 0) {
@@ -247,7 +253,7 @@ export function createDirector(camera, opts = {}) {
       if (m.loopDuration && m.loopDuration > 0) {
         lt = lt % m.loopDuration;
       }
-      m.mixer.setTime(lt);
+      seekMixerStateless(m.mixer, lt);
     }
 
     for (const fn of blocks) {

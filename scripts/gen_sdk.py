@@ -24,33 +24,6 @@ SCHEMA = ROOT / "schema.json"
 TS_OUT = ROOT / "sdk" / "typescript" / "rustren.d.ts"
 PY_OUT = ROOT / "sdk" / "python" / "rustren_types.py"
 
-# Contract-level names rather than layer/schema names.
-RENAMES = {
-    "BaseLayer": "BaseLayer",
-    "Layer": "Layer",
-    "ContainerLayer": "ContainerLayer",
-    "RectLayer": "RectLayer",
-    "CircleLayer": "CircleLayer",
-    "TextLayer": "TextLayer",
-    "SvgLayer": "SvgLayer",
-    "ImageLayer": "ImageLayer",
-    "VideoLayer": "VideoLayer",
-    "ThreeLayer": "ThreeLayer",
-    "WaveformLayer": "WaveformLayer",
-    "LottieLayer": "LottieLayer",
-    "ParticlesLayer": "ParticlesLayer",
-    "Mesh3dLayer": "Mesh3dLayer",
-    "IncludeLayer": "IncludeLayer",
-    "Animation": "Animation",
-    "LinearGradient": "LinearGradient",
-    "Layout": "Layout",
-    "Shadow": "Shadow",
-    "TextSpan": "TextSpan",
-    "SpringConfig": "SpringConfig",
-    "Echo": "Echo",
-    "HexColor": "HexColor",
-}
-
 # Open objects the schema leaves untyped; these keep a hand-written shape.
 OPEN_OBJECTS = {
     ("TextLayer", "dynamic"): "DynamicText",
@@ -149,9 +122,6 @@ def ts_type(schema: dict, owner: str, key: str) -> str:
             return f"({inner})[]"
         return f"{inner}[]"
     if kind == "object":
-        # Intentionally open object without a matching $def (e.g. text outline).
-        if "properties" in schema:
-            return "Record<string, unknown>"
         return "Record<string, unknown>"
     if kind == "integer" or kind == "number":
         return "number"
@@ -179,7 +149,13 @@ def py_type(schema: dict, owner: str, key: str) -> str:
         value = schema["const"]
         if isinstance(value, str):
             return py_str_literal([value])
-        return "bool" if isinstance(value, bool) else py_type(schema, owner, key)
+        if isinstance(value, bool):
+            return "bool"
+        if isinstance(value, int):
+            return "int"
+        if isinstance(value, float):
+            return "float"
+        return "Any"
     if is_union_of_literals(schema):
         return py_str_literal(schema["enum"])
     if "oneOf" in schema:
@@ -198,14 +174,6 @@ def py_type(schema: dict, owner: str, key: str) -> str:
     if kind == "number":
         return "float"
     return "str"
-
-
-PY_KEYWORDS = {"from", "global", "lambda", "class", "def", "import", "in", "is", "not", "or", "and"}
-
-
-def py_field(key: str) -> str:
-    """Field name as it appears in a class-body annotation."""
-    return key + "_" if keyword.iskeyword(key) else key
 
 
 def typed_dict(
@@ -403,8 +371,7 @@ def emit_ts(schema: dict) -> str:
 
     out.append("export interface CompositionProfile {")
     for key, prop in schema["properties"]["profiles"]["additionalProperties"]["properties"].items():
-        optional = "" if key in () else "?"
-        out.append(f"  {key}{optional}: {ts_type(prop, 'profile', key)};")
+        out.append(f"  {key}?: {ts_type(prop, 'profile', key)};")
     out.append("}\n")
 
     audio = schema["properties"]["audio"]["items"]

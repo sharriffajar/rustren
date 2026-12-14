@@ -206,8 +206,8 @@ pub(super) fn render_animated_text(
             let xform = place
                 .post_concat(scale_t)
                 .post_concat(Transform::from_translate(-ox, -oy))
-                .post_concat(text_xform)
                 .post_concat(Transform::from_translate(base_x + off_x, base_y + off_y))
+                .post_concat(text_xform)
                 .post_concat(parent_transform);
             let paint = PixmapPaint {
                 opacity: unit_op,

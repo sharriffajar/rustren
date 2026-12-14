@@ -443,7 +443,7 @@ fn parse_layer_element(
             focal_y: attr_f32(elem, &["focal-y", "focal_y"]).unwrap_or(0.5),
             luma_key: attr_f32(elem, &["luma-key", "luma_key"]),
             volume: get_attr_f32(elem, "volume").unwrap_or(1.0),
-            muted: get_attr_str(elem, "muted").is_some(),
+            muted: attr_bool(elem, &["muted"]),
             opacity, rotation, scale,
         },
         "three" => LayerKind::Three {
@@ -477,7 +477,7 @@ fn parse_layer_element(
             width: get_attr_f32(elem, "width"),
             height: get_attr_f32(elem, "height"),
             src: attr_src_or_inline_svg(elem),
-            loop_animation: get_attr_str(elem, "loop").is_some(),
+            loop_animation: attr_bool(elem, &["loop", "loop-animation", "loop_animation"]),
             speed: get_attr_f32(elem, "speed").unwrap_or(1.0),
             progress: get_attr_f32(elem, "progress"),
             color_overrides: attr_str(elem, &["color-overrides", "color_overrides"])
@@ -544,7 +544,7 @@ fn parse_layer_element(
                 x, y, width, height, layout, background, gradient, border_color, border_width,
                 radius: attr_f32(elem, &["radius", "border-radius"]).unwrap_or(0.0),
                 opacity, rotation, scale,
-                clip: get_attr_str(elem, "clip").is_some()
+                clip: attr_bool(elem, &["clip"])
                     || get_attr_str(elem, "overflow").as_deref() == Some("hidden"),
                 clip_feather: get_attr_f32(elem, "clip-feather").unwrap_or(0.0),
                 cascade_opacity: attr_bool(elem, &["cascade-opacity", "cascade_opacity"]),

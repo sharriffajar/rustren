@@ -37,7 +37,7 @@ pub(in crate::renderer) fn apply_wave_warp(
 
     #[inline(always)]
     fn sample_1d_params(f: f32, limit: usize) -> Option<(usize, usize, u32, u32)> {
-        if f < 0.0 || f >= limit as f32 {
+        if !(f >= 0.0 && f < limit as f32) {
             return None;
         }
         let i0 = f as usize;

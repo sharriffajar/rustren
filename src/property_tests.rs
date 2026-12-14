@@ -3460,3 +3460,722 @@ fn prop_three_cache_hash_detects_sidecars_and_ignores_scene_html() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ============================================================================
+// 20. Delusional-Goal Audit: Rust P0/P1 Invariant & Counterexample Lockdowns
+// ============================================================================
+
+#[test]
+fn prop_three_nested_local_series_lookup_and_inspect() {
+    use crate::assets::{VideoAsset, three_video_store_key};
+
+    // Build an in-memory red 320x240 VideoAsset so we verify lookup, rendering, AND inspect without Chromium.
+    let make_dummy_video = |w: u32, h: u32| -> VideoAsset {
+        let mut frame = vec![0u8; (w * h * 4) as usize];
+        for px in frame.chunks_exact_mut(4) {
+            px.copy_from_slice(&[255, 0, 0, 255]);
+        }
+        VideoAsset::from_frames(w, h, 30.0, false, vec![frame], std::path::PathBuf::from("dummy.mp4"))
+    };
+
+    for timeline_mode in ["local", "series"] {
+        let scene: Scene = serde_json::from_value(json!({
+            "canvas": { "width": 640, "height": 480, "fps": 30, "duration_secs": 10.0, "background": "#000000" },
+            "layers": [{
+                "type": "container",
+                "x": 20, "y": 30, "width": 320, "height": 240,
+                "timeline": timeline_mode,
+                "start_sec": 1.0,
+                "end_sec": 4.0,
+                "children": [{
+                    "type": "three",
+                    "src": "stage.html",
+                    "position": "absolute",
+                    "x": 0, "y": 0, "width": 320, "height": 240,
+                    "duration_secs": 3.0
+                }]
+            }]
+        }))
+        .unwrap();
+
+        let child = match &scene.layers[0].kind {
+            LayerKind::Container { children, .. } => &children[0],
+            other => panic!("expected container, got {other:?}"),
+        };
+        let store_key = three_video_store_key(
+            "stage.html",
+            child,
+            scene.canvas.duration_secs,
+            Some(320.0),
+            Some(240.0),
+            false,
+        );
+        let mut assets = empty_assets();
+        assets.videos.insert(store_key, make_dummy_video(320, 240));
+
+        // Direct lookup with narrowed container local duration (3.0 vs canvas 10.0) MUST hit.
+        let found = assets.get_three_video("stage.html", child, 3.0, Some(320.0), Some(240.0), false);
+        assert!(
+            found.is_some(),
+            "timeline={timeline_mode}: AssetStore::get_three_video missed nested <three> under narrowed local duration"
+        );
+
+        // Rendering at t=2.0 MUST produce actual non-background red pixels from the nested <three>!
+        let buf = render_frame_at_time(&scene, &assets, 2.0).unwrap();
+        assert_eq!(
+            px_at(&buf, 640, 100, 100),
+            [255, 0, 0, 255],
+            "timeline={timeline_mode}: nested <three> rendered blank instead of video frame"
+        );
+
+        // inspect_layout_at_time must also resolve the nested <three> with non-zero dimensions.
+        let layers = inspect_layout_at_time(&scene, &assets, 2.0).unwrap();
+        let three_box = layers[0]
+            .children
+            .iter()
+            .find(|l| l.layer_type == "three")
+            .unwrap_or_else(|| panic!("timeline={timeline_mode}: inspect missing nested <three> layer"));
+        assert!(
+            (three_box.w - 320.0).abs() < 1.0 && (three_box.h - 240.0).abs() < 1.0,
+            "timeline={timeline_mode}: unexpected <three> inspect dims ({}, {})",
+            three_box.w,
+            three_box.h
+        );
+    }
+}
+
+#[test]
+fn prop_evict_images_respects_stagger_and_series_timelines() {
+    const SEED: u64 = 0xE71C_7001_0020;
+    let mut rng = SeededRng::new(SEED);
+
+    let dummy_img = || image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]));
+
+    for trial in 0..80 {
+        let stagger = rng.range_f32(0.5, 2.0);
+        let c1_start = rng.range_f32(0.0, 1.0);
+        let c1_dur = rng.range_f32(1.0, 2.5);
+        let c2_dur = rng.range_f32(1.0, 2.5);
+        let overlap = rng.range_f32(0.0, 0.4);
+
+        // Series timing:
+        // child0: [c1_start, c1_start + c1_dur]
+        // child1: [c1_start + c1_dur - overlap, c1_start + c1_dur - overlap + c2_dur]
+        let c0_end = c1_start + c1_dur;
+        let c1_end = (c0_end - overlap).max(0.0) + c2_dur;
+        // Staggered global container child[2] starts at 2*stagger and runs for 1.5s => end = 2*stagger + 1.5
+        let stag_end = 2.0 * stagger + 1.5;
+
+        let scene: Scene = serde_json::from_value(json!({
+            "canvas": { "width": 128, "height": 128, "fps": 30, "duration_secs": 30.0 },
+            "layers": [
+                {
+                    "type": "container",
+                    "timeline": "series",
+                    "start_sec": 0.0,
+                    "width": 128, "height": 128,
+                    "children": [
+                        { "type": "image", "src": "s0.png", "start_sec": c1_start, "duration_secs": c1_dur, "width": 32, "height": 32 },
+                        { "type": "image", "src": "s1.png", "overlap_secs": overlap, "duration_secs": c2_dur, "width": 32, "height": 32 }
+                    ]
+                },
+                {
+                    "type": "container",
+                    "timeline": "global",
+                    "stagger_secs": stagger,
+                    "width": 128, "height": 128,
+                    "children": [
+                        { "type": "rect", "width": 8, "height": 8, "color": "#FFFFFF", "end_sec": 0.5 },
+                        { "type": "rect", "width": 8, "height": 8, "color": "#FFFFFF", "end_sec": 0.5 },
+                        { "type": "image", "src": "stag.png", "start_sec": 0.0, "end_sec": 1.5, "width": 32, "height": 32 }
+                    ]
+                }
+            ]
+        }))
+        .unwrap();
+
+        let mut assets = empty_assets();
+        assets.images.insert("s0.png".into(), dummy_img());
+        assets.images.insert("s1.png".into(), dummy_img());
+        assets.images.insert("stag.png".into(), dummy_img());
+
+        // Before any image's effective end: none of them may be evicted.
+        let safe_t = (c0_end.min(c1_end).min(stag_end) - 0.1).max(0.01);
+        let dropped = assets.evict_images_before(&scene, safe_t);
+        assert_eq!(
+            dropped, 0,
+            "seed={SEED:#x} trial={trial}: prematurely evicted active images at t={safe_t} (c0_end={c0_end}, c1_end={c1_end}, stag_end={stag_end})"
+        );
+        assert!(assets.images.contains_key("s0.png"));
+        assert!(assets.images.contains_key("s1.png"));
+        assert!(assets.images.contains_key("stag.png"));
+
+        // Strictly past s1.png and stag.png ends: all 3 MUST be evicted.
+        let past_all = c0_end.max(c1_end).max(stag_end) + 0.25;
+        let dropped_all = assets.evict_images_before(&scene, past_all);
+        assert_eq!(
+            dropped_all, 3,
+            "seed={SEED:#x} trial={trial}: failed to evict expired images at t={past_all}"
+        );
+        assert!(assets.images.is_empty());
+    }
+}
+
+#[test]
+fn prop_series_timeline_child_with_start_sec_renders_pixels() {
+    let assets = empty_assets();
+    let bg = [0u8, 0, 0, 255];
+
+    let scene: Scene = serde_json::from_value(json!({
+        "canvas": { "width": 64, "height": 64, "fps": 30, "duration_secs": 6.0, "background": "#000000" },
+        "layers": [{
+            "type": "container",
+            "timeline": "series",
+            "x": 0, "y": 0, "width": 64, "height": 64,
+            "children": [
+                {
+                    "type": "rect",
+                    "position": "absolute",
+                    "x": 8, "y": 8, "width": 20, "height": 20,
+                    "color": "#FF0000",
+                    "start_sec": 1.0,
+                    "duration_secs": 1.5
+                },
+                {
+                    "type": "rect",
+                    "position": "absolute",
+                    "x": 36, "y": 36, "width": 20, "height": 20,
+                    "color": "#00FF00",
+                    "start_sec": 0.5,
+                    "duration_secs": 1.5
+                }
+            ]
+        }]
+    }))
+    .unwrap();
+
+    // Child 0 active in [1.0, 2.5]: visible at t=1.5, hidden at t=0.2 and t=3.5.
+    let buf_before = render_frame_at_time(&scene, &assets, 0.2).unwrap();
+    assert_eq!(px_at(&buf_before, 64, 16, 16), bg);
+    let buf_c0 = render_frame_at_time(&scene, &assets, 1.5).unwrap();
+    assert_eq!(
+        px_at(&buf_c0, 64, 16, 16),
+        [255, 0, 0, 255],
+        "TimelineMode::Series child 0 with start_sec > 0 must render inside its active series window"
+    );
+    // Child 1 starts at 2.5 + 0.5 = 3.0 and ends at 4.5.
+    let buf_c1 = render_frame_at_time(&scene, &assets, 3.5).unwrap();
+    assert_eq!(
+        px_at(&buf_c1, 64, 44, 44),
+        [0, 255, 0, 255],
+        "TimelineMode::Series child 1 with start_sec > 0 must render inside its active series window"
+    );
+    assert_eq!(px_at(&buf_c1, 64, 16, 16), bg);
+}
+
+#[test]
+fn prop_html_circle_r_bool_attrs_svg_scale_and_json_include_traversal() {
+    use crate::compilers::json::parse_json_scene_with_base;
+
+    // 1. HTML `<circle><animate property="r" .../></circle>` maps to AnimProperty::R & actually grows circle.
+    let html_r = r##"
+        <scene width="120" height="120" fps="30" duration="1.0" background="#000000">
+          <circle cx="60" cy="60" r="10" color="#00FF00">
+            <animate property="r" from="10" to="45" start="0" end="1.0" />
+          </circle>
+        </scene>
+    "##;
+    let scene_r = parse_html_scene(html_r).unwrap();
+    assert_eq!(scene_r.layers[0].animations[0].property, AnimProperty::R);
+    let assets = empty_assets();
+    let b0 = render_frame_at_time(&scene_r, &assets, 0.0).unwrap();
+    let b1 = render_frame_at_time(&scene_r, &assets, 1.0).unwrap();
+    assert_eq!(px_at(&b0, 120, 95, 60), [0, 0, 0, 255]);
+    assert_eq!(px_at(&b1, 120, 95, 60), [0, 255, 0, 255]);
+
+    // 2. HTML boolean attrs parse `"false"` / `"0"` as false (not truthy non-empty string).
+    let html_bools = r##"
+        <scene width="320" height="240" fps="30" duration="2.0">
+          <container x="0" y="0" width="200" height="200" clip="false">
+            <video src="v.mp4" width="100" height="100" muted="false" />
+            <lottie src="a.json" width="100" height="100" loop="false" />
+            <rect width="40" height="40" color="#FFFFFF">
+              <animate property="x" from="0" to="50" start="0" end="1" yoyo="false" />
+            </rect>
+          </container>
+        </scene>
+    "##;
+    let scene_b = parse_html_scene(html_bools).unwrap();
+    match &scene_b.layers[0].kind {
+        LayerKind::Container { clip, children, .. } => {
+            assert!(!clip, "clip=\"false\" must parse as false");
+            match &children[0].kind {
+                LayerKind::Video { muted, .. } => assert!(!muted, "muted=\"false\" must parse as false"),
+                other => panic!("expected Video, got {other:?}"),
+            }
+            match &children[1].kind {
+                LayerKind::Lottie { loop_animation, .. } => {
+                    assert!(!loop_animation, "loop=\"false\" must parse as false");
+                }
+                other => panic!("expected Lottie, got {other:?}"),
+            }
+            assert!(!children[2].animations[0].yoyo, "yoyo=\"false\" must parse as false");
+        }
+        other => panic!("expected Container, got {other:?}"),
+    }
+
+    // 3. `svg.scale` validates cleanly against unknown_fields AND preserves scale when split in HTML.
+    let svg_json = json!({
+        "canvas": { "width": 200, "height": 200, "fps": 30, "duration_secs": 1.0 },
+        "layers": [{
+            "type": "svg",
+            "src": "<svg viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>",
+            "width": 50, "height": 50, "scale": 2.0
+        }]
+    })
+    .to_string();
+    validate_no_unknown_fields(&svg_json).expect("svg.scale must be accepted by unknown_fields");
+
+    let html_split_svg = r##"
+        <scene width="200" height="200" fps="30" duration="1.0">
+          <svg x="10" y="10" width="100" height="100" scale="1.75" viewBox="0 0 100 100">
+            <rect width="20" height="20" fill="#FF0000">
+              <animate property="opacity" from="0" to="1" start="0" end="1" />
+            </rect>
+            <circle cx="50" cy="50" r="10" fill="#00FF00">
+              <animate property="opacity" from="0" to="1" start="0" end="1" />
+            </circle>
+          </svg>
+        </scene>
+    "##;
+    let split_scene = parse_html_scene(html_split_svg).unwrap();
+    assert_eq!(split_scene.layers.len(), 2, "animated inline <svg> should split into 2 layers");
+    for ch in &split_scene.layers {
+        match &ch.kind {
+            LayerKind::Svg { scale, .. } => {
+                assert!((scale - 1.75).abs() < 1e-5, "split SVG layer lost scale: {scale}");
+            }
+            other => panic!("expected split Svg layer, got {other:?}"),
+        }
+    }
+
+    // 4. JSON `include` rejects traversal (`..`) and absolute system paths.
+    let traversal_json = json!({
+        "canvas": { "width": 100, "height": 100, "fps": 30, "duration_secs": 1.0 },
+        "layers": [{ "type": "include", "src": "../Cargo.toml" }]
+    })
+    .to_string();
+    assert!(
+        parse_json_scene_with_base(
+            &traversal_json,
+            Some(Path::new("examples")),
+            Path::new("examples/scene.json")
+        )
+        .is_err(),
+        "JSON include must reject ../ path traversal"
+    );
+    let abs_json = json!({
+        "canvas": { "width": 100, "height": 100, "fps": 30, "duration_secs": 1.0 },
+        "layers": [{ "type": "include", "src": "/etc/passwd" }]
+    })
+    .to_string();
+    assert!(
+        parse_json_scene_with_base(
+            &abs_json,
+            Some(Path::new("examples")),
+            Path::new("examples/scene.json")
+        )
+        .is_err(),
+        "JSON include must reject absolute path escape"
+    );
+}
+
+#[test]
+fn prop_cache_isolation_radial_gradient_blur_scale_and_font_fingerprint() {
+    clear_render_caches();
+    let assets = empty_assets();
+
+    // 1. Text raster cache MUST distinguish radial gradient center (cx, cy).
+    let make_grad_text = |cx: f32| -> Scene {
+        serde_json::from_value(json!({
+            "canvas": { "width": 200, "height": 80, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
+            "layers": [{
+                "type": "text",
+                "x": 10, "y": 10,
+                "content": "MMMMMM",
+                "font_size": 48,
+                "color": "#FFFFFF",
+                "gradient": {
+                    "type": "radial",
+                    "cx": cx, "cy": 0.5, "r": 0.35,
+                    "stops": [
+                        { "offset": 0.0, "color": "#FF0000" },
+                        { "offset": 1.0, "color": "#0000FF" }
+                    ]
+                }
+            }]
+        }))
+        .unwrap()
+    };
+    let g_left = render_frame_at_time(&make_grad_text(0.05), &assets, 0.0).unwrap();
+    let g_right = render_frame_at_time(&make_grad_text(0.95), &assets, 0.0).unwrap();
+    assert_ne!(
+        g_left, g_right,
+        "text raster cache collided across distinct radial gradient cx values"
+    );
+
+    // 2. GLOBAL_BLUR_CACHE MUST distinguish scale_x / scale_y on the same static layer.
+    let make_blur_rect = |sx: f32| -> Scene {
+        serde_json::from_value(json!({
+            "canvas": { "width": 160, "height": 120, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
+            "layers": [{
+                "type": "rect",
+                "x": 40, "y": 40, "width": 30, "height": 30,
+                "color": "#FFFFFF",
+                "blur": 6.0,
+                "scale_x": sx
+            }]
+        }))
+        .unwrap()
+    };
+    let b_s1 = render_frame_at_time(&make_blur_rect(1.0), &assets, 0.0).unwrap();
+    let b_s2 = render_frame_at_time(&make_blur_rect(2.5), &assets, 0.0).unwrap();
+    assert_ne!(
+        b_s1, b_s2,
+        "GLOBAL_BLUR_CACHE collided across distinct scale_x values"
+    );
+
+    // 3. Equal-length AssetStore.fonts with different bytes must not panic or collide on cache clear.
+    let mut a_font_1 = empty_assets();
+    a_font_1.fonts.push(b"not-a-real-ttf-A".to_vec());
+    let mut a_font_2 = empty_assets();
+    a_font_2.fonts.push(b"not-a-real-ttf-B".to_vec());
+    let txt_scene: Scene = serde_json::from_value(json!({
+        "canvas": { "width": 96, "height": 48, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
+        "layers": [{ "type": "text", "x": 8, "y": 8, "content": "Hi", "font_size": 24, "color": "#FFFFFF" }]
+    }))
+    .unwrap();
+    assert!(render_frame_at_time(&txt_scene, &a_font_1, 0.0).is_ok());
+    assert!(render_frame_at_time(&txt_scene, &a_font_2, 0.0).is_ok());
+}
+
+#[test]
+fn prop_unsorted_animations_and_text_animator_pivot_transform() {
+    const SEED: u64 = 0xA014_5047_0024;
+    let mut rng = SeededRng::new(SEED);
+
+    // 1. Order-invariance of eval_property & eval_color_property for disjoint animations.
+    for trial in 0..150 {
+        let mut num_anims: Vec<Animation> = (0..4)
+            .map(|i| {
+                let start = (i as f32) * 1.5;
+                let end = start + 1.0;
+                let from = rng.range_f32(-100.0, 100.0);
+                let to = rng.range_f32(-100.0, 100.0);
+                serde_json::from_value(json!({
+                    "property": "x",
+                    "from": from, "to": to,
+                    "start_sec": start, "end_sec": end,
+                    "easing": "linear"
+                }))
+                .unwrap()
+            })
+            .collect();
+        let sorted_num = num_anims.clone();
+        // Fisher-Yates shuffle
+        for i in (1..num_anims.len()).rev() {
+            let j = rng.range_usize(0, i + 1);
+            num_anims.swap(i, j);
+        }
+
+        let mut col_anims: Vec<Animation> = (0..3)
+            .map(|i| {
+                let start = (i as f32) * 2.0;
+                let end = start + 1.2;
+                let from = rng.hex6();
+                let to = rng.hex6();
+                serde_json::from_value(json!({
+                    "property": "color",
+                    "from": from, "to": to,
+                    "start_sec": start, "end_sec": end
+                }))
+                .unwrap()
+            })
+            .collect();
+        let sorted_col = col_anims.clone();
+        for i in (1..col_anims.len()).rev() {
+            let j = rng.range_usize(0, i + 1);
+            col_anims.swap(i, j);
+        }
+
+        for sample in 0..10 {
+            let t = rng.range_f32(-0.5, 7.0);
+            let v_sorted = eval_property(&sorted_num, AnimProperty::X, 42.0, t);
+            let v_shuf = eval_property(&num_anims, AnimProperty::X, 42.0, t);
+            assert!(
+                (v_sorted - v_shuf).abs() < 1e-4,
+                "seed={SEED:#x} trial={trial} sample={sample} t={t}: unsorted eval_property diverged ({v_shuf} vs {v_sorted})"
+            );
+            let c_sorted = eval_color_property(&sorted_col, AnimProperty::Color, t, Some("#112233"));
+            let c_shuf = eval_color_property(&col_anims, AnimProperty::Color, t, Some("#112233"));
+            assert_eq!(
+                c_sorted, c_shuf,
+                "seed={SEED:#x} trial={trial} sample={sample} t={t}: unsorted eval_color_property diverged"
+            );
+        }
+    }
+
+    // 2. text_animator with x=200, scale_x=2.0, pivot_x=0.5 must stay centered around x=200 (not shifted off-screen).
+    let assets = empty_assets();
+    let bg = [0u8, 0, 0, 255];
+    let anim_scene: Scene = serde_json::from_value(json!({
+        "canvas": { "width": 400, "height": 160, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
+        "layers": [{
+            "type": "text",
+            "x": 200, "y": 60,
+            "anchor": "center",
+            "content": "ABC",
+            "font_size": 36,
+            "color": "#FFFFFF",
+            "scale_x": 2.0,
+            "pivot_x": 0.5,
+            "pivot_y": 0.5,
+            "text_animator": {
+                "mode": "char",
+                "start_sec": 0.0,
+                "stagger_secs": 0.0,
+                "duration_secs": 0.01,
+                "opacity_from": 1.0,
+                "scale_from": 1.0
+            }
+        }]
+    }))
+    .unwrap();
+    let buf = render_frame_at_time(&anim_scene, &assets, 0.5).unwrap();
+    let (x0, _, x1, _, cnt) = non_bg_bbox(&buf, 400, 160, bg)
+        .expect("text_animator with scale_x=2.0 at x=200 must render visible pixels");
+    let center_x = (x0 + x1) as f32 * 0.5;
+    assert!(
+        cnt > 200 && (center_x - 200.0).abs() < 45.0,
+        "text_animator glyph center drifted far from x=200: bbox=[{x0}..{x1}], center={center_x}, cnt={cnt}"
+    );
+}
+
+#[test]
+fn prop_utf8_safe_hex_warp_nan_and_self_closing_svg_lint() {
+    use crate::source_map::scan_tags;
+
+    let assets = empty_assets();
+
+    // 1. Non-ASCII hex color on relight + shorthand #FFF must never panic.
+    let res = std::panic::catch_unwind(|| {
+        let mut a = empty_assets();
+        a.images.insert(
+            "px.png".into(),
+            image::RgbaImage::from_pixel(16, 16, image::Rgba([200, 180, 160, 255])),
+        );
+        for bad_col in ["🔴🔴🔴", "#€€", "#FFF", "#f0a", ""] {
+            let scene: Scene = serde_json::from_value(json!({
+                "canvas": { "width": 32, "height": 32, "fps": 30, "duration_secs": 1.0 },
+                "layers": [{
+                    "type": "image",
+                    "src": "px.png",
+                    "x": 0, "y": 0, "width": 16, "height": 16,
+                    "relight": {
+                        "light_x": 0.5, "light_y": 0.5, "light_z": 0.5,
+                        "intensity": 1.0,
+                        "color": bad_col
+                    }
+                }]
+            }))
+            .unwrap();
+            render_frame_at_time(&scene, &a, 0.0).unwrap();
+        }
+    });
+    assert!(res.is_ok(), "relight hex color parser panicked on non-ASCII or shorthand hex");
+
+    // 2. wave_warp with NaN / 0 / negative amplitude/wavelength never panics.
+    let mut scene_w: Scene = serde_json::from_value(json!({
+        "canvas": { "width": 32, "height": 32, "fps": 30, "duration_secs": 1.0 },
+        "layers": [{
+            "type": "rect",
+            "x": 4, "y": 4, "width": 20, "height": 20,
+            "color": "#FFFFFF",
+            "wave_warp": { "amplitude": 0.0, "wavelength": 0.0, "speed": 1.0 }
+        }]
+    }))
+    .unwrap();
+    if let Some(ref mut ww) = scene_w.layers[0].wave_warp {
+        ww.amplitude = f32::NAN;
+        ww.wavelength = f32::NAN;
+    }
+    assert!(render_frame_at_time(&scene_w, &assets, 0.5).is_ok());
+
+    // 3. Self-closing `<svg src="logo.svg"/>` does NOT poison HTML lint for subsequent layers.
+    let html_sc = r##"
+        <scene width="400" height="400" fps="30" duration="1.0">
+          <svg src="logo.svg" width="80" height="80" />
+          <rect x="10" y="10" width="80" height="80" border_width="8" color="#FFFFFF" />
+        </scene>
+    "##;
+    let tags = scan_tags(html_sc);
+    let svg_tag = tags.iter().find(|t| t.name == "svg").expect("svg tag scanned");
+    assert!(svg_tag.self_closing, "<svg .../> must be marked self_closing=true");
+    let issues = lint_html_source(html_sc);
+    assert!(
+        issues.iter().any(|i| i.message.contains("border_width")),
+        "self-closing <svg/> poisoned HTML source linter; border_width was missed: {issues:?}"
+    );
+}
+
+#[test]
+fn prop_text_align_needs_max_width_exhaustive_180_matrix() {
+    let anchors = [
+        ("top_left", AnchorSpec::TopLeft),
+        ("top_center", AnchorSpec::TopCenter),
+        ("top_right", AnchorSpec::TopRight),
+        ("center_left", AnchorSpec::CenterLeft),
+        ("center", AnchorSpec::Center),
+        ("center_right", AnchorSpec::CenterRight),
+        ("bottom_left", AnchorSpec::BottomLeft),
+        ("bottom_center", AnchorSpec::BottomCenter),
+        ("bottom_right", AnchorSpec::BottomRight),
+    ];
+    let aligns = [
+        ("left", crate::schema::TextAlignSpec::Left),
+        ("center", crate::schema::TextAlignSpec::Center),
+        ("right", crate::schema::TextAlignSpec::Right),
+        ("start", crate::schema::TextAlignSpec::Start),
+        ("end", crate::schema::TextAlignSpec::End),
+    ];
+
+    let mut checked = 0usize;
+    for &(anchor_str, anchor_enum) in &anchors {
+        for &(align_str, align_enum) in &aligns {
+            for has_max_width in [false, true] {
+                for in_container in [false, true] {
+                    let mut text_obj = json!({
+                        "type": "text",
+                        "x": 200, "y": 200,
+                        "content": "Matrix",
+                        "font_size": 32,
+                        "color": "#FFFFFF",
+                        "anchor": anchor_str,
+                        "text_align": align_str
+                    });
+                    if has_max_width {
+                        text_obj["max_width"] = json!(300.0);
+                    }
+                    let layers = if in_container {
+                        json!([{
+                            "type": "container",
+                            "x": 0, "y": 0, "width": 600, "height": 400,
+                            "children": [text_obj]
+                        }])
+                    } else {
+                        json!([text_obj])
+                    };
+                    let scene: Scene = serde_json::from_value(json!({
+                        "canvas": { "width": 800, "height": 600, "fps": 30, "duration_secs": 1.0 },
+                        "layers": layers
+                    }))
+                    .unwrap();
+
+                    let has_warn = collect_lint_warnings_structured(&scene)
+                        .iter()
+                        .any(|w| w.code == "TEXT_ALIGN_NEEDS_MAX_WIDTH");
+
+                    let expected = !in_container
+                        && !has_max_width
+                        && match align_enum {
+                            crate::schema::TextAlignSpec::Center => !matches!(
+                                anchor_enum,
+                                AnchorSpec::TopCenter | AnchorSpec::Center | AnchorSpec::BottomCenter
+                            ),
+                            crate::schema::TextAlignSpec::Right | crate::schema::TextAlignSpec::End => {
+                                !matches!(
+                                    anchor_enum,
+                                    AnchorSpec::TopRight
+                                        | AnchorSpec::CenterRight
+                                        | AnchorSpec::BottomRight
+                                )
+                            }
+                            crate::schema::TextAlignSpec::Left
+                            | crate::schema::TextAlignSpec::Start => false,
+                        };
+                    assert_eq!(
+                        has_warn, expected,
+                        "matrix mismatch: anchor={anchor_str} align={align_str} max_width={has_max_width} in_container={in_container}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 180);
+}
+
+#[test]
+fn prop_temporal_dedup_guards_stagger_series_and_expr() {
+    // 1. Staggered container with static children MUST NOT deduplicate frames across stagger offsets.
+    let stag_scene: Scene = serde_json::from_value(json!({
+        "canvas": { "width": 100, "height": 100, "fps": 30, "duration_secs": 4.0 },
+        "layers": [{
+            "type": "container",
+            "stagger_secs": 1.0,
+            "width": 100, "height": 100,
+            "children": [
+                { "type": "rect", "x": 0, "y": 0, "width": 20, "height": 20, "color": "#FF0000" },
+                { "type": "rect", "x": 30, "y": 0, "width": 20, "height": 20, "color": "#00FF00" }
+            ]
+        }]
+    }))
+    .unwrap();
+    let s0 = compute_frame_temporal_signature(&stag_scene, 0.2, 0);
+    let s1 = compute_frame_temporal_signature(&stag_scene, 1.5, 0);
+    assert!(
+        s0.is_none() || s1.is_none() || s0 != s1,
+        "stagger_secs container falsely produced identical temporal dedup signature across stagger boundary"
+    );
+
+    // 2. Series container MUST NOT deduplicate across child handoffs.
+    let series_scene: Scene = serde_json::from_value(json!({
+        "canvas": { "width": 100, "height": 100, "fps": 30, "duration_secs": 4.0 },
+        "layers": [{
+            "type": "container",
+            "timeline": "series",
+            "width": 100, "height": 100,
+            "children": [
+                { "type": "rect", "x": 0, "y": 0, "width": 20, "height": 20, "color": "#FF0000", "duration_secs": 1.0 },
+                { "type": "rect", "x": 30, "y": 0, "width": 20, "height": 20, "color": "#00FF00", "duration_secs": 1.0 }
+            ]
+        }]
+    }))
+    .unwrap();
+    let r0 = compute_frame_temporal_signature(&series_scene, 0.5, 0);
+    let r1 = compute_frame_temporal_signature(&series_scene, 1.5, 0);
+    assert!(
+        r0.is_none() || r1.is_none() || r0 != r1,
+        "series container falsely produced identical temporal dedup signature across shots"
+    );
+
+    // 3. Layer with `expr` animation MUST bail out (`None`) instead of collapsing frames.
+    let expr_scene: Scene = serde_json::from_value(json!({
+        "canvas": { "width": 100, "height": 100, "fps": 30, "duration_secs": 2.0 },
+        "layers": [{
+            "type": "rect",
+            "x": 10, "y": 10, "width": 20, "height": 20, "color": "#FFFFFF",
+            "animations": [{
+                "property": "x",
+                "from": 10.0, "to": 10.0,
+                "start_sec": 0.0, "end_sec": 2.0,
+                "expr": "10 + sin(t * 6.28) * 30"
+            }]
+        }]
+    }))
+    .unwrap();
+    assert!(
+        compute_frame_temporal_signature(&expr_scene, 0.5, 0).is_none(),
+        "expr animation must bail out of temporal frame deduplication"
+    );
+}
