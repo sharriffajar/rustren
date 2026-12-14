@@ -335,6 +335,15 @@ export function resolveStageRequest(rawUrl, serveDir, htmlFile, sharedNodeModule
     return resolveMountedSubpath(sub, [path.join(serveDir, 'three-kit'), ...sharedThreeKits]);
   }
 
+  // Shared /starter-mocap/ mount (tracked public CC0 starter pack in assets/starter-mocap/)
+  if (rel.startsWith('starter-mocap/')) {
+    const sub = rel.slice('starter-mocap/'.length);
+    return resolveMountedSubpath(sub, [
+      path.join(serveDir, 'starter-mocap'),
+      ...sharedThreeKits.map(d => path.join(path.dirname(d), 'assets', 'starter-mocap')),
+    ]);
+  }
+
   // Shared /local-assets/, /mocap/, /characters/ mounts (gitignored local libraries, zero per-project duplication)
   if (rel.startsWith('local-assets/')) {
     const sub = rel.slice('local-assets/'.length);

@@ -24,11 +24,51 @@ const HYBRID_DELTA_BONES = new Set([
   'LeftShoulder', 'RightShoulder',
 ]);
 
+const RIGIFY_TO_MIXAMO = {
+  hips: 'Hips',
+  spine001: 'Spine',
+  spine002: 'Spine1',
+  spine003: 'Spine2',
+  neck: 'Neck',
+  head: 'Head',
+  shoulderl: 'LeftShoulder',
+  upper_arml: 'LeftArm',
+  forearml: 'LeftForeArm',
+  handl: 'LeftHand',
+  shoulderr: 'RightShoulder',
+  upper_armr: 'RightArm',
+  forearmr: 'RightForeArm',
+  handr: 'RightHand',
+  thighl: 'LeftUpLeg',
+  shinl: 'LeftLeg',
+  footl: 'LeftFoot',
+  toel: 'LeftToeBase',
+  thighr: 'RightUpLeg',
+  shinr: 'RightLeg',
+  footr: 'RightFoot',
+  toer: 'RightToeBase',
+  f_index01l: 'LeftHandIndex1', f_index02l: 'LeftHandIndex2', f_index03l: 'LeftHandIndex3',
+  f_middle01l: 'LeftHandMiddle1', f_middle02l: 'LeftHandMiddle2', f_middle03l: 'LeftHandMiddle3',
+  f_ring01l: 'LeftHandRing1', f_ring02l: 'LeftHandRing2', f_ring03l: 'LeftHandRing3',
+  f_pinky01l: 'LeftHandPinky1', f_pinky02l: 'LeftHandPinky2', f_pinky03l: 'LeftHandPinky3',
+  thumb01l: 'LeftHandThumb1', thumb02l: 'LeftHandThumb2', thumb03l: 'LeftHandThumb3',
+  f_index01r: 'RightHandIndex1', f_index02r: 'RightHandIndex2', f_index03r: 'RightHandIndex3',
+  f_middle01r: 'RightHandMiddle1', f_middle02r: 'RightHandMiddle2', f_middle03r: 'RightHandMiddle3',
+  f_ring01r: 'RightHandRing1', f_ring02r: 'RightHandRing2', f_ring03r: 'RightHandRing3',
+  f_pinky01r: 'RightHandPinky1', f_pinky02r: 'RightHandPinky2', f_pinky03r: 'RightHandPinky3',
+  thumb01r: 'RightHandThumb1', thumb02r: 'RightHandThumb2', thumb03r: 'RightHandThumb3',
+};
+
 function normalizeBoneName(name) {
-  return (name || '')
-    .replace(/^.*[:|]/, '')      // strip namespaces like mixamorig:Hips or Armature|Hips
+  const base = (name || '')
+    .replace(/^.*[:|]/, '')        // strip namespaces like mixamorig:Hips or Armature|Hips
     .replace(/^mixamorig\d*/i, '') // strip mixamorig / mixamorig1 prefix
-    .replace(/_\d+$/, '');       // strip Sketchfab/Blender numeric suffixes like _00
+    .replace(/_\d+$/, '');         // strip Sketchfab/Blender numeric suffixes like _00
+
+  // Map Blender Rigify / Quaternius UAL (`DEF-upper_arm.L`, `DEF-upper_armL`, `DEF-spine.001`) -> Mixamo!
+  const rigKey = base.replace(/^DEF-/i, '').replace(/\./g, '').toLowerCase();
+  if (RIGIFY_TO_MIXAMO[rigKey]) return RIGIFY_TO_MIXAMO[rigKey];
+  return base;
 }
 
 const AXIS_X = new THREE.Vector3(1, 0, 0); // Character's LEFT (+X when facing +Z)
@@ -774,14 +814,12 @@ export async function loadModularHumanoid(url, {
     const srcBones = new Map();
     const srcRestWorldQuat = new Map();
     sourceRoot.traverse((o) => {
-      if (o.isBone) {
-        const cn = normalizeBoneName(o.name);
-        if (!srcBones.has(cn)) {
-          srcBones.set(cn, o);
-          const wq = new THREE.Quaternion();
-          o.getWorldQuaternion(wq);
-          srcRestWorldQuat.set(cn, wq);
-        }
+      const cn = normalizeBoneName(o.name);
+      if (bones[cn] && (o.isBone || !srcBones.has(cn))) {
+        srcBones.set(cn, o);
+        const wq = new THREE.Quaternion();
+        o.getWorldQuaternion(wq);
+        srcRestWorldQuat.set(cn, wq);
       }
     });
 
@@ -806,10 +844,18 @@ export async function loadModularHumanoid(url, {
       if (!swq || !twq) continue;
       const useDelta = mode === 'delta' || (mode === 'hybrid' && HYBRID_DELTA_BONES.has(cn));
       if (useDelta) {
-        // O_i = (W_src_rest_i)^-1 * W_tgt_rest_i
+        // O_i = (W_src_rest_i)^-1 * W_tgt_rest_i (preserves natural collarbone/spine posture)
         offsetQuatMap.set(cn, swq.clone().invert().multiply(twq));
+      } else if (mode === 'hybrid') {
+        // Pure-roll alignment: cancels A-pose/T-pose arm droop while staying 100% invariant
+        // to arbitrary 90°/180° local bone rolls across Mixamo, Rigify/Quaternius, and Blender rigs!
+        const srcY = AXIS_Y.clone().applyQuaternion(swq).normalize();
+        const tgtY = AXIS_Y.clone().applyQuaternion(twq).normalize();
+        const qSwing = new THREE.Quaternion().setFromUnitVectors(srcY, tgtY);
+        const swungSrc = qSwing.multiply(swq);
+        offsetQuatMap.set(cn, swungSrc.invert().multiply(twq));
       } else {
-        offsetQuatMap.set(cn, new THREE.Quaternion()); // Identity -> exact Mixamo world orientation!
+        offsetQuatMap.set(cn, new THREE.Quaternion());
       }
     }
     // Non-bone root parent offset for Hips: O_parent(Hips) = (W_src_parent)^-1 * W_tgt_parent
@@ -982,7 +1028,8 @@ export async function loadModularHumanoid(url, {
   }
 
   /**
-   * Load and automatically retarget a Mixamo `.fbx` or `.glb`/`.gltf` animation file!
+   * Load and automatically retarget a single clip from a Mixamo `.fbx` or `.glb`/`.gltf` file.
+   * Pass `clipName` (exact animation name) or `clipIndex` (default 0) for multi-clip packs.
    */
   async function loadClip(url, opts = {}) {
     const cleanUrl = url.split('?')[0].toLowerCase();
@@ -997,11 +1044,34 @@ export async function loadModularHumanoid(url, {
       srcRoot = gltfAnim.scene;
       anims = gltfAnim.animations || [];
     }
-    const idx = opts.clipIndex ?? 0;
-    const srcClip = anims[idx];
-    if (!srcClip) throw new Error(`No animation clip [${idx}] found in ${url}`);
-    const defaultName = cleanUrl.split('/').pop().replace(/\.(fbx|glb|gltf)$/i, '');
+    let srcClip = null;
+    if (opts.clipName) {
+      srcClip = anims.find((a) => a.name === opts.clipName) || null;
+      if (!srcClip) throw new Error(`Animation clip "${opts.clipName}" not found in ${url} (available: ${anims.map(a => a.name).join(', ')})`);
+    } else {
+      const idx = opts.clipIndex ?? 0;
+      srcClip = anims[idx];
+      if (!srcClip) throw new Error(`No animation clip [${idx}] found in ${url}`);
+    }
+    const defaultName = opts.clipName || srcClip.name || cleanUrl.split('/').pop().replace(/\.(fbx|glb|gltf)$/i, '');
     return retargetClip(srcRoot, srcClip, { name: opts.name || defaultName, ...opts });
+  }
+
+  /**
+   * Batch-load and retarget ALL (or selected `only: ['Idle_Loop', ...]`) clips from a multi-clip
+   * animation `.glb` pack such as `/starter-mocap/quaternius_ual_basic_cc0.glb`.
+   */
+  async function loadClips(url, { only = null, ...opts } = {}) {
+    const gltfAnim = await loader.loadAsync(url);
+    const srcRoot = gltfAnim.scene;
+    const anims = gltfAnim.animations || [];
+    const allow = only ? new Set(only) : null;
+    const loaded = {};
+    for (const srcClip of anims) {
+      if (allow && !allow.has(srcClip.name)) continue;
+      loaded[srcClip.name] = retargetClip(srcRoot, srcClip, { name: srcClip.name, ...opts });
+    }
+    return loaded;
   }
 
   function applyClipEntry(entry, t, { speed = 1.0, loop = true, phaseOffset = 0 } = {}) {
@@ -1125,6 +1195,7 @@ export async function loadModularHumanoid(url, {
     setPose,
     retargetClip,
     loadClip,
+    loadClips,
     setClipPose,
     blendClips,
   };
