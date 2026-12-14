@@ -38,5 +38,8 @@ examples/components/
 work/
 # Local video project outputs
 out/
+# Local private/heavy asset libraries (Mixamo FBX mocap, downloaded characters/HDRIs)
+local-assets/
+*.fbx
 # Node dependencies for <three> / three-kit / cook_glb
 node_modules/

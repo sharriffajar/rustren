@@ -301,7 +301,7 @@ function resolveMountedSubpath(sub, roots) {
  * or shared `three-kit` mounts, blocking path traversal (`..`, encoded traversal,
  * null bytes, and escaping symlinks). Returns `{ status, filePath?, mime? }`.
  */
-export function resolveStageRequest(rawUrl, serveDir, htmlFile, sharedNodeModules = [], sharedThreeKits = []) {
+export function resolveStageRequest(rawUrl, serveDir, htmlFile, sharedNodeModules = [], sharedThreeKits = [], sharedLocalAssets = []) {
   const cleanUrl = (rawUrl || '/').split('?')[0].split('#')[0];
   let decoded;
   try {
@@ -335,6 +335,20 @@ export function resolveStageRequest(rawUrl, serveDir, htmlFile, sharedNodeModule
     return resolveMountedSubpath(sub, [path.join(serveDir, 'three-kit'), ...sharedThreeKits]);
   }
 
+  // Shared /local-assets/, /mocap/, /characters/ mounts (gitignored local libraries, zero per-project duplication)
+  if (rel.startsWith('local-assets/')) {
+    const sub = rel.slice('local-assets/'.length);
+    return resolveMountedSubpath(sub, [path.join(serveDir, 'local-assets'), ...sharedLocalAssets]);
+  }
+  if (rel.startsWith('mocap/')) {
+    const sub = rel.slice('mocap/'.length);
+    return resolveMountedSubpath(sub, [path.join(serveDir, 'mocap'), ...sharedLocalAssets.map(d => path.join(d, 'mocap'))]);
+  }
+  if (rel.startsWith('characters/')) {
+    const sub = rel.slice('characters/'.length);
+    return resolveMountedSubpath(sub, [path.join(serveDir, 'characters'), ...sharedLocalAssets.map(d => path.join(d, 'characters'))]);
+  }
+
   // Regular stage asset inside serveDir
   const candidate = path.resolve(serveReal, rel);
   if (!isInsideRoot(candidate, serveReal)) {
@@ -360,14 +374,14 @@ export function resolveStageRequest(rawUrl, serveDir, htmlFile, sharedNodeModule
   return { status: 200, filePath: realFile, mime: MIME_TYPES[ext] || 'application/octet-stream' };
 }
 
-export function createStageServer(serveDir, htmlFile, sharedNodeModules = [], sharedThreeKits = []) {
+export function createStageServer(serveDir, htmlFile, sharedNodeModules = [], sharedThreeKits = [], sharedLocalAssets = []) {
   return http.createServer((req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405);
       res.end();
       return;
     }
-    const resolved = resolveStageRequest(req.url, serveDir, htmlFile, sharedNodeModules, sharedThreeKits);
+    const resolved = resolveStageRequest(req.url, serveDir, htmlFile, sharedNodeModules, sharedThreeKits, sharedLocalAssets);
     if (resolved.status !== 200) {
       res.writeHead(resolved.status);
       res.end();
@@ -398,6 +412,28 @@ function collectSharedThreeKits(serveDir) {
     try {
       const real = fs.realpathSync(d);
       if (real !== path.join(serveDir, 'three-kit') && !seen.has(real)) {
+        seen.add(real);
+        out.push(real);
+      }
+    } catch {}
+  }
+  return out;
+}
+
+function collectSharedLocalAssets(serveDir) {
+  const scriptRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const dirs = [
+    process.env.RUSTREN_LOCAL_ASSETS_DIR || '',
+    path.join(process.cwd(), 'local-assets'),
+    path.join(scriptRoot, 'local-assets'),
+  ].filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  for (const d of dirs) {
+    if (!fs.existsSync(d)) continue;
+    try {
+      const real = fs.realpathSync(d);
+      if (real !== path.join(serveDir, 'local-assets') && !seen.has(real)) {
         seen.add(real);
         out.push(real);
       }
@@ -532,6 +568,7 @@ async function main() {
 
   const sharedNodeModules = collectSharedNodeModules(serveDir, args.nodeModules);
   const sharedThreeKits = collectSharedThreeKits(serveDir);
+  const sharedLocalAssets = collectSharedLocalAssets(serveDir);
   const puppeteer = loadPuppeteer([path.join(serveDir, 'node_modules'), ...sharedNodeModules]);
 
   const totalFrames = Math.max(1, Math.round(args.fps * args.duration));
@@ -541,7 +578,7 @@ async function main() {
   const videoEncoder = detectThreeVideoEncoder(backend, args);
   console.log(`Renderer: ${backend} (enc=${videoEncoder}, ${workers} worker(s), timeout=${args.readyTimeout}ms, net=${args.allowNetwork ? 'open' : 'loopback-only'})`);
 
-  const server = createStageServer(serveDir, htmlFile, sharedNodeModules, sharedThreeKits);
+  const server = createStageServer(serveDir, htmlFile, sharedNodeModules, sharedThreeKits, sharedLocalAssets);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   const url = `http://127.0.0.1:${port}/${htmlFile}`;
