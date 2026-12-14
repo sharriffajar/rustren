@@ -4179,3 +4179,275 @@ fn prop_temporal_dedup_guards_stagger_series_and_expr() {
         "expr animation must bail out of temporal frame deduplication"
     );
 }
+
+// ============================================================================
+// 21. Rustren AI Interface v1: Base64, MCP Rollback, Strict Schema, JSON Patch
+// ============================================================================
+
+fn decode_base64_for_test(s: &str) -> Vec<u8> {
+    let val = |b: u8| -> u8 {
+        match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => panic!("invalid base64 char: {}", b as char),
+        }
+    };
+    assert_eq!(s.len() % 4, 0, "base64 length must be a multiple of 4");
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks_exact(4) {
+        let a = val(chunk[0]) as u32;
+        let b = val(chunk[1]) as u32;
+        let c = if chunk[2] == b'=' { 0 } else { val(chunk[2]) as u32 };
+        let d = if chunk[3] == b'=' { 0 } else { val(chunk[3]) as u32 };
+        let n = (a << 18) | (b << 12) | (c << 6) | d;
+        out.push(((n >> 16) & 0xFF) as u8);
+        if chunk[2] != b'=' {
+            out.push(((n >> 8) & 0xFF) as u8);
+        }
+        if chunk[3] != b'=' {
+            out.push((n & 0xFF) as u8);
+        }
+    }
+    out
+}
+
+#[test]
+fn prop_mcp_base64_rfc4648_roundtrip_and_padding() {
+    use crate::mcp::encode_base64;
+
+    const SEED: u64 = 0xBA5E_6400_0021;
+    let mut rng = SeededRng::new(SEED);
+
+    // Exact RFC 4648 test vectors
+    assert_eq!(encode_base64(b""), "");
+    assert_eq!(encode_base64(b"f"), "Zg==");
+    assert_eq!(encode_base64(b"fo"), "Zm8=");
+    assert_eq!(encode_base64(b"foo"), "Zm9v");
+    assert_eq!(encode_base64(b"foob"), "Zm9vYg==");
+    assert_eq!(encode_base64(b"fooba"), "Zm9vYmE=");
+    assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+
+    for trial in 0..200 {
+        let len = if trial < 16 { trial } else { rng.range_usize(1, 512) };
+        let mut raw = Vec::with_capacity(len);
+        for _ in 0..len {
+            raw.push(rng.range_u8(0, 255));
+        }
+        let encoded = encode_base64(&raw);
+        assert_eq!(encoded.len(), len.div_ceil(3) * 4);
+        let decoded = decode_base64_for_test(&encoded);
+        assert_eq!(decoded, raw, "seed={SEED:#x} trial={trial} len={len}: base64 roundtrip mismatch");
+    }
+}
+
+#[test]
+fn prop_mcp_transactional_rollback_120_adversarial_mutations() {
+    use crate::mcp::handle_mcp_request;
+
+    const SEED: u64 = 0x5AFE_74A0_0021;
+    let mut rng = SeededRng::new(SEED);
+    let dir = std::env::temp_dir().join(format!("rustren_prop_rollback_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let scene_path = dir.join("scene.json");
+    let html_path = dir.join("readonly.html");
+
+    let golden = r##"{
+  "canvas": { "width": 640, "height": 360, "fps": 30, "duration_secs": 3.0, "background": "#0B1020" },
+  "layers": [
+    {
+      "name": "hero",
+      "type": "rect",
+      "x": 40,
+      "y": 40,
+      "width": 120,
+      "height": 80,
+      "color": "#38BDF8",
+      "animations": [
+        { "property": "opacity", "from": 0.0, "to": 1.0, "start_sec": 0.0, "end_sec": 1.0 }
+      ]
+    }
+  ]
+}
+"##;
+    std::fs::write(&scene_path, golden).unwrap();
+    let golden_html = "<scene width=\"320\" height=\"180\"><rect width=\"10\" height=\"10\" color=\"#FFF\"/></scene>";
+    std::fs::write(&html_path, golden_html).unwrap();
+
+    for trial in 0..120 {
+        let bogus_field = format!("typo_field_{}", rng.next_u32());
+        let (tool, args) = match trial % 10 {
+            0 => (
+                "add_layer",
+                json!({ "layer": { "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, bogus_field: 1 } }),
+            ),
+            1 => ("add_layer", json!({ "layer": { "type": "nonexistent_kind", "x": 0, "y": 0 } })),
+            2 => ("remove_layer", json!({ "index": rng.range_u32(1, 50) })),
+            3 => ("update_layer", json!({ "name": "hero", "patch": { bogus_field: "bad" } })),
+            4 => (
+                "add_animation",
+                json!({ "index": 0, "animation": { "property": "opacity", "from": 0.0, "to": 1.0, "start_sec": 0.0, "end_sec": 1.0, bogus_field: 7 } }),
+            ),
+            5 => (
+                "update_animation",
+                json!({ "index": 0, "animation_index": rng.range_u32(1, 10), "patch": { "end_sec": 2.0 } }),
+            ),
+            6 => ("reorder_layers", json!({ "order": [0, 0] })),
+            7 => (
+                "update_canvas",
+                json!({ "patch": if trial % 20 == 7 { json!({ "width": 0 }) } else { json!({ "duration_secs": -1.5 }) } }),
+            ),
+            8 => (
+                "patch_scene",
+                json!({
+                    "operations": [
+                        { "op": "replace", "path": "/canvas/fps", "value": 60 },
+                        { "op": "replace", "path": "/layers/0/color", "value": "#FF0000" },
+                        { "op": "test", "path": "/canvas/fps", "value": 24 }
+                    ]
+                }),
+            ),
+            _ => (
+                "patch_scene",
+                json!({
+                    "operations": [
+                        { "op": "replace", "path": "/layers/0/x", "value": 99 },
+                        { "op": "add", "path": format!("/layers/0/{bogus_field}"), "value": true }
+                    ]
+                }),
+            ),
+        };
+
+        let req = json!({
+            "jsonrpc": "2.0", "id": trial, "method": "tools/call",
+            "params": { "name": tool, "arguments": args }
+        });
+        let resp = handle_mcp_request(&req, &scene_path).unwrap();
+        assert!(
+            resp.get("error").is_some(),
+            "seed={SEED:#x} trial={trial} tool={tool}: expected validation rejection, got {resp}"
+        );
+        // INVARIANT: original scene file on disk MUST remain 100% byte-for-byte intact!
+        let on_disk = std::fs::read_to_string(&scene_path).unwrap();
+        assert_eq!(
+            on_disk, golden,
+            "seed={SEED:#x} trial={trial} tool={tool}: disk scene corrupted after failed mutation!"
+        );
+    }
+
+    // Mutating an HTML scene via MCP MUST fail cleanly without modifying the HTML file.
+    let html_resp = handle_mcp_request(
+        &json!({
+            "jsonrpc": "2.0", "id": 999, "method": "tools/call",
+            "params": { "name": "update_canvas", "arguments": { "patch": { "fps": 24 } } }
+        }),
+        &html_path,
+    )
+    .unwrap();
+    assert!(html_resp.get("error").is_some());
+    assert_eq!(std::fs::read_to_string(&html_path).unwrap(), golden_html);
+
+    // Zero leftover `.rustren-tmp-*` files in directory!
+    let leftovers: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".rustren-tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover temp files found: {leftovers:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn prop_mcp_strict_schema_and_layer_type_parity() {
+    use crate::mcp::tool_definitions;
+
+    let tools = tool_definitions();
+    let arr = tools.as_array().unwrap();
+    assert_eq!(arr.len(), 19);
+
+    let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+    let expected_layer_types: HashSet<&str> = schema["$defs"]["Layer"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["$ref"].as_str())
+        .filter_map(|r| r.strip_prefix("#/$defs/"))
+        .filter(|def| *def != "IncludeLayer")
+        .filter_map(|def| schema["$defs"][def]["properties"]["type"]["const"].as_str())
+        .collect();
+
+    for tool in arr {
+        let name = tool["name"].as_str().unwrap();
+        let input_schema = &tool["inputSchema"];
+        assert_eq!(input_schema["type"], "object", "tool {name} inputSchema must be object");
+        assert_eq!(
+            input_schema["additionalProperties"], false,
+            "tool {name} must forbid unknown top-level arguments"
+        );
+        if matches!(
+            name,
+            "get_layer_details" | "remove_layer" | "update_layer" | "add_animation" | "update_animation"
+        ) {
+            assert!(
+                input_schema.get("anyOf").and_then(|v| v.as_array()).is_some(),
+                "tool {name} must declare anyOf(index, name)"
+            );
+        }
+        if name == "add_layer" {
+            let mcp_types: HashSet<&str> = input_schema["properties"]["layer"]["properties"]["type"]["enum"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            assert!(
+                expected_layer_types.is_subset(&mcp_types),
+                "MCP add_layer enum missing schema layer types: {:?}",
+                expected_layer_types.difference(&mcp_types).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
+fn prop_json_patch_rfc6902_randomized_roundtrip_renders_cleanly() {
+    use crate::actions::{ActionRequest, JsonPatchOp, apply_action_to_json};
+
+    const SEED: u64 = 0x6902_7A7C_0021;
+    let mut rng = SeededRng::new(SEED);
+    let assets = empty_assets();
+
+    let mut root = json!({
+        "canvas": { "width": 128, "height": 128, "fps": 24, "duration_secs": 2.0, "background": "#000000" },
+        "layers": [
+            { "name": "a", "type": "rect", "x": 10, "y": 10, "width": 40, "height": 40, "color": "#FF0000" }
+        ]
+    });
+
+    for trial in 0..40 {
+        let color = rng.hex6();
+        let nx = rng.range_u32(0, 80);
+        let ops = vec![
+            JsonPatchOp::Test { path: "/layers/0/name".into(), value: json!("a") },
+            JsonPatchOp::Replace { path: "/layers/0/x".into(), value: json!(nx) },
+            JsonPatchOp::Replace { path: "/layers/0/color".into(), value: json!(color) },
+            JsonPatchOp::Copy { from: "/layers/0".into(), path: "/layers/-".into() },
+            JsonPatchOp::Replace { path: "/layers/1/name".into(), value: json!(format!("copy_{trial}")) },
+            JsonPatchOp::Move { from: "/layers/1".into(), path: "/layers/0".into() },
+            JsonPatchOp::Remove { path: "/layers/0".into() },
+        ];
+        let outcome = apply_action_to_json(&root, ActionRequest::PatchScene { operations: ops })
+            .unwrap_or_else(|e| panic!("seed={SEED:#x} trial={trial}: valid RFC 6902 patch failed: {e:#}"));
+        assert!(outcome.mutated);
+        assert_eq!(outcome.scene.layers.len(), 1);
+        let buf = render_frame_at_time(&outcome.scene, &assets, 0.0).unwrap();
+        assert_eq!(buf.len(), 128 * 128 * 4);
+        root = serde_json::from_str(outcome.pretty_json.as_deref().unwrap()).unwrap();
+    }
+}

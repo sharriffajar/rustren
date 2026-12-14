@@ -32,19 +32,44 @@ try {
     if ($env:RUSTREN_NO_SKILLS -ne "1") {
         try {
             $SkillDir = Join-Path $HOME ".claude\skills\rustren"
-            $SkillUrl = "https://raw.githubusercontent.com/$Repo/main/SKILL.md"
+            $RawBase = "https://raw.githubusercontent.com/$Repo/main"
             New-Item -ItemType Directory -Path $SkillDir -Force | Out-Null
-            Invoke-WebRequest -Uri $SkillUrl -OutFile (Join-Path $SkillDir "SKILL.md") -UseBasicParsing
-            foreach ($Genre in @("simple-motion", "living-diorama", "editorial-data", "product-showcase", "sketch-explainer", "retro-print", "dark-story")) {
+            Invoke-WebRequest -Uri "$RawBase/SKILL.md" -OutFile (Join-Path $SkillDir "SKILL.md") -UseBasicParsing
+
+            $CoreDocs = @("REFERENCE.md", "HTML.md")
+            $GenreList = @(
+                "caption-clips", "dark-story", "editorial-data", "living-diorama",
+                "lyric-video", "product-showcase", "reanimate", "retro-print",
+                "simple-motion", "sketch-explainer", "stick-figure", "three-3d"
+            )
+            try {
+                $ManifestPath = Join-Path $SkillDir "manifest.json"
+                Invoke-WebRequest -Uri "$RawBase/skills/manifest.json" -OutFile $ManifestPath -UseBasicParsing
+                $Manifest = Get-Content -Path $ManifestPath -Raw | ConvertFrom-Json
+                if ($Manifest.core_skill.docs) { $CoreDocs = @($Manifest.core_skill.docs) }
+                if ($Manifest.genre_skills) { $GenreList = @($Manifest.genre_skills | ForEach-Object { $_.name }) }
+            } catch {
+                # Fall back to bundled manifest list if offline/rate-limited
+            }
+
+            foreach ($Doc in $CoreDocs) {
+                try {
+                    Invoke-WebRequest -Uri "$RawBase/$Doc" -OutFile (Join-Path $SkillDir $Doc) -UseBasicParsing
+                } catch {}
+            }
+
+            $InstalledCount = 0
+            foreach ($Genre in $GenreList) {
                 $SubDir = Join-Path $SkillDir "skills\$Genre"
                 $TopDir = Join-Path $HOME ".claude\skills\$Genre"
-                $GUrl = "https://raw.githubusercontent.com/$Repo/main/skills/$Genre/SKILL.md"
+                $GUrl = "$RawBase/skills/$Genre/SKILL.md"
                 New-Item -ItemType Directory -Path $SubDir -Force | Out-Null
                 New-Item -ItemType Directory -Path $TopDir -Force | Out-Null
                 Invoke-WebRequest -Uri $GUrl -OutFile (Join-Path $SubDir "SKILL.md") -UseBasicParsing
                 Copy-Item -Path (Join-Path $SubDir "SKILL.md") -Destination (Join-Path $TopDir "SKILL.md") -Force
+                $InstalledCount++
             }
-            Write-Host "Installed agent skills to $SkillDir (+ 7 genre skills)"
+            Write-Host "Installed agent skills to $SkillDir (+ $InstalledCount genre skills from skills/manifest.json)"
         } catch {
             # Best-effort; do not fail binary install if offline/rate-limited
         }

@@ -249,6 +249,7 @@ fn main() -> Result<()> {
         Commands::Gate {
             input,
             allow_warnings,
+            strict_determinism,
             frames,
             video,
             cache_dir,
@@ -258,6 +259,7 @@ fn main() -> Result<()> {
             cli::gate::cmd_gate(
                 input,
                 allow_warnings,
+                strict_determinism,
                 frames,
                 video,
                 cache_dir,

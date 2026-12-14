@@ -677,7 +677,7 @@ fn inspect_layer_layout(
                 LayerKind::Three { alpha, .. } => assets
                     .get_three_video(src, layer, scene_duration, *width, *height, *alpha)
                     .map(|v| (v.width as f32, v.height as f32))
-                    .unwrap_or((0.0, 0.0)),
+                    .unwrap_or((canvas_w, canvas_h)),
                 _ => assets
                     .videos
                     .get(src)

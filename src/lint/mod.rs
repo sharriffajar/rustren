@@ -52,6 +52,55 @@ impl LintWarning {
     }
 }
 
+/// Unified validation result shared across CLI `validate`, CLI `gate`, and MCP `validate_scene`.
+pub struct SceneValidationReport {
+    pub scene: Scene,
+    pub format: &'static str,
+    pub warnings: Vec<LintWarning>,
+}
+
+/// Compile, check unknown fields (JSON), validate schema capabilities, and collect all
+/// lint/determinism/local-asset/HTML-source warnings from a single shared pipeline.
+pub fn validate_scene_file(
+    input: &Path,
+    composition: Option<&str>,
+    strict_determinism: bool,
+    check_assets: bool,
+    ignore_unknown: bool,
+) -> anyhow::Result<SceneValidationReport> {
+    let is_json = input
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    if is_json && !ignore_unknown {
+        let raw = std::fs::read_to_string(input)?;
+        validate_no_unknown_fields(&raw)?;
+    }
+    let compiler = crate::compilers::detect(input)?;
+    let mut compiled = compiler.compile(input)?;
+    let scene = compiled.as_static_mut();
+    if let Some(name) = composition {
+        scene.apply_profile(name)?;
+    }
+    crate::capabilities::validate_scene_capabilities(scene)?;
+    let format = compiler.format_name();
+    let html_raw = (format == "html")
+        .then(|| std::fs::read_to_string(input))
+        .transpose()?;
+    let warnings = collect_scene_warnings(
+        scene,
+        strict_determinism,
+        check_assets,
+        input.parent(),
+        html_raw.as_deref(),
+    );
+    Ok(SceneValidationReport {
+        scene: scene.clone(),
+        format,
+        warnings,
+    })
+}
+
 /// Collect all lint, determinism, local-asset, and (for HTML) source warnings.
 pub fn collect_scene_warnings(
     scene: &Scene,

@@ -35,7 +35,8 @@ pub struct QaReport {
     pub issues: Vec<QaIssue>,
 }
 
-pub fn run_qa(video_path: &Path, json_output: bool) -> Result<QaReport> {
+/// Run QA probes without writing to stdout (safe for MCP stdio JSON-RPC and `gate --error-format json`).
+pub fn run_qa_silent(video_path: &Path) -> Result<QaReport> {
     if !video_path.exists() {
         bail!("Video file not found: {}", video_path.display());
     }
@@ -235,6 +236,12 @@ pub fn run_qa(video_path: &Path, json_output: bool) -> Result<QaReport> {
         freeze_segments,
         issues,
     };
+
+    Ok(report)
+}
+
+pub fn run_qa(video_path: &Path, json_output: bool) -> Result<QaReport> {
+    let report = run_qa_silent(video_path)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&report)?);

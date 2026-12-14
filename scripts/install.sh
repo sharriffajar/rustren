@@ -54,19 +54,39 @@ echo "Installed rustren to ${INSTALL_DIR}/rustren"
 # Install agent skills for Claude Code / AI coding agents (disable with RUSTREN_NO_SKILLS=1)
 if [ "${RUSTREN_NO_SKILLS:-0}" != "1" ]; then
   SKILL_DIR="${HOME}/.claude/skills/rustren"
-  SKILL_URL="https://raw.githubusercontent.com/${REPO}/main/SKILL.md"
+  RAW_BASE="https://raw.githubusercontent.com/${REPO}/main"
+  SKILL_URL="${RAW_BASE}/SKILL.md"
   if mkdir -p "$SKILL_DIR" 2>/dev/null && curl -fsSL "$SKILL_URL" -o "${SKILL_DIR}/SKILL.md" 2>/dev/null; then
     for DOC in REFERENCE.md HTML.md; do
-      curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/${DOC}" -o "${SKILL_DIR}/${DOC}" 2>/dev/null || true
+      curl -fsSL "${RAW_BASE}/${DOC}" -o "${SKILL_DIR}/${DOC}" 2>/dev/null || true
     done
     echo "Installed agent skill to ${SKILL_DIR}/SKILL.md (+ REFERENCE.md, HTML.md)"
-    for GENRE in simple-motion living-diorama editorial-data product-showcase sketch-explainer retro-print dark-story; do
-      G_URL="https://raw.githubusercontent.com/${REPO}/main/skills/${GENRE}/SKILL.md"
+
+    MANIFEST_FILE="${TMP_DIR}/skills-manifest.json"
+    GENRES=""
+    if curl -fsSL "${RAW_BASE}/skills/manifest.json" -o "$MANIFEST_FILE" 2>/dev/null; then
+      cp "$MANIFEST_FILE" "${SKILL_DIR}/manifest.json" 2>/dev/null || true
+      GENRES="$(sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"skills\/\([^/"]*\)\/SKILL\.md".*/\1/p' "$MANIFEST_FILE" | tr '\n' ' ')"
+    fi
+    if [ -z "${GENRES:-}" ]; then
+      GENRES="caption-clips dark-story editorial-data living-diorama lyric-video product-showcase reanimate retro-print simple-motion sketch-explainer stick-figure three-3d"
+    fi
+
+    INSTALLED_GENRES=""
+    INSTALLED_COUNT=0
+    for GENRE in $GENRES; do
+      G_URL="${RAW_BASE}/skills/${GENRE}/SKILL.md"
       if mkdir -p "${SKILL_DIR}/skills/${GENRE}" 2>/dev/null && curl -fsSL "$G_URL" -o "${SKILL_DIR}/skills/${GENRE}/SKILL.md" 2>/dev/null; then
         mkdir -p "${HOME}/.claude/skills/${GENRE}" 2>/dev/null && cp "${SKILL_DIR}/skills/${GENRE}/SKILL.md" "${HOME}/.claude/skills/${GENRE}/SKILL.md" 2>/dev/null || true
+        INSTALLED_COUNT=$((INSTALLED_COUNT + 1))
+        if [ -z "$INSTALLED_GENRES" ]; then
+          INSTALLED_GENRES="$GENRE"
+        else
+          INSTALLED_GENRES="${INSTALLED_GENRES}, ${GENRE}"
+        fi
       fi
     done
-    echo "Installed 7 genre skills (simple-motion, living-diorama, editorial-data, product-showcase, sketch-explainer, retro-print, dark-story)"
+    echo "Installed ${INSTALLED_COUNT} genre skills (${INSTALLED_GENRES})"
   fi
 fi
 

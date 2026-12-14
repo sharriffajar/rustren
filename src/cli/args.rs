@@ -290,6 +290,9 @@ pub(crate) enum Commands {
         /// Downgrade lint warnings from FAIL to WARN
         #[arg(long, default_value_t = false)]
         allow_warnings: bool,
+        /// Include strict cross-platform determinism warnings (system fonts, remote assets, etc.)
+        #[arg(long, default_value_t = false)]
+        strict_determinism: bool,
         /// Number of frames to render as a blank-output probe
         #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
         frames: u32,

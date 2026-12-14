@@ -485,12 +485,26 @@ fn mcp_tools_persist_and_sense_end_to_end() {
         .spawn()
         .expect("spawn mcp server");
 
+    let out_png = dir.join("snap.png");
+    let out_preview = dir.join("preview.mp4");
     let requests = [
         r#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#.to_string(),
         r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.to_string(),
-        r##"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add_layer","arguments":{"layer":{"type":"rect","x":10.0,"y":10.0,"width":50.0,"height":20.0,"color":"#22D3EE"}}}}"##.to_string(),
-        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"validate_scene","arguments":{}}}"#.to_string(),
-        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inspect_layout","arguments":{"t":0.0,"diagnose":true}}}"#.to_string(),
+        r##"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add_layer","arguments":{"layer":{"name":"box1","type":"rect","x":10.0,"y":10.0,"width":50.0,"height":20.0,"color":"#22D3EE"}}}}"##.to_string(),
+        r##"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"update_layer","arguments":{"name":"box1","patch":{"width":120.0,"color":"#F97316"}}}}"##.to_string(),
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_animation","arguments":{"name":"box1","animation":{"property":"opacity","from":0.2,"to":1.0,"start_sec":0.0,"end_sec":0.5}}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"update_animation","arguments":{"name":"box1","animation_index":0,"patch":{"end_sec":0.8}}}}"#.to_string(),
+        r##"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"patch_scene","arguments":{"operations":[{"op":"add","path":"/layers/-","value":{"name":"dot","type":"circle","cx":200,"cy":90,"r":24,"color":"#38BDF8"}},{"op":"replace","path":"/canvas/background","value":"#0F172A"}]}}}"##.to_string(),
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"reorder_layers","arguments":{"name":"dot","to_index":0}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_layer_details","arguments":{"index":0}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"update_canvas","arguments":{"patch":{"fps":24}}}}"#.to_string(),
+        // Adversarial mutation with typo MUST fail and keep scene intact!
+        r##"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"add_layer","arguments":{"layer":{"type":"rect","x":0,"y":0,"width":10,"height":10,"colour":"#FFFFFF"}}}}"##.to_string(),
+        r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"validate_scene","arguments":{}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"inspect_layout","arguments":{"t":0.5,"diagnose":true}}}"#.to_string(),
+        serde_json::json!({"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"snapshot_scene","arguments":{"t":0.5,"output":out_png}}}).to_string(),
+        serde_json::json!({"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"render_preview","arguments":{"output":out_preview,"max_short_side":180,"max_fps":12}}}).to_string(),
+        serde_json::json!({"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"qa_video","arguments":{"video_path":out_preview}}}).to_string(),
     ];
     {
         let stdin = child.stdin.as_mut().unwrap();
@@ -513,30 +527,151 @@ fn mcp_tools_persist_and_sense_end_to_end() {
     assert_eq!(responses.len(), requests.len(), "{responses:#?}");
 
     let tools = responses[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
-    assert!(responses[2].get("error").is_none(), "{:?}", responses[2]);
+    assert_eq!(tools.len(), 19);
+    for idx in [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15] {
+        assert!(responses[idx].get("error").is_none(), "req[{idx}] failed: {:?}", responses[idx]);
+    }
+    // Req 10 (unknown field `colour`) MUST be rejected!
+    assert!(responses[10].get("error").is_some(), "expected unknown-field rejection: {:?}", responses[10]);
 
-    // The edit must be on disk.
+    // All valid edits must be persisted cleanly on disk (2 layers, dot reordered to 0, fps=24).
     let on_disk: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&scene).unwrap()).unwrap();
-    assert_eq!(on_disk["layers"].as_array().unwrap().len(), 1);
+    assert_eq!(on_disk["layers"].as_array().unwrap().len(), 2);
+    assert_eq!(on_disk["layers"][0]["name"], "dot");
+    assert_eq!(on_disk["layers"][1]["width"], 120.0);
+    assert_eq!(on_disk["layers"][1]["animations"][0]["end_sec"], 0.8);
+    assert_eq!(on_disk["canvas"]["fps"], 24);
+
+    // get_layer_details returned full layer object
+    let details: serde_json::Value = serde_json::from_str(
+        responses[8]["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(details["data"]["name"], "dot");
+    assert_eq!(details["data"]["type"], "circle");
 
     let validate_payload: serde_json::Value = serde_json::from_str(
-        responses[3]["result"]["content"][0]["text"]
+        responses[11]["result"]["content"][0]["text"]
             .as_str()
             .unwrap(),
     )
     .unwrap();
     assert_eq!(validate_payload["valid"], true);
-    assert_eq!(validate_payload["root_layers"], 1);
+    assert_eq!(validate_payload["root_layers"], 2);
 
     let layout_payload: serde_json::Value = serde_json::from_str(
-        responses[4]["result"]["content"][0]["text"]
+        responses[12]["result"]["content"][0]["text"]
             .as_str()
             .unwrap(),
     )
     .unwrap();
     assert!(layout_payload["layout"].is_array(), "{layout_payload}");
+
+    // snapshot_scene MUST return [text, image/png] inline visual feedback!
+    let snap_content = responses[13]["result"]["content"].as_array().unwrap();
+    assert_eq!(snap_content.len(), 2, "snapshot_scene must return text + MCP image block");
+    assert_eq!(snap_content[1]["type"], "image");
+    assert_eq!(snap_content[1]["mimeType"], "image/png");
+    assert!(!snap_content[1]["data"].as_str().unwrap().is_empty());
+    assert!(out_png.exists());
+
+    // render_preview MUST produce real draft MP4 with fps <= 12!
+    let preview_payload: serde_json::Value = serde_json::from_str(
+        responses[14]["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(preview_payload["ok"], true);
+    assert_eq!(preview_payload["draft"], true);
+    assert_eq!(preview_payload["fps"], 12);
+    assert!(out_preview.exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn gate_matches_validate_on_html_source_and_determinism_warnings() {
+    let dir = std::env::temp_dir().join(format!("rustren_gate_parity_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let html_path = dir.join("snake_attr.html");
+    std::fs::write(
+        &html_path,
+        r##"<scene width="320" height="180" fps="24" duration="1.0" background="#0B1020">
+  <rect x="20" y="20" width="120" height="80" border_width="4" color="#38BDF8" />
+</scene>"##,
+    )
+    .unwrap();
+
+    // `validate` flags `border_width` snake_case warning
+    let val_out = run(&["validate", html_path.to_str().unwrap()]);
+    assert_eq!(exit_code(&val_out), 0);
+    assert!(
+        stderr(&val_out).contains("border_width"),
+        "validate should report border_width warning: {}",
+        stderr(&val_out)
+    );
+
+    // `gate` MUST ALSO catch `border_width` (not false-PASS!) and exit 1 unless `--allow-warnings`
+    let gate_fail = run(&[
+        "gate",
+        html_path.to_str().unwrap(),
+        "--frames",
+        "1",
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(
+        exit_code(&gate_fail),
+        1,
+        "gate must fail on HTML source warnings without --allow-warnings: {}",
+        stdout(&gate_fail)
+    );
+    let gate_json: serde_json::Value = serde_json::from_str(&stdout(&gate_fail)).unwrap();
+    let lint_stage = gate_json["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["stage"] == "lint")
+        .unwrap();
+    assert_eq!(lint_stage["status"], "FAIL");
+    assert!(
+        lint_stage["detail"].as_str().unwrap().contains("border_width"),
+        "gate lint stage should report HTML source warning: {lint_stage}"
+    );
+
+    // With `--allow-warnings`, gate downgrades lint to WARN and passes.
+    let gate_warn = run(&[
+        "gate",
+        html_path.to_str().unwrap(),
+        "--frames",
+        "1",
+        "--allow-warnings",
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&gate_warn), 0, "{}", stdout(&gate_warn));
+
+    // `--strict-determinism` on gate flags system font / remote warnings consistently with validate.
+    let det_path = dir.join("det_text.json");
+    std::fs::write(
+        &det_path,
+        r##"{
+  "canvas": { "width": 320, "height": 180, "fps": 24, "duration_secs": 1.0, "background": "#0B1020" },
+  "layers": [{ "type": "text", "x": 20, "y": 40, "content": "Hi", "font_size": 28, "color": "#FFFFFF" }]
+}"##,
+    )
+    .unwrap();
+    let gate_det = run(&[
+        "gate",
+        det_path.to_str().unwrap(),
+        "--strict-determinism",
+        "--frames",
+        "1",
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&gate_det), 1, "expected strict-determinism gate fail: {}", stdout(&gate_det));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -171,7 +171,7 @@ cargo install rustren
 ```bash
 npx skills add sharriffajar/rustren
 ```
-Installs the root `rustren` skill plus all 7 genre skills (`simple-motion`, `living-diorama`, `editorial-data`, `product-showcase`, `sketch-explainer`, `retro-print`, `dark-story`).
+Installs the root `rustren` skill plus all 12 genre skills defined in [skills/manifest.json](skills/manifest.json) (`caption-clips`, `dark-story`, `editorial-data`, `living-diorama`, `lyric-video`, `product-showcase`, `reanimate`, `retro-print`, `simple-motion`, `sketch-explainer`, `stick-figure`, `three-3d`).
 
 ### Build from Source
 ```bash
@@ -277,13 +277,16 @@ author → measure → repair loop without shelling out. Available in every buil
 
 | Tool | Purpose |
 |---|---|
-| `get_scene_summary`, `add_layer`, `remove_layer`, `add_animation` | Inspect/edit; edits are written back to disk atomically |
-| `validate_scene` | Compile + lint + asset check, returns JSON diagnostics |
-| `snapshot_scene` | Render `t`/`times` to PNG, optional `sheet` |
-| `inspect_layout` | Computed boxes + measured text, optional `diagnose` |
+| `get_scene_summary`, `get_layer_details` | Inspect canvas & full per-layer JSON without mutating disk |
+| `add_layer`, `remove_layer`, `update_layer`, `add_animation`, `update_animation`, `reorder_layers`, `update_canvas`, `patch_scene` | Transactional scene editing (including RFC 6902 JSON Patch); fully validated before atomic write — original scene stays untouched on any error |
+| `validate_scene` | Unified validation pipeline (unknown fields, capabilities, lint, assets, HTML source, optional determinism) |
+| `snapshot_scene` | Render `t`/`times` to PNG (or contact `sheet`) and return inline MCP `image/png` content directly for vision inspection |
+| `snapshot_three` | Fast keyframe PNG/sheet directly from a Three.js `stage.html` via `scripts/preview_three.mjs` (skips full MP4 pre-render; returns inline MCP `image/png`) |
+| `inspect_layout` | Computed boxes + measured text, optional `diagnose` (instant `<10ms` fast path on `<three>` scenes) |
 | `diff_scenes` | Visual regression against another scene at `t` |
-| `render_video` | Render the scene to MP4 (`crf`, `preset`, `composition`) |
-| `detect_beats` | Audio beat timestamps for beat-sync |
+| `render_preview` | Fast draft preview MP4 (default 480p / 12fps / crf 28 / ultrafast) for cheap motion checks |
+| `render_video` | Full-resolution MP4 render (`crf`, `preset`, `composition`) |
+| `detect_beats`, `qa_video` | Audio beat timestamps & post-render black/freeze/loudness QA |
 
 ## HTTP Render API (`rustren serve`)
 Single-node, in-memory async job queue server (no external DB/persistence; horizontal scaling requires an external queue). Authenticate protected endpoints via `Authorization: Bearer <API_KEY>` or `x-api-key: <API_KEY>` when `RUSTREN_API_KEY` is set:

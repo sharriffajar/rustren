@@ -160,6 +160,7 @@ pub(crate) fn cmd_validate(
 pub(crate) fn cmd_gate(
     input: PathBuf,
     allow_warnings: bool,
+    strict_determinism: bool,
     frames: u32,
     video: Option<PathBuf>,
     cache_dir: PathBuf,
@@ -169,7 +170,13 @@ pub(crate) fn cmd_gate(
     require_input(&input, &error_format);
     check_json_unknown_fields(&input, &error_format);
     let started = Instant::now();
-    let (scene, _) = compile_and_validate(&input, composition.as_deref(), &error_format);
+    let (scene, format) = compile_and_validate(&input, composition.as_deref(), &error_format);
+    let html_raw = (format == "html")
+        .then(|| {
+            fs::read_to_string(&input)
+                .with_context(|| format!("Failed to read input: {}", input.display()))
+        })
+        .transpose()?;
 
     let mut stages = vec![GateStage::new(
         "schema",
@@ -180,10 +187,16 @@ pub(crate) fn cmd_gate(
         ),
     )];
 
-    let warnings: Vec<String> = lint::collect_lint_warnings_structured(&scene)
-        .into_iter()
-        .map(|w| w.to_text())
-        .collect();
+    let warnings: Vec<String> = lint::collect_scene_warnings(
+        &scene,
+        strict_determinism,
+        true,
+        input.parent(),
+        html_raw.as_deref(),
+    )
+    .into_iter()
+    .map(|w| w.to_text())
+    .collect();
     stages.push(if warnings.is_empty() {
         GateStage::new("lint", "PASS", "0 warnings")
     } else {
@@ -247,7 +260,7 @@ pub(crate) fn cmd_gate(
     }
 
     if let Some(video_path) = video.as_deref() {
-        stages.push(match qa::run_qa(video_path, false) {
+        stages.push(match qa::run_qa_silent(video_path) {
             Ok(r) => GateStage::new(
                 "video",
                 match r.verdict { "FAIL" => "FAIL", "WARN" => "WARN", _ => "PASS" },

@@ -17,6 +17,7 @@ exclude = [
     "sdk/",
     "skills/",
     "tests/sdk_parity.rs",
+    "tests/ai_interface_v1.rs",
 ]
 
 [features]

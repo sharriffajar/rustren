@@ -85,7 +85,7 @@ pub(crate) fn cmd_layout(
     require_input(&input, &error_format);
     check_json_unknown_fields(&input, &error_format);
     let (scene, _) = compile_and_validate(&input, composition.as_deref(), &error_format);
-    let assets = match AssetStore::load_for_scene_with_base(&scene, Path::new(&cache_dir), input.parent()) {
+    let assets = match AssetStore::load_for_layout_with_base(&scene, Path::new(&cache_dir), input.parent()) {
         Ok(a) => a,
         Err(e) => fail(&error_format, "missing_asset", &format!("{e:#}"), 1),
     };

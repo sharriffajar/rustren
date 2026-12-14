@@ -370,6 +370,12 @@ async fn validate_endpoint(
     if let Err(resp) = check_auth(&headers, &state.config.api_key) {
         return resp;
     }
+    if let Ok(raw_str) = std::str::from_utf8(&body) {
+        let cleaned = extract_clean_json(raw_str);
+        if let Err(e) = crate::lint::validate_no_unknown_fields(&cleaned) {
+            return api_error(StatusCode::BAD_REQUEST, e.to_string());
+        }
+    }
     let scene: Scene = match parse_json_body(&body, "scene") {
         Ok(s) => s,
         Err(resp) => return resp,
@@ -378,7 +384,11 @@ async fn validate_endpoint(
         Ok(s) => s,
         Err(resp) => return resp,
     };
-    Json(serde_json::json!({ "valid": true, "warnings": collect_lint_warnings(&scene) })).into_response()
+    let warnings: Vec<String> = crate::lint::collect_scene_warnings(&scene, false, false, None, None)
+        .into_iter()
+        .map(|w| w.to_text())
+        .collect();
+    Json(serde_json::json!({ "valid": true, "warnings": warnings })).into_response()
 }
 
 async fn accept_scene_request<E: DeserializeOwned + Default>(
