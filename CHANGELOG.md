@@ -5,6 +5,25 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-14
+
+### Added
+- **Zero-Clone Prebuilt Install & SHA-256 Self-Updater (`rustren update`, `doctor`, `init`)**:
+  - `rustren update` downloads prebuilt platform binaries (`linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `windows-x86_64`, `android-aarch64`) + companion `rustren-runtime.tar.gz`, verifies `SHA256SUMS.txt` strictly before touching disk, atomically swaps the running binary, and refreshes companion runtime + installed agent skills.
+  - `rustren doctor [--json]` diagnoses binary, `ffmpeg`/`ffprobe`, companion 3D runtime, Node.js, Chromium, installed skills, and update status in one shot.
+  - `rustren init [dir] --template 2d|html|three` scaffolds ready-to-render projects without cloning the repository.
+  - AI-aware non-blocking update detection across MCP (`initialize.instructions`, `serverInfo.update_available`, `get_scene_summary`, `validate_scene`, `check_update` tool), `rustren capabilities`, and interactive CLI.
+- **Rustren AI Interface v1 (20 MCP Tools)**:
+  - Inline base64 PNG image responses on `snapshot_scene` and fast-path 3D `snapshot_three` (backed by warm persistent daemon `scripts/preview_three.mjs`, `9.3×` faster WebGL previews).
+  - Draft `render_preview` tool and 6 structured transactional editing tools (`get_layer_details`, `update_layer`, `update_animation`, `reorder_layers`, `update_canvas`, RFC 6902 `patch_scene`) with pre-commit full validation and atomic rollback guarantee.
+  - Unified `validate` / `gate` / MCP / HTTP `/validate` validation pipeline and single-source `skills/manifest.json` synced across installers and docs.
+- **Three-Kit 3D Character, Face & NPR Toolkit**:
+  - Backbuffer-copy sRGB FXAA renderer (`2.2×` CPU speedup), `canvas.toBlob` capture fast-path (`2.31×` faster WebGL frame capture), `--capture-fps` for stepped 12fps NPR scenes, CC0 starter characters + 12-clip starter mocap pack, procedural 2D facial expression + WAV lip-sync (`8/16/24/32-bit`), and NPR anime/manga/storybook shaders.
+
+### Fixed
+- Eliminated Rayon work-stealing `RefCell already borrowed` panic in `with_thread_font_system` (`src/renderer/cache.rs`).
+- Added `--enable-unsafe-swiftshader` for Chromium 137+ CPU fallback, 24/32-bit WAV parsing in `face_2d.mjs`, `TEXT_ALIGN_NEEDS_MAX_WIDTH` lint rule, visor canvas caching in `mascot_agy.mjs`, and `dispose()` cleanup across Three-kit blocks.
+
 ## [0.7.0] - 2026-12-12
 
 ### Added

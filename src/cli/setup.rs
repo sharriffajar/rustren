@@ -165,6 +165,7 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
 
     // Agent skills check
     let skills_root = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
         .ok()
         .map(|h| PathBuf::from(h).join(".claude").join("skills").join("rustren"));
     let skill_installed = skills_root

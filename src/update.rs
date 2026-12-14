@@ -438,7 +438,7 @@ fn sync_agent_skills_from_runtime(share_dir: &Path) -> usize {
     {
         return 0;
     }
-    let Ok(home) = std::env::var("HOME") else {
+    let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) else {
         return 0;
     };
     let claude_root = PathBuf::from(&home).join(".claude").join("skills");
