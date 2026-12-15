@@ -25,6 +25,17 @@ import { createRequire } from 'module';
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SCRIPT_ROOT = path.resolve(path.dirname(SCRIPT_PATH), '..');
 
+// Symlink-safe direct-invocation guard: compare real paths so invoking this
+// script through a symlink still runs main() instead of silently exiting 0.
+function isDirectInvocation() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(SCRIPT_PATH) === fs.realpathSync(process.argv[1]);
+  } catch {
+    return path.resolve(SCRIPT_PATH) === path.resolve(process.argv[1]);
+  }
+}
+
 // Resolve puppeteer-core from cwd, NODE_PATH, --node-modules, or script dir
 function loadPuppeteer(extraNodeModules = []) {
   const candidates = [
@@ -909,7 +920,7 @@ export {
 };
 
 // Run CLI only when executed directly (allows unit-testing resolveStageRequest / createStageServer / planWorkerChunks)
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(SCRIPT_PATH)) {
+if (isDirectInvocation()) {
   main().catch(err => {
     console.error(err?.stack || String(err));
     process.exit(1);

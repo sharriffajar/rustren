@@ -114,7 +114,7 @@
     {
       "id": "npr_2d_styles",
       "path": "three-kit/blocks/npr_2d_styles.mjs",
-      "exports": ["NPR_STYLE_PRESETS", "applyNprToHumanoid", "applyNprToObject", "createNprSurfaceMaterial", "attachInkOutline", "createNprSkyDome", "createNprPostPass", "steppedTime"],
+      "exports": ["NPR_STYLE_IDS", "NPR_STYLE_PRESETS", "HUMANOID_NPR_PALETTES", "resolveStyleName", "steppedTime", "createNprSurfaceMaterial", "attachInkOutline", "applyNprToHumanoid", "applyNprToObject", "createNprSkyDome", "createNprPostPass"],
       "cost": "very_low",
       "use_for": "3D-to-2D Non-Photorealistic Rendering (NPR) style kit turning ANY 3D .glb or rigged SkinnedMesh into authentic 2D animation with free 360° camera motion and zero flattening. Presets: 'anime' (Spider-Verse 2-step cel + violet halftone + golden rim + ink + 12fps on-twos), 'vector' (Kurzgesagt flat matte graphic + telephoto 21°), 'manga' (Risograph 3-ink + 45° screentone + G-pen variable ink + 12fps paper grain).",
       "snippet": "const npr = applyNprToHumanoid(hero, { style: 'anime', role: 'male' }); const post = createNprPostPass(renderer, { width: W, height: H, style: 'anime' }); hero.setClipPose('run', steppedTime(t, 12)); post.render(scene, camera, t);"

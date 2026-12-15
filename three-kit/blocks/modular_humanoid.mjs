@@ -219,6 +219,20 @@ export async function loadModularHumanoid(url, {
     }
   });
 
+  // Single-mesh CC0 character fallback: models like Quaternius' Mannequin expose
+  // one generic mesh that classifyPart() cannot semantically label. Promote those
+  // meshes into `parts.body` (and remove them from `parts.other`) so face
+  // raycasting, outfitting, and body operations work without manual hacks, while
+  // avoiding double-processing when callers iterate every part list.
+  if ((!parts.body || parts.body.length === 0) && parts.other?.length) {
+    const promoted = parts.other.filter((o) => o.isSkinnedMesh || o.isMesh);
+    if (promoted.length > 0) {
+      parts.body = promoted;
+      parts.other = parts.other.filter((o) => !promoted.includes(o));
+      if (parts.other.length === 0) delete parts.other;
+    }
+  }
+
   // Catalog all bones by clean Mixamo prefix (strip trailing _\d+ Sketchfab suffix) + save immutable base TRS
   const bones = {};
   const allBones = [];

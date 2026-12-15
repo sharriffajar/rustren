@@ -677,6 +677,21 @@ fn find_first_three_src(layers: &[crate::schema::Layer]) -> Option<String> {
     None
 }
 
+/// Resolve `snapshot_three` output paths against the scene directory so a warm
+/// daemon's working directory can never misplace the PNG. Absolute paths are
+/// returned unchanged.
+fn resolve_three_snapshot_output(scene_path: &Path, output: &str) -> PathBuf {
+    let out = PathBuf::from(output);
+    if out.is_absolute() {
+        return out;
+    }
+    let base = match scene_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    };
+    base.join(out)
+}
+
 fn snapshot_three_tool(scene_path: &Path, args: &Value) -> Result<Value> {
     snapshot_three_tool_with_script(scene_path, args, None)
 }
@@ -743,7 +758,10 @@ fn snapshot_three_tool_with_script(
         .and_then(|v| v.as_u64())
         .map(|v| v.clamp(1, 16) as u32)
         .unwrap_or_else(|| (times.len() as u32).clamp(1, 4));
-    let output = PathBuf::from(arg_str(args, "output").unwrap_or("three_snapshot.png"));
+    let output = resolve_three_snapshot_output(
+        scene_path,
+        arg_str(args, "output").unwrap_or("three_snapshot.png"),
+    );
     let reload = arg_bool(args, "reload").unwrap_or(true);
     let include_image = arg_bool(args, "include_image").unwrap_or(true);
     let max_inline_bytes = args
@@ -1016,6 +1034,28 @@ mod tests {
         let path = dir.join(name);
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn test_resolve_three_snapshot_output_relative_to_scene_parent() {
+        let dir = std::env::temp_dir().join(format!("rustren_mcp_out_{}", std::process::id()));
+        let scene = dir.join("scene.json");
+        assert_eq!(
+            resolve_three_snapshot_output(&scene, "three_snap.png"),
+            dir.join("three_snap.png")
+        );
+
+        let absolute = dir.join("nested").join("absolute_snap.png");
+        assert_eq!(
+            resolve_three_snapshot_output(&scene, absolute.to_str().unwrap()),
+            absolute
+        );
+
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            resolve_three_snapshot_output(Path::new("scene.json"), "three_snap.png"),
+            cwd.join("three_snap.png")
+        );
     }
 
     const MINIMAL_SCENE: &str = r##"{

@@ -267,6 +267,76 @@ test('render_three.mjs CLI rejects invalid numeric flags cleanly and enforces mu
   }
 });
 
+test('preview_three.mjs runs main() when invoked through a symlink', (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rustren_preview_symlink_'));
+  const linkPath = path.join(tmpDir, 'preview_link.mjs');
+  const target = path.join(REPO_ROOT, 'scripts', 'preview_three.mjs');
+  try {
+    fs.symlinkSync(target, linkPath);
+  } catch (err) {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    t.skip(`symlink unavailable: ${err.code || err.message}`);
+    return;
+  }
+  try {
+    const r = spawnSync(process.execPath, [linkPath, '--help'], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(r.status, 0, `symlinked --help exited ${r.status}: ${r.stderr}`);
+    assert.match(r.stdout, /Usage:/, `expected CLI output through symlink, got: ${JSON.stringify(r.stdout)}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('three-kit/index.json registers every block with an exact export list', () => {
+  const blocksDir = path.join(REPO_ROOT, 'three-kit', 'blocks');
+  const index = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'three-kit', 'index.json'), 'utf8'));
+  const registered = new Map((index.blocks || []).map((b) => [b.path, b]));
+
+  const blockFiles = fs.readdirSync(blocksDir).filter((f) => f.endsWith('.mjs') && !f.startsWith('_'));
+  assert.ok(blockFiles.length > 0, 'expected non-underscore three-kit blocks');
+
+  const extractExports = (src) => {
+    const names = new Set();
+    const declRe = /^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm;
+    let m;
+    while ((m = declRe.exec(src))) names.add(m[1]);
+    const braceRe = /^export\s*\{([^}]*)\}/gm;
+    while ((m = braceRe.exec(src))) {
+      for (const part of m[1].split(',')) {
+        const name = part.trim().split(/\s+as\s+/).pop()?.trim();
+        if (name) names.add(name);
+      }
+    }
+    return names;
+  };
+
+  for (const file of blockFiles) {
+    const rel = `three-kit/blocks/${file}`;
+    const entry = registered.get(rel);
+    assert.ok(entry, `${rel} is not registered in three-kit/index.json`);
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, entry.path)), `${rel} path does not exist`);
+
+    const src = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+    const actual = extractExports(src);
+    const listed = new Set(entry.exports || []);
+    for (const name of listed) {
+      assert.ok(actual.has(name), `${rel} lists export "${name}" but it is not exported`);
+    }
+    assert.deepEqual(
+      [...listed].sort(),
+      [...actual].sort(),
+      `${rel} export list drifted from source (missing or extra entries)`
+    );
+  }
+
+  for (const entry of registered.values()) {
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, entry.path)), `index path missing: ${entry.path}`);
+    assert.ok(entry.cost, `${entry.path} missing cost`);
+    assert.ok(entry.use_for, `${entry.path} missing use_for`);
+    assert.ok(entry.snippet, `${entry.path} missing snippet`);
+  }
+});
+
 // ============================================================================
 // PART B — Headless Chromium WebGL + Three-Kit Property Suite (1 shared browser)
 // ============================================================================
@@ -811,6 +881,58 @@ test('Three-kit WebGL & browser property suite (all blocks + CC0 humanoid + FXAA
       assert.equal(res.fxaaCenterAlpha, 255, `FXAA center cube alpha unexpected: ${res.fxaaCenterAlpha}`);
       assert.equal(res.nprCornerAlpha, 0, `NPR post-pass flattened transparent corner alpha to ${res.nprCornerAlpha}`);
       assert.equal(res.nprCenterAlpha, 255, `NPR post-pass center cube alpha unexpected: ${res.nprCenterAlpha}`);
+    });
+
+    await t.test('single-mesh humanoid fallback exposes parts.body, face + NPR palette styling', async () => {
+      const res = await page.evaluate(async () => {
+        const { THREE, loadModularHumanoid, attachFace2D, applyNprToHumanoid } = window.__KIT__;
+        const h = await loadModularHumanoid('/starter-mocap/quaternius_mannequin_cc0.glb', { scale: 1.0 });
+        const bodyMeshes = h.parts.body || [];
+        const otherMeshes = h.parts.other || [];
+        const bodyIsSingleMesh = bodyMeshes.length > 0 && bodyMeshes.every((m) => m.isMesh);
+        const noDouble = otherMeshes.every((m) => !bodyMeshes.includes(m));
+
+        // face_2d defensive fallback: simulate a classifier that only filled parts.other.
+        const otherOnlyHumanoid = {
+          object: h.object,
+          bones: h.bones,
+          resetPose: h.resetPose,
+          attachProp: h.attachProp,
+          parts: { other: bodyMeshes },
+        };
+        const face = attachFace2D(otherOnlyHumanoid, { resolution: 128 });
+        const faceOk = !!face?.mesh && face.mesh.userData.__isFace2D === true;
+        face.dispose();
+
+        // NPR palette fallback for a generic other-only humanoid must not be gray.
+        const fakeMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+        const fallbackNpr = applyNprToHumanoid({ parts: { other: [fakeMesh] } }, { style: 'anime', role: 'male' });
+        const fallbackColor = fallbackNpr.materials[0].mat.uniforms.uColor.value.getHexString();
+        fallbackNpr.dispose();
+        fakeMesh.geometry.dispose();
+        fakeMesh.material.dispose();
+
+        const humNpr = applyNprToHumanoid(h, { style: 'anime', role: 'male' });
+        const styled = humNpr.materials.length > 0 && humNpr.materials.every((e) => e.mat.isShaderMaterial);
+        humNpr.dispose();
+
+        h.dispose();
+        return {
+          bodyCount: bodyMeshes.length,
+          bodyIsSingleMesh,
+          noDouble,
+          faceOk,
+          fallbackColor,
+          styled,
+        };
+      });
+
+      assert.ok(res.bodyCount > 0, 'expected single-mesh mannequin promoted into parts.body');
+      assert.equal(res.bodyIsSingleMesh, true, 'parts.body must contain mesh entries');
+      assert.equal(res.noDouble, true, 'promoted meshes must not remain in parts.other');
+      assert.equal(res.faceOk, true, 'face_2d parts.other fallback failed');
+      assert.notEqual(res.fallbackColor, 'cccccc', `NPR fallback used unstyled gray ${res.fallbackColor}`);
+      assert.equal(res.styled, true, 'applyNprToHumanoid did not apply NPR shader materials');
     });
 
     assert.deepEqual(failedRequests, [], `Unexpected HTTP >=400 requests in harness: ${failedRequests.join(', ')}`);

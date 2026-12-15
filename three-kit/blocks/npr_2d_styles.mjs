@@ -367,14 +367,18 @@ export function applyNprToHumanoid(humanoid, {
 } = {}) {
   const surfaceEntries = [];
   const outlineEntries = [];
+  const hasBody = Array.isArray(humanoid.parts?.body) && humanoid.parts.body.length > 0;
 
   for (const [partKey, meshList] of Object.entries(humanoid.parts)) {
-    const isSkin = partKey === 'body';
-    const isFlatDark = partKey === 'eyes' || partKey === 'eyebrows';
+    // Single-mesh / generic characters may only expose `parts.other`; treat that
+    // fallback as the skin body so the role palette is applied instead of gray.
+    const paletteKey = partKey === 'other' && !hasBody ? 'body' : partKey;
+    const isSkin = paletteKey === 'body';
+    const isFlatDark = paletteKey === 'eyes' || paletteKey === 'eyebrows';
     for (const mesh of meshList) {
       const mat = createNprSurfaceMaterial({ style, isSkin, isFlatDark, lightDir });
       mesh.material = mat;
-      surfaceEntries.push({ partKey, mat });
+      surfaceEntries.push({ partKey: paletteKey, mat });
       if (mesh.isSkinnedMesh && !isFlatDark) {
         outlineEntries.push(attachInkOutline(mesh, { style }));
       }

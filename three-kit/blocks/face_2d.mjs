@@ -158,7 +158,9 @@ function buildConformalFaceGeometry(humanoid, {
 } = {}) {
   const root = humanoid.object;
   const headBone = humanoid.bones?.Head;
-  const bodyMesh = humanoid.parts?.body?.[0];
+  const bodyMesh =
+    humanoid.parts?.body?.[0] ||
+    humanoid.parts?.other?.find((m) => m.isSkinnedMesh || m.isMesh);
 
   // Fallback gentle cylinder if no body mesh available
   const fallbackZ = (x) => 0.137 - (x * x) * 4.4;

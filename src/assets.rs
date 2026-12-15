@@ -1003,6 +1003,23 @@ pub fn rustren_share_dir() -> Option<PathBuf> {
     None
 }
 
+/// Maximum number of parent directories to probe when locating repo-root
+/// `scripts/`, `three-kit/`, or `node_modules/` from a nested project folder
+/// (e.g. `out/my-project/`).
+const MAX_ANCESTOR_LEVELS: usize = 8;
+
+/// Yield `start` followed by up to `max_levels - 1` ancestors.
+fn ancestor_dirs(start: &Path, max_levels: usize) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut dir = Some(start.to_path_buf());
+    for _ in 0..max_levels {
+        let Some(current) = dir else { break };
+        out.push(current.clone());
+        dir = current.parent().map(Path::to_path_buf);
+    }
+    out
+}
+
 fn locate_three_script(
     script_name: &str,
     env_var: &str,
@@ -1019,9 +1036,15 @@ fn locate_three_script(
     let mut candidates = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join(&rel_script));
+        for dir in ancestor_dirs(&cwd, MAX_ANCESTOR_LEVELS) {
+            candidates.push(dir.join(&rel_script));
+        }
     }
     if let Some(dir) = base_dir {
         candidates.push(dir.join(&rel_script));
+        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
+            candidates.push(ancestor.join(&rel_script));
+        }
     }
     if let Some(share) = rustren_share_dir() {
         candidates.push(share.join(&rel_script));
@@ -1042,9 +1065,15 @@ fn locate_three_script(
     }
     if let Some(dir) = html_path.parent() {
         candidates.push(dir.join(script_name));
+        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
+            candidates.push(ancestor.join(&rel_script));
+        }
     }
     if let Some(dir) = base_dir {
         candidates.push(dir.join(script_name));
+        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
+            candidates.push(ancestor.join(&rel_script));
+        }
     }
     candidates.into_iter().find(|p| p.exists())
 }
@@ -1077,20 +1106,33 @@ pub fn collect_three_node_paths(
     };
     if let Some(dir) = html_path.parent() {
         push_unique(dir.join("node_modules"));
+        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
+            push_unique(ancestor.join("node_modules"));
+        }
     }
     if let Some(dir) = base_dir {
         push_unique(dir.join("node_modules"));
+        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
+            push_unique(ancestor.join("node_modules"));
+        }
     }
     if let Ok(cwd) = std::env::current_dir() {
         for rel in ["node_modules", "out/three-test/node_modules"] {
             push_unique(cwd.join(rel));
         }
+        for ancestor in ancestor_dirs(&cwd, MAX_ANCESTOR_LEVELS) {
+            push_unique(ancestor.join("node_modules"));
+        }
     }
     if let Some(share) = rustren_share_dir() {
         push_unique(share.join("node_modules"));
     }
+    if let Some(script_dir) = script.parent() {
+        for ancestor in ancestor_dirs(script_dir, MAX_ANCESTOR_LEVELS) {
+            push_unique(ancestor.join("node_modules"));
+        }
+    }
     if let Some(script_parent) = script.parent().and_then(|p| p.parent()) {
-        push_unique(script_parent.join("node_modules"));
         push_unique(script_parent.join("out/three-test/node_modules"));
     }
     if let Ok(existing) = std::env::var("NODE_PATH") {
@@ -1726,5 +1768,60 @@ pub fn resolve_to_path_with_base(
         Ok(cached_path)
     } else {
         Ok(resolve_local_asset(src, base_dir))
+    }
+}
+
+#[cfg(test)]
+mod three_script_lookup_tests {
+    use super::*;
+
+    fn unique_temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rustren_assets_{tag}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn locate_three_script_walks_up_ancestors_from_nested_project() {
+        let root = unique_temp_dir("ancestor");
+        let nested = root.join("out").join("my-project");
+        fs::create_dir_all(&nested).unwrap();
+        let scripts = root.join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        let script_name = format!("ancestor_probe_{}.mjs", std::process::id());
+        let script_path = scripts.join(&script_name);
+        fs::write(&script_path, "// probe\n").unwrap();
+        let html_path = nested.join("stage.html");
+        fs::write(&html_path, "<html></html>").unwrap();
+        let env_var = format!("RUSTREN_TEST_ANCESTOR_{}", std::process::id());
+
+        let found = locate_three_script(&script_name, &env_var, &html_path, Some(&nested));
+        assert_eq!(found, Some(script_path));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collect_three_node_paths_walks_up_ancestors_from_nested_project() {
+        let root = unique_temp_dir("node_paths");
+        let nested = root.join("out").join("my-project");
+        fs::create_dir_all(&nested).unwrap();
+        let shared_modules = root.join("node_modules");
+        fs::create_dir_all(&shared_modules).unwrap();
+        let html_path = nested.join("stage.html");
+        fs::write(&html_path, "<html></html>").unwrap();
+        let fake_script = nested.join("scripts").join("preview_three.mjs");
+        fs::create_dir_all(fake_script.parent().unwrap()).unwrap();
+        fs::write(&fake_script, "// fake\n").unwrap();
+
+        let paths = collect_three_node_paths(&html_path, &fake_script, Some(&nested));
+        assert!(
+            paths.contains(&shared_modules),
+            "expected ancestor node_modules {shared_modules:?} in {paths:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -143,6 +143,7 @@ node scripts/cook_glb.mjs \
 </scene>
 ```
 
+- **Composite QA Gate**: After adding any 2D overlay (text, caption, rect pill, badge) on top of a `<three>` layer, run **one** `snapshot_scene` check of the composite at a representative `t` before the final render to catch 2D-overlay vs 3D-subject collisions (e.g. hero face behind a pill), not just layer-box diagnostics.
 - **Smart Content-Addressed Cache**: `rustren` hashes `stage.html`, `scripts/render_three.mjs`, `three-kit/` (when imported), and all local sidecars (`.glb`, `.png`, `.json`, `.mjs`, `.wasm`, shaders) while ignoring sibling `scene.html` edits—so text, caption, timing, and audio revisions re-render in **~1–3 seconds**.
 - **Layered `<three>` Cache Split (Pro Pattern)**: For complex scenes, separate a heavy static environment (`<three src="env.html" alpha="false" workers="4" />`) from a transparent hero pass (`<three src="hero.html" alpha="true" workers="2" />`). Re-choreographing the hero hits **0ms cache** on the heavy environment!
 - **Draft & Env Overrides**: `rustren render scene.html --draft` automatically downscales `<three>` to draft resolution & `<=12fps` without double-shrinking. Optional env overrides: `RUSTREN_THREE_BACKEND=auto|gpu|llvmpipe|swiftshader` (`auto` prefers GPU EGL → Mesa `llvmpipe` AVX2 → SwiftShader), `RUSTREN_THREE_TIMEOUT_MS=90000`, `RUSTREN_THREE_CRF=18`, `RUSTREN_THREE_PNG=1`.

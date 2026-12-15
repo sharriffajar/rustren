@@ -40,6 +40,18 @@ import {
 
 const DEFAULT_STATE = path.join(os.tmpdir(), 'rustren_preview_daemon.json');
 
+// Symlink-safe direct-invocation guard: compare real paths so invoking this
+// script through a symlink still runs main() instead of silently exiting 0.
+function isDirectInvocation() {
+  if (!process.argv[1]) return false;
+  const self = fileURLToPath(import.meta.url);
+  try {
+    return fs.realpathSync(self) === fs.realpathSync(process.argv[1]);
+  } catch {
+    return path.resolve(self) === path.resolve(process.argv[1]);
+  }
+}
+
 function parseFlags(argv) {
   const cmd = argv[2] || 'help';
   const opts = {
@@ -396,7 +408,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+if (isDirectInvocation()) {
   main().catch(err => {
     console.error(err?.stack || String(err));
     process.exit(1);

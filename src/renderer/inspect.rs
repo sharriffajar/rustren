@@ -129,6 +129,28 @@ fn is_container_backdrop(layer: &LayerLayoutInfo, container_w: f32, container_h:
         && layer.h >= container_h * 0.8
 }
 
+/// Full-canvas media/rect backdrops intentionally sit behind overlays, so their
+/// overlap with text or other decorations is not a layout bug.
+fn is_full_canvas_backdrop(layer: &LayerLayoutInfo, canvas_w: f32, canvas_h: f32) -> bool {
+    matches!(
+        layer.layer_type.as_str(),
+        "three" | "video" | "rect" | "image"
+    ) && layer.w >= canvas_w * 0.90
+        && layer.h >= canvas_h * 0.90
+}
+
+/// A text layer cleanly contained inside a sibling Rect pill/card is a valid
+/// foreground label, not a colliding sibling.
+fn rect_contains_text(rect: &LayerLayoutInfo, text: &LayerLayoutInfo) -> bool {
+    const TOL: f32 = 2.0;
+    rect.layer_type == "rect"
+        && text.layer_type == "text"
+        && text.x >= rect.x - TOL
+        && text.y >= rect.y - TOL
+        && text.x + text.w <= rect.x + rect.w + TOL
+        && text.y + text.h <= rect.y + rect.h + TOL
+}
+
 fn collect_diagnostics_for_siblings(
     scene: &Scene,
     siblings: &[LayerLayoutInfo],
@@ -243,6 +265,7 @@ fn collect_diagnostics_for_siblings(
             || a.w <= 0.0
             || a.h <= 0.0
             || is_container_backdrop(a, container_w, container_h)
+            || is_full_canvas_backdrop(a, container_w, container_h)
         {
             continue;
         }
@@ -251,10 +274,14 @@ fn collect_diagnostics_for_siblings(
                 || b.w <= 0.0
                 || b.h <= 0.0
                 || is_container_backdrop(b, container_w, container_h)
+                || is_full_canvas_backdrop(b, container_w, container_h)
             {
                 continue;
             }
             if a.layer_type != "text" && b.layer_type != "text" {
+                continue;
+            }
+            if rect_contains_text(a, b) || rect_contains_text(b, a) {
                 continue;
             }
             let overlap_x0 = a.x.max(b.x);

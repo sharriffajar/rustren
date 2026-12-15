@@ -2048,3 +2048,56 @@ fn test_native_caption_layer_renders_only_during_active_cue() {
     );
     assert_eq!(non_black(&f_after), 0);
 }
+
+#[test]
+fn test_diagnose_layout_ignores_full_canvas_three_and_text_contained_in_rect_pill() {
+    let dir = std::env::temp_dir().join(format!(
+        "rustren_inspect_overlay_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("stage.html"), "<html></html>").unwrap();
+
+    let json = r##"{
+        "canvas": { "width": 400, "height": 200, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
+        "layers": [
+            {
+                "type": "three",
+                "name": "full_canvas_3d",
+                "src": "stage.html",
+                "x": 0, "y": 0, "width": 400, "height": 200
+            },
+            {
+                "type": "rect",
+                "name": "pill",
+                "x": 40, "y": 40, "width": 160, "height": 60,
+                "color": "#1F2937"
+            },
+            {
+                "type": "text",
+                "name": "label",
+                "x": 50, "y": 50, "font_size": 18,
+                "color": "#FFFFFF",
+                "content": "Inside pill"
+            }
+        ]
+    }"##;
+    let scene: Scene = serde_json::from_str(json).unwrap();
+    let assets = AssetStore::load_for_layout_with_base(
+        &scene,
+        &dir.join(".rustren_cache"),
+        Some(&dir),
+    )
+    .unwrap();
+
+    let diags = diagnose_layout_at_time(&scene, &assets, 0.5).unwrap();
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.kind == LayoutDiagnosticKind::SiblingOverlap),
+        "Expected no false-positive SiblingOverlap, got: {diags:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
