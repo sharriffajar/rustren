@@ -99,6 +99,9 @@ jobs:
   publish:
     name: Publish Release
     needs: [build, build-android]
+    # Publish even if the (queue-prone) macOS runner never starts; the required
+    # platform assets are verified explicitly below.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +111,20 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Verify required platform assets (macOS is optional)
+        run: |
+          missing=0
+          for f in rustren-linux-x86_64.tar.gz rustren-linux-aarch64.tar.gz rustren-windows-x86_64.zip rustren-android-aarch64.tar.gz; do
+            if [ ! -f "release-assets/$f" ]; then
+              echo "::error::Missing required release asset: $f"
+              missing=1
+            fi
+          done
+          if [ ! -f release-assets/rustren-macos-aarch64.tar.gz ]; then
+            echo "::warning::macOS asset missing; publishing without it. Re-run failed jobs later to attach it."
+          fi
+          exit $missing
 
       - name: Package companion 3D runtime & skills bundle
         run: |
