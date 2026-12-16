@@ -96,39 +96,58 @@ pub fn run_qa_silent(video_path: &Path) -> Result<QaReport> {
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.0);
 
-    // 2. Eyes pass: blackdetect + freezedetect via ffmpeg
-    let eyes_out = Command::new("ffmpeg")
-        .args(["-hide_banner", "-i"])
-        .arg(video_path)
-        .args([
-            "-vf",
-            "blackdetect=d=0.1:pix_th=0.03,freezedetect=n=-60dB:d=2.0",
-            "-an",
-            "-f",
-            "null",
-            "-",
-        ])
-        .output()
-        .context("Failed to execute ffmpeg eyes pass")?;
+    // 2 & 3. Run Eyes (blackdetect + freezedetect) and Ears (EBU R128 loudness) concurrently.
+    let (eyes_res, ears_res) = std::thread::scope(|s| {
+        let eyes_handle = s.spawn(|| {
+            Command::new("ffmpeg")
+                .args(["-hide_banner", "-nostats", "-i"])
+                .arg(video_path)
+                .args([
+                    "-vf",
+                    "blackdetect=d=0.1:pix_th=0.03,freezedetect=n=-60dB:d=2.0",
+                    "-an",
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .output()
+                .context("Failed to execute ffmpeg eyes pass")
+        });
+        let ears_handle = if has_audio {
+            Some(s.spawn(|| {
+                Command::new("ffmpeg")
+                    .args(["-hide_banner", "-nostats", "-i"])
+                    .arg(video_path)
+                    .args(["-vn", "-af", "ebur128=peak=true", "-f", "null", "-"])
+                    .output()
+                    .context("Failed to execute ffmpeg ears pass")
+            }))
+        } else {
+            None
+        };
+        let eyes = eyes_handle
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("ffmpeg eyes worker panicked")));
+        let ears = ears_handle.map(|h| {
+            h.join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("ffmpeg ears worker panicked")))
+        });
+        (eyes, ears)
+    });
+
+    let eyes_out = eyes_res?;
     let eyes_stderr = String::from_utf8_lossy(&eyes_out.stderr);
     let black_segments = parse_blackdetect(&eyes_stderr);
-    let freeze_segments = parse_freezedetect(&eyes_stderr);
+    let freeze_segments =
+        parse_freezedetect_with_duration(&eyes_stderr, (duration_sec > 0.0).then_some(duration_sec));
 
-    // 3. Ears pass: EBU R128 loudness & true-peak clipping
-    let mut integrated_lufs = None;
-    let mut true_peak_dbtp = None;
-    if has_audio {
-        let ears_out = Command::new("ffmpeg")
-            .args(["-hide_banner", "-i"])
-            .arg(video_path)
-            .args(["-vn", "-af", "ebur128=peak=true", "-f", "null", "-"])
-            .output()
-            .context("Failed to execute ffmpeg ears pass")?;
+    let (integrated_lufs, true_peak_dbtp) = if let Some(ears) = ears_res {
+        let ears_out = ears?;
         let ears_stderr = String::from_utf8_lossy(&ears_out.stderr);
-        let (lufs, peak) = parse_ebur128_summary(&ears_stderr);
-        integrated_lufs = lufs;
-        true_peak_dbtp = peak;
-    }
+        parse_ebur128_summary(&ears_stderr)
+    } else {
+        (None, None)
+    };
 
     // 4. Evaluate issues & verdict
     let mut issues = Vec::new();
@@ -315,7 +334,12 @@ pub fn parse_blackdetect(stderr: &str) -> Vec<TimeSpan> {
     out
 }
 
+#[cfg(test)]
 pub fn parse_freezedetect(stderr: &str) -> Vec<TimeSpan> {
+    parse_freezedetect_with_duration(stderr, None)
+}
+
+pub fn parse_freezedetect_with_duration(stderr: &str, duration_sec: Option<f64>) -> Vec<TimeSpan> {
     let mut out = Vec::new();
     let mut cur_start: Option<f64> = None;
     for line in stderr.lines() {
@@ -331,6 +355,15 @@ pub fn parse_freezedetect(stderr: &str) -> Vec<TimeSpan> {
             });
         }
     }
+    if let (Some(s), Some(dur)) = (cur_start, duration_sec)
+        && dur > s
+    {
+        out.push(TimeSpan {
+            start_sec: s,
+            end_sec: dur,
+            duration_sec: dur - s,
+        });
+    }
     out
 }
 
@@ -340,7 +373,8 @@ pub fn parse_ebur128_summary(stderr: &str) -> (Option<f64>, Option<f64>) {
     let mut in_summary = false;
     for line in stderr.lines() {
         let trimmed = line.trim();
-        if trimmed == "Summary:" {
+        // Real FFmpeg emits `[Parsed_ebur128_0 @ 0x...] Summary:`, while stripped logs emit `Summary:`.
+        if trimmed == "Summary:" || trimmed.ends_with("] Summary:") {
             in_summary = true;
             continue;
         }
@@ -392,5 +426,30 @@ mod tests {
         let (lufs, peak) = parse_ebur128_summary(sample);
         assert_eq!(lufs, Some(-14.2));
         assert_eq!(peak, Some(-0.8));
+
+        // Real FFmpeg stderr prefixes `Summary:` with `[Parsed_ebur128_0 @ 0x...] `.
+        let real_ffmpeg = "\
+[Parsed_ebur128_0 @ 0x561ab5061dc0] t: 20         TARGET:-23 LUFS    M: -21.8 S: -21.8     I: -21.8 LUFS\n\
+[Parsed_ebur128_0 @ 0x561ab5061dc0] Summary:\n\
+\n\
+  Integrated loudness:\n\
+    I:         -21.8 LUFS\n\
+    Threshold: -31.8 LUFS\n\
+  True peak:\n\
+    Peak:      -17.9 dBFS\n";
+        let (lufs2, peak2) = parse_ebur128_summary(real_ffmpeg);
+        assert_eq!(lufs2, Some(-21.8));
+        assert_eq!(peak2, Some(-17.9));
+    }
+
+    #[test]
+    fn test_parse_freezedetect_closes_eof_freeze() {
+        let sample = "[freezedetect @ 0x2] lavfi.freezedetect.freeze_start: 15.0\n";
+        assert!(parse_freezedetect(sample).is_empty());
+        let closed = parse_freezedetect_with_duration(sample, Some(20.0));
+        assert_eq!(closed.len(), 1);
+        assert!((closed[0].start_sec - 15.0).abs() < 1e-6);
+        assert!((closed[0].end_sec - 20.0).abs() < 1e-6);
+        assert!((closed[0].duration_sec - 5.0).abs() < 1e-6);
     }
 }

@@ -24,8 +24,9 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
-import { fileURLToPath } from 'url';
 import {
+  isDirectInvocation,
+  captureCanvasFrames,
   loadPuppeteer,
   findChrome,
   resolveBackend,
@@ -39,18 +40,6 @@ import {
 } from './render_three.mjs';
 
 const DEFAULT_STATE = path.join(os.tmpdir(), 'rustren_preview_daemon.json');
-
-// Symlink-safe direct-invocation guard: compare real paths so invoking this
-// script through a symlink still runs main() instead of silently exiting 0.
-function isDirectInvocation() {
-  if (!process.argv[1]) return false;
-  const self = fileURLToPath(import.meta.url);
-  try {
-    return fs.realpathSync(self) === fs.realpathSync(process.argv[1]);
-  } catch {
-    return path.resolve(self) === path.resolve(process.argv[1]);
-  }
-}
 
 function parseFlags(argv) {
   const cmd = argv[2] || 'help';
@@ -70,6 +59,7 @@ function parseFlags(argv) {
     backend: 'auto',
     chrome: '',
     readyTimeout: 60000,
+    idleTimeout: 0,
     state: DEFAULT_STATE,
   };
   for (let i = 3; i < argv.length; i++) {
@@ -90,6 +80,7 @@ function parseFlags(argv) {
     else if (k === '--backend') { opts.backend = String(v || 'auto').toLowerCase(); i++; }
     else if (k === '--chrome') { opts.chrome = v; i++; }
     else if (k === '--ready-timeout') { opts.readyTimeout = Math.max(1000, Math.round(Number(v))); i++; }
+    else if (k === '--idle-timeout') { opts.idleTimeout = Math.max(0, Math.round(Number(v))); i++; }
     else if (k === '--state') { opts.state = v; i++; }
   }
   return { cmd, opts };
@@ -199,19 +190,7 @@ async function openPreviewSession(opts) {
     if (canCanvas) {
       frameSinks.set(0, (buf) => { frames.push(buf); });
       try {
-        await page.evaluate(async ({ times, postUrl, mime, quality }) => {
-          const c = document.querySelector('canvas');
-          let prev = Promise.resolve();
-          for (let i = 0; i < times.length; i++) {
-            window.renderFrame(times[i]);
-            const blob = await new Promise((res, rej) =>
-              c.toBlob(b => (b ? res(b) : rej(new Error('toBlob null'))), mime, quality)
-            );
-            await prev;
-            prev = fetch(postUrl, { method: 'POST', body: blob });
-          }
-          await prev;
-        }, { times, postUrl: `/__frame/0/${frameToken}`, mime, quality });
+        await captureCanvasFrames(page, { times, postUrl: `/__frame/0/${frameToken}`, mime, quality });
       } finally {
         frameSinks.delete(0);
       }
@@ -245,6 +224,14 @@ async function cmdServe(opts) {
   let busy = Promise.resolve();
   const controlToken = crypto.randomBytes(16).toString('hex');
 
+  let idleTimer = null;
+  function resetIdleTimer() {
+    if (!(opts.idleTimeout > 0)) return;
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { shutdown(); }, opts.idleTimeout);
+    idleTimer.unref?.();
+  }
+
   const controlServer = http.createServer((req, res) => {
     const auth = req.headers['x-preview-token'];
     if (auth !== controlToken) {
@@ -259,16 +246,23 @@ async function cmdServe(opts) {
       return;
     }
     if (req.method === 'POST' && req.url === '/snap') {
+      resetIdleTimer();
       const chunks = [];
       req.on('data', c => chunks.push(c));
       req.on('end', () => {
         busy = busy.then(async () => {
           try {
             const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (payload.html && path.resolve(payload.html) !== path.resolve(session.htmlPath)) {
+              res.writeHead(409, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'HTML path mismatch for warm daemon' }));
+              return;
+            }
             const { frames, inputCodec, elapsedMs } = await session.captureTimes(payload);
             const tTile0 = Date.now();
             await buildContactSheet(frames, { cols: payload.cols || 5, outPath: payload.outPath, inputCodec });
             const totalMs = elapsedMs + (Date.now() - tTile0);
+            resetIdleTimer();
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true, count: frames.length, captureMs: elapsedMs, totalMs, outPath: payload.outPath }));
           } catch (err) {
@@ -296,12 +290,14 @@ async function cmdServe(opts) {
     backend: session.backend,
   };
   fs.writeFileSync(opts.state, JSON.stringify(stateData, null, 2));
+  resetIdleTimer();
   console.log(`PREVIEW_READY port=${controlPort} backend=${session.backend} bootMs=${session.bootMs} html=${session.htmlPath}`);
 
   let closing = false;
   async function shutdown() {
     if (closing) return;
     closing = true;
+    if (idleTimer) clearTimeout(idleTimer);
     try { fs.rmSync(opts.state, { force: true }); } catch {}
     try { controlServer.close(); } catch {}
     await session.close();
@@ -408,7 +404,7 @@ async function main() {
   }
 }
 
-if (isDirectInvocation()) {
+if (isDirectInvocation(import.meta.url)) {
   main().catch(err => {
     console.error(err?.stack || String(err));
     process.exit(1);

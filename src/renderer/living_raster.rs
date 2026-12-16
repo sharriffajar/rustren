@@ -82,7 +82,17 @@ pub fn apply_rigidity_uv_warp(
 ) {
     let w = pm.width() as usize;
     let h = pm.height() as usize;
-    if w < 2 || h < 2 || (spec.amplitude_x.abs() < 1e-3 && spec.amplitude_y.abs() < 1e-3) {
+    if w < 2
+        || h < 2
+        || !time_sec.is_finite()
+        || !spec.amplitude_x.is_finite()
+        || !spec.amplitude_y.is_finite()
+        || !spec.wavelength.is_finite()
+        || !spec.speed.is_finite()
+        || !spec.freq.is_finite()
+        || !spec.phase.is_finite()
+        || (spec.amplitude_x.abs() < 1e-3 && spec.amplitude_y.abs() < 1e-3)
+    {
         return;
     }
 
@@ -90,12 +100,12 @@ pub fn apply_rigidity_uv_warp(
         return;
     };
 
-    let pad_x = spec.amplitude_x.abs().ceil() as usize + 2;
-    let pad_y = spec.amplitude_y.abs().ceil() as usize + 2;
+    let pad_x = (spec.amplitude_x.abs().min(w as f32).ceil() as usize).saturating_add(2);
+    let pad_y = (spec.amplitude_y.abs().min(h as f32).ceil() as usize).saturating_add(2);
     let x0 = b_x0.saturating_sub(pad_x);
     let y0 = b_y0.saturating_sub(pad_y);
-    let x1 = (b_x1 + pad_x).min(w - 1);
-    let y1 = (b_y1 + pad_y).min(h - 1);
+    let x1 = b_x1.saturating_add(pad_x).min(w - 1);
+    let y1 = b_y1.saturating_add(pad_y).min(h - 1);
 
     let wl = spec.wavelength.max(4.0);
     let inv_wl_tau = std::f32::consts::TAU / wl;
@@ -306,6 +316,12 @@ fn parse_hex_rgb_f32(hex: &str) -> (f32, f32, f32) {
 }
 
 #[inline(always)]
+fn div255_round(v: u32) -> u32 {
+    let t = v + 128;
+    (t + (t >> 8)) >> 8
+}
+
+#[inline(always)]
 fn modulate_pixel(
     px: PremultipliedColorU8,
     lr_q8: u32,
@@ -319,9 +335,19 @@ fn modulate_pixel(
     if a == 0 {
         return px;
     }
-    let out_r = (((px.red() as u32 * lr_q8 + 128) >> 8) + ((er_u8 * a + 127) / 255)).min(a) as u8;
-    let out_g = (((px.green() as u32 * lg_q8 + 128) >> 8) + ((eg_u8 * a + 127) / 255)).min(a) as u8;
-    let out_b = (((px.blue() as u32 * lb_q8 + 128) >> 8) + ((eb_u8 * a + 127) / 255)).min(a) as u8;
+    let (out_r, out_g, out_b) = if (er_u8 | eg_u8 | eb_u8) == 0 {
+        (
+            ((px.red() as u32 * lr_q8 + 128) >> 8).min(a) as u8,
+            ((px.green() as u32 * lg_q8 + 128) >> 8).min(a) as u8,
+            ((px.blue() as u32 * lb_q8 + 128) >> 8).min(a) as u8,
+        )
+    } else {
+        (
+            (((px.red() as u32 * lr_q8 + 128) >> 8) + div255_round(er_u8 * a)).min(a) as u8,
+            (((px.green() as u32 * lg_q8 + 128) >> 8) + div255_round(eg_u8 * a)).min(a) as u8,
+            (((px.blue() as u32 * lb_q8 + 128) >> 8) + div255_round(eb_u8 * a)).min(a) as u8,
+        )
+    };
     PremultipliedColorU8::from_rgba(out_r, out_g, out_b, a as u8).unwrap_or(px)
 }
 
@@ -339,7 +365,7 @@ pub fn apply_2d_normal_relight(
 ) {
     let w = pm.width() as usize;
     let h = pm.height() as usize;
-    if w == 0 || h == 0 {
+    if w == 0 || h == 0 || !time_sec.is_finite() || !spec.ambient.is_finite() {
         return;
     }
 
@@ -361,6 +387,15 @@ pub fn apply_2d_normal_relight(
     let lights: Vec<EvalLight> = spec
         .lights
         .iter()
+        .filter(|l| {
+            l.x.is_finite()
+                && l.y.is_finite()
+                && l.z.is_finite()
+                && l.radius.is_finite()
+                && l.intensity.is_finite()
+                && l.flicker_amp.is_finite()
+                && l.flicker_freq.is_finite()
+        })
         .map(|l| {
             let (r, g, b) = parse_hex_rgb_f32(&l.color);
             let flicker = if l.flicker_amp > 0.0 && l.flicker_freq > 0.0 {
@@ -547,4 +582,67 @@ pub fn apply_2d_normal_relight(
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::Light2DSpec;
+
+    #[test]
+    fn test_uv_warp_and_relight_guard_non_finite_and_preserve_premul_invariant() {
+        let mut pm = Pixmap::new(32, 32).unwrap();
+        for p in pm.pixels_mut() {
+            *p = PremultipliedColorU8::from_rgba(120, 80, 40, 200).unwrap();
+        }
+        let orig = pm.data().to_vec();
+
+        // Non-finite UV warp parameters must no-op cleanly without panic or corruption.
+        let bad_uv = UvWarpSpec {
+            mask_src: None,
+            amplitude_x: f32::INFINITY,
+            amplitude_y: f32::NAN,
+            freq: 1.0,
+            wavelength: 32.0,
+            phase: 0.0,
+            speed: 1.0,
+        };
+        apply_rigidity_uv_warp(&mut pm, &bad_uv, None, 0.5);
+        assert_eq!(pm.data(), orig.as_slice());
+
+        // Relight with both valid and non-finite lights must preserve premultiplied invariant (r,g,b <= a).
+        let relight = RelightSpec {
+            normal_src: None,
+            emission_src: None,
+            ambient: 0.4,
+            lights: vec![
+                Light2DSpec {
+                    x: f32::NAN,
+                    y: 0.5,
+                    z: 0.3,
+                    color: "#FFFFFF".to_string(),
+                    intensity: 2.0,
+                    radius: 0.5,
+                    flicker_amp: 0.0,
+                    flicker_freq: 0.0,
+                },
+                Light2DSpec {
+                    x: 0.5,
+                    y: 0.5,
+                    z: 0.25,
+                    color: "#FFE0AA".to_string(),
+                    intensity: 3.0,
+                    radius: 0.6,
+                    flicker_amp: 0.1,
+                    flicker_freq: 2.0,
+                },
+            ],
+        };
+        apply_2d_normal_relight(&mut pm, &relight, None, None, 1.0);
+        for px in pm.pixels() {
+            assert!(px.red() <= px.alpha());
+            assert!(px.green() <= px.alpha());
+            assert!(px.blue() <= px.alpha());
+        }
+    }
 }

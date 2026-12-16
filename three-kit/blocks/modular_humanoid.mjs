@@ -236,14 +236,14 @@ export async function loadModularHumanoid(url, {
   // Catalog all bones by clean Mixamo prefix (strip trailing _\d+ Sketchfab suffix) + save immutable base TRS
   const bones = {};
   const allBones = [];
-  const baseTRS = new Map();
+  const baseTRSList = [];
   const restWorldQuat = new Map(); // bone cleanName -> world Quaternion in identity upright `root` space
   gltf.scene.traverse((o) => {
     if (o.isBone) {
       const cleanName = normalizeBoneName(o.name);
       bones[cleanName] = o;
       allBones.push(o);
-      baseTRS.set(o, {
+      baseTRSList.push({
         pos: o.position.clone(),
         quat: o.quaternion.clone(),
         scale: o.scale.clone(),
@@ -253,6 +253,24 @@ export async function loadModularHumanoid(url, {
       restWorldQuat.set(cleanName, wq);
     }
   });
+
+  // Precompute top-down ancestor chain (child-of-root .. bone.parent) for O(depth) pure-quaternion `rot()`.
+  // Falls back to matrix path only if an ancestor has non-uniform or negative scale.
+  const boneAncestorChain = Object.create(null);
+  for (const [cleanName, b] of Object.entries(bones)) {
+    const chain = [];
+    let cur = b.parent;
+    let uniformPos = true;
+    while (cur && cur !== root) {
+      if (cur.scale.x <= 0 || Math.abs(cur.scale.x - cur.scale.y) > 1e-4 || Math.abs(cur.scale.x - cur.scale.z) > 1e-4) {
+        uniformPos = false;
+        break;
+      }
+      chain.push(cur);
+      cur = cur.parent;
+    }
+    boneAncestorChain[cleanName] = (uniformPos && cur === root) ? chain.reverse() : null;
+  }
 
   // Snapshot rest-frame geometry constants in identity upright `root` meter space
   const hipsBone = bones.Hips;
@@ -285,48 +303,75 @@ export async function loadModularHumanoid(url, {
   const tmpWorldAxis = new THREE.Vector3();
   const tmpLocalAxis = new THREE.Vector3();
   const tmpDQ = new THREE.Quaternion();
-  const tmpWorldDelta = new THREE.Vector3();
-  const tmpParentWorldMatInv = new THREE.Matrix4();
+  const tmpPropOff = new THREE.Vector3();
+  const blendPosBuf = new Float32Array(allBones.length * 3);
+  const blendQuatBuf = new Float32Array(allBones.length * 4);
 
   function resetAllBones() {
     for (let i = 0; i < allBones.length; i++) {
       const b = allBones[i];
-      const base = baseTRS.get(b);
+      const base = baseTRSList[i];
       b.position.copy(base.pos);
       b.quaternion.copy(base.quat);
       b.scale.copy(base.scale);
     }
   }
 
-  // Rotate `bone` around an axis defined in `root`'s upright character space (+X=Left, +Y=Up, +Z=Forward)
+  // Rotate `bone` around an axis defined in `root`'s upright character space (+X=Left, +Y=Up, +Z=Forward).
+  // Fast path multiplies only the ancestor local quaternions (zero Matrix4 compose/decompose/updateMatrixWorld!).
   function rot(boneName, axisChar, rad) {
     const b = bones[boneName];
-    if (!b || Math.abs(rad) < 1e-5) return;
-    root.updateMatrixWorld(true);
-    root.getWorldQuaternion(tmpRootWorldQuat);
-    b.parent.getWorldQuaternion(tmpParentWorldQuat);
-    tmpWorldAxis.copy(axisChar).applyQuaternion(tmpRootWorldQuat).normalize();
-    tmpLocalAxis.copy(tmpWorldAxis).applyQuaternion(tmpParentWorldQuat.invert()).normalize();
+    if (!b || !b.parent || !Number.isFinite(rad) || Math.abs(rad) < 1e-5) return;
+    const chain = boneAncestorChain[boneName];
+    if (chain) {
+      tmpParentWorldQuat.identity();
+      for (let i = 0; i < chain.length; i++) {
+        tmpParentWorldQuat.multiply(chain[i].quaternion);
+      }
+      tmpLocalAxis.copy(axisChar).applyQuaternion(tmpParentWorldQuat.invert()).normalize();
+    } else {
+      b.parent.updateWorldMatrix(true, false);
+      root.getWorldQuaternion(tmpRootWorldQuat);
+      b.parent.getWorldQuaternion(tmpParentWorldQuat);
+      tmpWorldAxis.copy(axisChar).applyQuaternion(tmpRootWorldQuat).normalize();
+      tmpLocalAxis.copy(tmpWorldAxis).applyQuaternion(tmpParentWorldQuat.invert()).normalize();
+    }
     tmpDQ.setFromAxisAngle(tmpLocalAxis, rad);
     b.quaternion.premultiply(tmpDQ);
   }
 
-  // Translate `Hips` in character-space meters (+Y=Up, +Z=Forward)
+  // Translate `Hips` in character-space meters (+Y=Up, +Z=Forward) using precomputed `hipsParentInvMat`
+  const hipsInvE = hipsParentInvMat.elements;
   function shiftHips(dx, dy, dz) {
     const hips = bones.Hips;
-    if (!hips || (Math.abs(dx) < 1e-5 && Math.abs(dy) < 1e-5 && Math.abs(dz) < 1e-5)) return;
-    root.updateMatrixWorld(true);
-    root.getWorldQuaternion(tmpRootWorldQuat);
-    tmpWorldDelta.set(dx, dy, dz).applyQuaternion(tmpRootWorldQuat);
-    tmpParentWorldMatInv.copy(hips.parent.matrixWorld).invert();
-    // Apply only rotation+scale of parent inverse (direction vector)
-    tmpWorldDelta.transformDirection(tmpParentWorldMatInv);
-    const parentScale = new THREE.Vector3();
-    hips.parent.getWorldScale(parentScale);
-    const rootScale = new THREE.Vector3();
-    root.getWorldScale(rootScale);
-    const scaleRatio = rootScale.y / Math.max(1e-5, parentScale.y);
-    hips.position.addScaledVector(tmpWorldDelta, Math.hypot(dx, dy, dz) * scaleRatio);
+    if (!hips || !hips.parent) return;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)) return;
+    if (Math.abs(dx) < 1e-5 && Math.abs(dy) < 1e-5 && Math.abs(dz) < 1e-5) return;
+    hips.position.x += hipsInvE[0] * dx + hipsInvE[4] * dy + hipsInvE[8] * dz;
+    hips.position.y += hipsInvE[1] * dx + hipsInvE[5] * dy + hipsInvE[9] * dz;
+    hips.position.z += hipsInvE[2] * dx + hipsInvE[6] * dy + hipsInvE[10] * dz;
+  }
+
+  function applyHeadLook(headYaw, headPitch) {
+    if (!Number.isFinite(headYaw)) headYaw = 0;
+    if (!Number.isFinite(headPitch)) headPitch = 0;
+    if (Math.abs(headYaw) > 1e-4 || Math.abs(headPitch) > 1e-4) {
+      rot('Neck', AXIS_Y, headYaw * 0.35);
+      rot('Head', AXIS_Y, headYaw * 0.65);
+      rot('Head', AXIS_X, headPitch);
+    }
+  }
+
+  function applyBlink(t, phaseOffset, blink) {
+    if (!parts.eyes) return;
+    const safeT = Number.isFinite(t) ? t : 0;
+    const safePhase = Number.isFinite(phaseOffset) ? phaseOffset : 0;
+    const bCycle = ((safeT + safePhase * 0.7) % 3.4 + 3.4) % 3.4;
+    const eyeVis = blink ? !(bCycle > 3.26 && bCycle < 3.36) : true;
+    for (let i = 0; i < parts.eyes.length; i++) {
+      const m = parts.eyes[i];
+      if (!m.userData.__face2dHidden) m.visible = eyeVis;
+    }
   }
 
   // Curl fingers cleanly into a natural fist/grip while arms are still in clean T-pose
@@ -454,19 +499,20 @@ export async function loadModularHumanoid(url, {
 
   function syncAttachedProps() {
     if (attachedProps.length === 0) return;
-    root.updateMatrixWorld(true);
+    root.updateWorldMatrix(true, false);
     tmpRootInvMat.copy(root.matrixWorld).invert();
     root.getWorldQuaternion(tmpRootQuatInv).invert();
     for (let i = 0; i < attachedProps.length; i++) {
       const item = attachedProps[i];
+      item.bone.updateWorldMatrix(true, false);
       item.bone.getWorldPosition(tmpBonePos);
       item.bone.getWorldQuaternion(tmpBoneQuat);
       // Convert bone world pose into `root`'s clean upright meter frame
       tmpBonePos.applyMatrix4(tmpRootInvMat);
       tmpBoneQuat.premultiply(tmpRootQuatInv);
       // Apply offset in bone's clean orientation
-      const off = item.offsetPos.clone().applyQuaternion(tmpBoneQuat);
-      item.anchor.position.copy(tmpBonePos).add(off);
+      tmpPropOff.copy(item.offsetPos).applyQuaternion(tmpBoneQuat);
+      item.anchor.position.copy(tmpBonePos).add(tmpPropOff);
       if (item.lockUpright) {
         // Keep +Y strictly vertical in character space, inheriting only yaw around +Y
         tmpPropFwd.set(0, 0, 1).applyQuaternion(tmpBoneQuat);
@@ -503,7 +549,10 @@ export async function loadModularHumanoid(url, {
     holdRightHand = false,
   } = {}) {
     resetAllBones();
-    const lt = t * speed + phaseOffset;
+    const safeT = Number.isFinite(t) ? t : 0;
+    const safeSpeed = Number.isFinite(speed) ? speed : 1.0;
+    const safePhase = Number.isFinite(phaseOffset) ? phaseOffset : 0;
+    const lt = safeT * safeSpeed + safePhase;
 
     if (pose === 'idle') {
       // Natural human contrapposto (asymmetric weight shift + slow aperiodic breathing — ZERO robot bounce!)
@@ -807,12 +856,7 @@ export async function loadModularHumanoid(url, {
     }
 
     // Subtle deterministic natural eye blink (~every 3.4s)
-    if (parts.eyes) {
-      const bCycle = ((t + phaseOffset * 0.7) % 3.4 + 3.4) % 3.4;
-      const eyeVis = blink ? !(bCycle > 3.26 && bCycle < 3.36) : true;
-      parts.eyes.forEach((m) => { if (!m.userData.__face2dHidden) m.visible = eyeVis; });
-    }
-
+    applyBlink(safeT, safePhase, blink);
     syncAttachedProps();
   }
 
@@ -834,14 +878,7 @@ export async function loadModularHumanoid(url, {
    *   - autoFloor=true: computes one per-clip vertical calibration so planted soles kiss y=0.000
    *     without clamping mid-air flight frames.
    */
-  function retargetClip(sourceRoot, sourceClip, {
-    name = null,
-    mode = 'hybrid',
-    inPlace = 'auto',
-    hipScale = 'auto',
-    autoFloor = true,
-    groundOffset = 0,
-  } = {}) {
+  function prepareRetargetSource(sourceRoot, mode) {
     sourceRoot.updateMatrixWorld(true);
     const srcBones = new Map();
     const srcRestWorldQuat = new Map();
@@ -863,24 +900,15 @@ export async function loadModularHumanoid(url, {
       srcHips.getWorldPosition(srcHipsRestPos);
     }
 
-    // Leg-length ratio (e.g. GLB 1.005m / Mixamo 104.27cm ≈ 0.009638)
-    const srcHipHeight = Math.max(1e-3, srcHipsRestPos.y);
-    const tgtHipHeight = Math.max(1e-3, hipsRestPosRoot.y);
-    const scaleRatio = hipScale === 'auto' ? (tgtHipHeight / srcHipHeight) : Number(hipScale);
-
-    // Precompute constant rest-alignment offset O_bone for every matched bone
     const offsetQuatMap = new Map();
-    for (const [cn, tb] of Object.entries(bones)) {
+    for (const cn of Object.keys(bones)) {
       const swq = srcRestWorldQuat.get(cn);
       const twq = restWorldQuat.get(cn);
       if (!swq || !twq) continue;
       const useDelta = mode === 'delta' || (mode === 'hybrid' && HYBRID_DELTA_BONES.has(cn));
       if (useDelta) {
-        // O_i = (W_src_rest_i)^-1 * W_tgt_rest_i (preserves natural collarbone/spine posture)
         offsetQuatMap.set(cn, swq.clone().invert().multiply(twq));
       } else if (mode === 'hybrid') {
-        // Pure-roll alignment: cancels A-pose/T-pose arm droop while staying 100% invariant
-        // to arbitrary 90°/180° local bone rolls across Mixamo, Rigify/Quaternius, and Blender rigs!
         const srcY = AXIS_Y.clone().applyQuaternion(swq).normalize();
         const tgtY = AXIS_Y.clone().applyQuaternion(twq).normalize();
         const qSwing = new THREE.Quaternion().setFromUnitVectors(srcY, tgtY);
@@ -890,8 +918,27 @@ export async function loadModularHumanoid(url, {
         offsetQuatMap.set(cn, new THREE.Quaternion());
       }
     }
-    // Non-bone root parent offset for Hips: O_parent(Hips) = (W_src_parent)^-1 * W_tgt_parent
     const hipsParentOffset = srcHipsParentWorldQuat.clone().invert().multiply(hipsParentWorldQuat);
+    return { srcHipsParentWorldQuat, srcHipsRestPos, offsetQuatMap, hipsParentOffset };
+  }
+
+  function retargetClip(sourceRoot, sourceClip, {
+    name = null,
+    mode = 'hybrid',
+    inPlace = 'auto',
+    hipScale = 'auto',
+    autoFloor = true,
+    groundOffset = 0,
+    _preparedSource = null,
+  } = {}) {
+    const { srcHipsParentWorldQuat, srcHipsRestPos, offsetQuatMap, hipsParentOffset } =
+      _preparedSource || prepareRetargetSource(sourceRoot, mode);
+
+    // Leg-length ratio (e.g. GLB 1.005m / Mixamo 104.27cm ≈ 0.009638)
+    const srcHipHeight = Math.max(1e-3, srcHipsRestPos.y);
+    const tgtHipHeight = Math.max(1e-3, hipsRestPosRoot.y);
+    const rawScaleRatio = hipScale === 'auto' ? (tgtHipHeight / srcHipHeight) : Number(hipScale);
+    const scaleRatio = Number.isFinite(rawScaleRatio) && rawScaleRatio > 0 ? rawScaleRatio : (tgtHipHeight / srcHipHeight);
 
     const duration = Math.max(1e-4, sourceClip.duration || 0.001);
     const evaluatedTracks = []; // { bone, cleanName, prop: 'position'|'quaternion', interpolant, track }
@@ -1001,12 +1048,15 @@ export async function loadModularHumanoid(url, {
 
     // Single per-clip floor calibration measured in root-local meters (immune to parent transforms!),
     // followed by explicit user `groundOffset` so autoFloor never cancels groundOffset.
-    let totalShiftY = groundOffset;
-    if (autoFloor && hipsBone && Object.keys(footRestClearance).length > 0) {
+    let totalShiftY = Number.isFinite(groundOffset) ? groundOffset : 0;
+    const footEntries = Object.entries(footRestClearance);
+    if (autoFloor && hipsBone && footEntries.length > 0) {
       let minSoleY = Infinity;
       const sampleCount = 32;
       const wp = new THREE.Vector3();
       const invRootMat = new THREE.Matrix4();
+      root.updateWorldMatrix(true, false);
+      invRootMat.copy(root.matrixWorld).invert();
       for (let s = 0; s <= sampleCount; s++) {
         const st = (s / sampleCount) * duration;
         resetAllBones();
@@ -1016,9 +1066,9 @@ export async function loadModularHumanoid(url, {
           if (et.prop === 'quaternion') et.bone.quaternion.set(v[0], v[1], v[2], v[3]);
           else et.bone.position.set(v[0], v[1], v[2]);
         }
-        root.updateMatrixWorld(true);
-        invRootMat.copy(root.matrixWorld).invert();
-        for (const [fn, clearance] of Object.entries(footRestClearance)) {
+        for (let f = 0; f < footEntries.length; f++) {
+          const [fn, clearance] = footEntries[f];
+          bones[fn].updateWorldMatrix(true, false);
           bones[fn].getWorldPosition(wp).applyMatrix4(invRootMat);
           const soleY = wp.y - clearance;
           if (soleY < minSoleY) minSoleY = soleY;
@@ -1092,16 +1142,20 @@ export async function loadModularHumanoid(url, {
     const srcRoot = gltfAnim.scene;
     const anims = gltfAnim.animations || [];
     const allow = only ? new Set(only) : null;
+    const prepared = prepareRetargetSource(srcRoot, opts.mode || 'hybrid');
     const loaded = {};
     for (const srcClip of anims) {
       if (allow && !allow.has(srcClip.name)) continue;
-      loaded[srcClip.name] = retargetClip(srcRoot, srcClip, { name: srcClip.name, ...opts });
+      loaded[srcClip.name] = retargetClip(srcRoot, srcClip, { name: srcClip.name, ...opts, _preparedSource: prepared });
     }
     return loaded;
   }
 
   function applyClipEntry(entry, t, { speed = 1.0, loop = true, phaseOffset = 0 } = {}) {
-    const rawT = t * speed + phaseOffset;
+    const safeT = Number.isFinite(t) ? t : 0;
+    const safeSpeed = Number.isFinite(speed) ? speed : 1.0;
+    const safePhase = Number.isFinite(phaseOffset) ? phaseOffset : 0;
+    const rawT = safeT * safeSpeed + safePhase;
     const dur = entry.duration;
     const evalT = loop ? (((rawT % dur) + dur) % dur) : Math.max(0, Math.min(dur, rawT));
     const tracks = entry.tracks;
@@ -1128,29 +1182,16 @@ export async function loadModularHumanoid(url, {
     if (!entry) throw new Error(`Clip "${clipOrName}" not loaded in modular humanoid`);
     resetAllBones();
     applyClipEntry(entry, t, { speed, loop, phaseOffset });
-
-    if (Math.abs(headYaw) > 1e-4 || Math.abs(headPitch) > 1e-4) {
-      rot('Neck', AXIS_Y, headYaw * 0.35);
-      rot('Head', AXIS_Y, headYaw * 0.65);
-      rot('Head', AXIS_X, headPitch);
-    }
-
-    if (parts.eyes) {
-      const bCycle = ((t + phaseOffset * 0.7) % 3.4 + 3.4) % 3.4;
-      const eyeVis = blink ? !(bCycle > 3.26 && bCycle < 3.36) : true;
-      parts.eyes.forEach((m) => { if (!m.userData.__face2dHidden) m.visible = eyeVis; });
-    }
-
+    applyHeadLook(headYaw, headPitch);
+    applyBlink(t, phaseOffset, blink);
     syncAttachedProps();
   }
 
-  const tmpBlendPosA = new THREE.Vector3();
-  const tmpBlendPosB = new THREE.Vector3();
   const tmpBlendQuatA = new THREE.Quaternion();
   const tmpBlendQuatB = new THREE.Quaternion();
 
   /**
-   * Smoothly crossfade between two loaded mocap clips (`alpha` in [0, 1]) — 100% stateless!
+   * Smoothly crossfade between two loaded mocap clips (`alpha` in [0, 1]) — 100% stateless, zero per-frame allocs!
    */
   function blendClips(clipA, tA, clipB, tB, alpha, {
     speedA = 1.0,
@@ -1169,53 +1210,72 @@ export async function loadModularHumanoid(url, {
     const eB = typeof clipB === 'string' ? clips[clipB] : clipB;
     if (!eA || !eB) throw new Error('Both clips must be loaded for blendClips');
 
-    // Evaluate A into snapshot
+    // Evaluate A into pre-allocated flat typed-array scratch buffers (zero heap allocations)
     resetAllBones();
     applyClipEntry(eA, tA, { speed: speedA, loop: loopA });
-    const poseA = new Map();
     for (let i = 0; i < allBones.length; i++) {
       const b = allBones[i];
-      poseA.set(b, { pos: b.position.clone(), quat: b.quaternion.clone() });
+      const p3 = i * 3;
+      const q4 = i * 4;
+      blendPosBuf[p3] = b.position.x;
+      blendPosBuf[p3 + 1] = b.position.y;
+      blendPosBuf[p3 + 2] = b.position.z;
+      blendQuatBuf[q4] = b.quaternion.x;
+      blendQuatBuf[q4 + 1] = b.quaternion.y;
+      blendQuatBuf[q4 + 2] = b.quaternion.z;
+      blendQuatBuf[q4 + 3] = b.quaternion.w;
     }
     // Evaluate B, then SLERP/LERP from A -> B
     resetAllBones();
     applyClipEntry(eB, tB, { speed: speedB, loop: loopB });
     for (let i = 0; i < allBones.length; i++) {
       const b = allBones[i];
-      const a = poseA.get(b);
-      tmpBlendPosA.copy(a.pos);
-      tmpBlendPosB.copy(b.position);
-      b.position.lerpVectors(tmpBlendPosA, tmpBlendPosB, u);
-      tmpBlendQuatA.copy(a.quat);
-      tmpBlendQuatB.copy(b.quaternion);
-      b.quaternion.copy(tmpBlendQuatA).slerp(tmpBlendQuatB, u);
+      const p3 = i * 3;
+      const q4 = i * 4;
+      const ax = blendPosBuf[p3], ay = blendPosBuf[p3 + 1], az = blendPosBuf[p3 + 2];
+      const bp = b.position;
+      if (ax !== bp.x || ay !== bp.y || az !== bp.z) {
+        bp.x = ax + (bp.x - ax) * u;
+        bp.y = ay + (bp.y - ay) * u;
+        bp.z = az + (bp.z - az) * u;
+      }
+      const qax = blendQuatBuf[q4], qay = blendQuatBuf[q4 + 1], qaz = blendQuatBuf[q4 + 2], qaw = blendQuatBuf[q4 + 3];
+      const bq = b.quaternion;
+      const dot = Math.abs(qax * bq.x + qay * bq.y + qaz * bq.z + qaw * bq.w);
+      if (dot < 0.9999999) {
+        tmpBlendQuatA.set(qax, qay, qaz, qaw);
+        tmpBlendQuatB.copy(bq);
+        bq.copy(tmpBlendQuatA).slerp(tmpBlendQuatB, u);
+      }
     }
 
-    if (Math.abs(headYaw) > 1e-4 || Math.abs(headPitch) > 1e-4) {
-      rot('Neck', AXIS_Y, headYaw * 0.35);
-      rot('Head', AXIS_Y, headYaw * 0.65);
-      rot('Head', AXIS_X, headPitch);
-    }
-
-    if (parts.eyes) {
-      const bCycle = ((tA) % 3.4 + 3.4) % 3.4;
-      const eyeVis = blink ? !(bCycle > 3.26 && bCycle < 3.36) : true;
-      parts.eyes.forEach((m) => { if (!m.userData.__face2dHidden) m.visible = eyeVis; });
-    }
-
+    applyHeadLook(headYaw, headPitch);
+    applyBlink(tA, 0, blink);
     syncAttachedProps();
   }
 
   function dispose() {
     attachedProps.length = 0;
     if (root.parent) root.parent.remove(root);
+    const disposed = new Set();
+    const disposeMat = (m) => {
+      if (m && !disposed.has(m)) {
+        disposed.add(m);
+        m.dispose();
+      }
+    };
     root.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
-        for (const m of mats) m.dispose();
+        for (const m of mats) disposeMat(m);
       }
     });
+    for (const orig of originalMaterials.values()) {
+      const mats = Array.isArray(orig) ? orig : [orig];
+      for (const m of mats) disposeMat(m);
+    }
+    originalMaterials.clear();
   }
 
   if (outfit) setOutfit(outfit);

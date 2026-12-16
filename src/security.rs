@@ -1,7 +1,73 @@
 use anyhow::{Result, anyhow, bail};
-use std::net::{IpAddr, ToSocketAddrs};
+use std::io;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::time::Duration;
 
 use crate::schema::{Layer, LayerKind, Scene};
+
+/// Custom `ureq::Resolver` that validates every resolved IP address at connect
+/// time against `is_blocked_ip`, eliminating DNS-rebinding TOCTOU windows
+/// between URL pre-validation and socket connection.
+#[derive(Debug, Default)]
+struct SafeDnsResolver;
+
+impl ureq::Resolver for SafeDnsResolver {
+    fn resolve(&self, netloc: &str) -> io::Result<Vec<SocketAddr>> {
+        let host = extract_netloc_host(netloc);
+        if is_blocked_hostname(host) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("Blocked SSRF target host: {host}"),
+            ));
+        }
+        let addrs: Vec<SocketAddr> = netloc.to_socket_addrs()?.collect();
+        if addrs.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrNotAvailable,
+                format!("Host '{netloc}' resolved to no addresses"),
+            ));
+        }
+        for addr in &addrs {
+            if is_blocked_ip(addr.ip()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("Blocked SSRF resolved IP {} for '{netloc}'", addr.ip()),
+                ));
+            }
+        }
+        Ok(addrs)
+    }
+}
+
+fn extract_netloc_host(netloc: &str) -> &str {
+    if let Some(rest) = netloc.strip_prefix('[')
+        && let Some(end) = rest.find(']')
+    {
+        return &rest[..end];
+    }
+    netloc.rsplit_once(':').map(|(h, _)| h).unwrap_or(netloc)
+}
+
+fn is_blocked_hostname(host: &str) -> bool {
+    let trimmed = host.trim_end_matches('.');
+    trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("localhost")
+        || trimmed
+            .rsplit_once('.')
+            .is_some_and(|(_, tld)| tld.eq_ignore_ascii_case("localhost"))
+}
+
+/// Build an outbound HTTP agent with redirects disabled and connect-time IP
+/// validation via [`SafeDnsResolver`] (preventing DNS rebinding and redirect
+/// bypasses across asset downloads, webhooks, and proxies).
+pub fn build_safe_http_agent(connect_timeout: Duration, total_timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(connect_timeout)
+        .timeout(total_timeout)
+        .redirects(0)
+        .resolver(SafeDnsResolver)
+        .build()
+}
 
 /// Validates that a remote URL uses http/https and does not resolve to private, loopback,
 /// link-local, or otherwise non-routable IP addresses (SSRF protection).
@@ -10,13 +76,14 @@ pub fn validate_remote_url(raw_url: &str) -> Result<()> {
     if trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b'\\') {
         bail!("Invalid characters in URL: {raw_url}");
     }
-    let rest = if let Some(r) = trimmed.strip_prefix("https://") {
-        r
-    } else if let Some(r) = trimmed.strip_prefix("http://") {
-        r
+    let (is_https, rest) = if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://") {
+        (true, &trimmed[8..])
+    } else if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://") {
+        (false, &trimmed[7..])
     } else {
         bail!("Only http:// and https:// URLs are allowed: {raw_url}");
     };
+    let default_port = if is_https { 443 } else { 80 };
 
     // Match WHATWG URL authority termination (`/`, `\`, `?`, `#`) used by `ureq`/`url`.
     let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
@@ -30,30 +97,31 @@ pub fn validate_remote_url(raw_url: &str) -> Result<()> {
             .find(']')
             .ok_or_else(|| anyhow!("Invalid IPv6 host in URL: {raw_url}"))?;
         let h = &host_port[1..end];
-        let p = host_port[end + 1..]
-            .strip_prefix(':')
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(if trimmed.starts_with("https://") {
-                443
-            } else {
-                80
-            });
+        let after = &host_port[end + 1..];
+        let p = if after.is_empty() {
+            default_port
+        } else if let Some(p_str) = after.strip_prefix(':') {
+            p_str
+                .parse::<u16>()
+                .ok()
+                .filter(|&p| p > 0)
+                .ok_or_else(|| anyhow!("Invalid port in URL: {raw_url}"))?
+        } else {
+            bail!("Invalid authority in URL: {raw_url}");
+        };
         (h, p)
     } else if let Some((h, p_str)) = host_port.rsplit_once(':') {
-        let p = p_str.parse::<u16>().unwrap_or(80);
+        let p = p_str
+            .parse::<u16>()
+            .ok()
+            .filter(|&p| p > 0)
+            .ok_or_else(|| anyhow!("Invalid port in URL: {raw_url}"))?;
         (h, p)
     } else {
-        (
-            host_port,
-            if trimmed.starts_with("https://") {
-                443
-            } else {
-                80
-            },
-        )
+        (host_port, default_port)
     };
 
-    if host.eq_ignore_ascii_case("localhost") {
+    if is_blocked_hostname(host) {
         bail!("Blocked SSRF target host: {host}");
     }
 
@@ -84,14 +152,21 @@ pub fn validate_remote_url(raw_url: &str) -> Result<()> {
 fn is_blocked_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
             v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_multicast()
                 || v4.is_broadcast()
                 || v4.is_unspecified()
-                || v4.octets()[0] == 0
-                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64) // CGNAT 100.64.0.0/10
+                || a == 0 // 0.0.0.0/8 "this network"
+                || (a == 100 && (b & 0b1100_0000) == 64) // CGNAT 100.64.0.0/10
+                || (a == 192 && b == 0 && c == 0) // IETF protocol assignments 192.0.0.0/24
+                || (a == 192 && b == 0 && c == 2) // TEST-NET-1 192.0.2.0/24
+                || (a == 198 && (b == 18 || b == 19)) // Benchmark 198.18.0.0/15
+                || (a == 198 && b == 51 && c == 100) // TEST-NET-2 198.51.100.0/24
+                || (a == 203 && b == 0 && c == 113) // TEST-NET-3 203.0.113.0/24
+                || a >= 240 // Reserved / Class E 240.0.0.0/4
         }
         IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
@@ -132,6 +207,7 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 || (segs[0] == 0x2001 && segs[1] == 0x0000) // Teredo 2001::/32
+                || (segs[0] == 0x2001 && segs[1] == 0x0db8) // Documentation 2001:db8::/32
                 || ((segs[0] & 0xfe00) == 0xfc00) // Unique local fc00::/7
                 || ((segs[0] & 0xffc0) == 0xfe80) // Link-local fe80::/10
         }
@@ -165,6 +241,9 @@ impl Default for ServiceLimits {
 /// Validates scene limits and asset sources for untrusted API submissions.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Result<()> {
+    const MAX_FONTS: usize = 32;
+    const MAX_AUDIO_TRACKS: usize = 32;
+
     if scene.canvas.width == 0 || scene.canvas.height == 0 {
         bail!("Canvas dimensions must be > 0");
     }
@@ -201,6 +280,15 @@ pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Resu
             limits.max_duration_secs
         );
     }
+    if scene.fonts.len() > MAX_FONTS {
+        bail!("Font list ({}) exceeds maximum allowed ({MAX_FONTS})", scene.fonts.len());
+    }
+    if scene.audio.len() > MAX_AUDIO_TRACKS {
+        bail!(
+            "Audio track count ({}) exceeds maximum allowed ({MAX_AUDIO_TRACKS})",
+            scene.audio.len()
+        );
+    }
 
     for font in &scene.fonts {
         validate_asset_ref(font, limits.allow_local_paths, false)?;
@@ -222,6 +310,11 @@ fn validate_layers_assets(
 ) -> Result<()> {
     const MAX_DEPTH: usize = 16;
     const MAX_LAYERS: usize = 512;
+    const MAX_ANIMATIONS_PER_LAYER: usize = 64;
+    const MAX_KEYFRAMES_PER_ANIM: usize = 256;
+    const MAX_PARTICLES: usize = 2000;
+    const MAX_INLINE_SVG_BYTES: usize = 2 * 1024 * 1024;
+
     if depth > MAX_DEPTH {
         bail!("Layer nesting depth exceeds maximum allowed ({MAX_DEPTH})");
     }
@@ -230,11 +323,40 @@ fn validate_layers_assets(
         if *layer_count > MAX_LAYERS {
             bail!("Total layer count exceeds maximum allowed ({MAX_LAYERS})");
         }
-        if layer.blur > 200.0 || !layer.blur.is_finite() {
+        if !layer.blur.is_finite() || layer.blur < 0.0 || layer.blur > 200.0 {
             bail!(
-                "Layer blur ({}) exceeds maximum allowed (200.0)",
+                "Layer blur ({}) must be finite and within 0.0..=200.0",
                 layer.blur
             );
+        }
+        if let Some(ref s) = layer.shadow {
+            if !s.blur.is_finite() || s.blur < 0.0 || s.blur > 200.0 {
+                bail!(
+                    "Layer shadow.blur ({}) must be finite and within 0.0..=200.0",
+                    s.blur
+                );
+            }
+            if !s.offset_x.is_finite()
+                || !s.offset_y.is_finite()
+                || s.offset_x.abs() > 2000.0
+                || s.offset_y.abs() > 2000.0
+            {
+                bail!("Layer shadow offset must be finite and within -2000.0..=2000.0");
+            }
+        }
+        if layer.animations.len() > MAX_ANIMATIONS_PER_LAYER {
+            bail!(
+                "Layer animations ({}) exceed maximum allowed ({MAX_ANIMATIONS_PER_LAYER})",
+                layer.animations.len()
+            );
+        }
+        for anim in &layer.animations {
+            if anim.keyframes.len() > MAX_KEYFRAMES_PER_ANIM {
+                bail!(
+                    "Animation keyframes ({}) exceed maximum allowed ({MAX_KEYFRAMES_PER_ANIM})",
+                    anim.keyframes.len()
+                );
+            }
         }
         if let Some(ref w) = layer.wave_warp
             && (!w.amplitude.is_finite() || w.amplitude.abs() > 500.0)
@@ -281,6 +403,11 @@ fn validate_layers_assets(
                     bail!("Three.js <three> layers are disabled in service mode: {src}");
                 }
             }
+            LayerKind::Particles { count, .. } => {
+                if *count > MAX_PARTICLES {
+                    bail!("particles.count ({count}) exceeds maximum allowed ({MAX_PARTICLES})");
+                }
+            }
             LayerKind::Waveform {
                 audio_src: Some(src),
                 ..
@@ -311,7 +438,15 @@ fn validate_layers_assets(
                     bail!("Dynamic counter decimals ({decimals}) exceeds maximum allowed (12)");
                 }
             }
-            LayerKind::Svg { src, .. } => validate_asset_ref(src, allow_local_paths, true)?,
+            LayerKind::Svg { src, .. } => {
+                if src.trim().starts_with("<svg") && src.len() > MAX_INLINE_SVG_BYTES {
+                    bail!(
+                        "Inline SVG size ({} bytes) exceeds maximum allowed ({MAX_INLINE_SVG_BYTES})",
+                        src.len()
+                    );
+                }
+                validate_asset_ref(src, allow_local_paths, true)?;
+            }
             LayerKind::Container { children, .. } => {
                 validate_layers_assets(children, allow_local_paths, depth + 1, layer_count)?;
             }
@@ -327,7 +462,9 @@ fn validate_asset_ref(src: &str, allow_local_paths: bool, allow_inline_svg: bool
     if allow_inline_svg && trimmed.starts_with("<svg") {
         return Ok(());
     }
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    if (trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://"))
+        || (trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://"))
+    {
         return validate_remote_url(trimmed);
     }
     if !allow_local_paths {
@@ -339,20 +476,72 @@ fn validate_asset_ref(src: &str, allow_local_paths: bool, allow_inline_svg: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ureq::Resolver;
 
     #[test]
-    fn test_ssrf_blocks_private_and_loopback() {
-        assert!(validate_remote_url("http://127.0.0.1:8080/secret").is_err());
-        assert!(validate_remote_url("http://localhost/admin").is_err());
-        assert!(validate_remote_url("http://169.254.169.254/latest/meta-data/").is_err());
-        assert!(validate_remote_url("http://192.168.1.10/img.png").is_err());
-        assert!(validate_remote_url("http://10.0.0.1/audio.mp3").is_err());
-        assert!(validate_remote_url("http://[::1]/test").is_err());
-        assert!(validate_remote_url("file:///etc/passwd").is_err());
+    fn test_ssrf_blocks_private_loopback_reserved_and_malformed() {
+        for bad in [
+            "http://127.0.0.1:8080/secret",
+            "http://localhost/admin",
+            "http://localhost./admin",
+            "http://api.localhost/admin",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://192.168.1.10/img.png",
+            "http://10.0.0.1/audio.mp3",
+            "http://100.64.0.1/internal",
+            "http://198.18.0.1/bench",
+            "http://240.0.0.1/reserved",
+            "http://[::1]/test",
+            "http://[::ffff:127.0.0.1]/test",
+            "http://[64:ff9b::127.0.0.1]/test",
+            "http://93.184.216.34:notaport/test",
+            "http://93.184.216.34:0/test",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                validate_remote_url(bad).is_err(),
+                "expected URL to be rejected: {bad}"
+            );
+        }
     }
 
     #[test]
     fn test_ssrf_allows_public_ip() {
         assert!(validate_remote_url("https://93.184.216.34/image.png").is_ok());
+        assert!(validate_remote_url("HTTPS://93.184.216.34:443/image.png").is_ok());
+    }
+
+    #[test]
+    fn test_safe_dns_resolver_blocks_private_at_connect_time() {
+        let resolver = SafeDnsResolver;
+        assert!(resolver.resolve("127.0.0.1:80").is_err());
+        assert!(resolver.resolve("localhost:8080").is_err());
+        assert!(resolver.resolve("sub.localhost.:443").is_err());
+        assert!(resolver.resolve("[::1]:80").is_err());
+        assert!(resolver.resolve("169.254.169.254:80").is_err());
+        let ok = resolver.resolve("93.184.216.34:443").unwrap();
+        assert_eq!(ok.len(), 1);
+    }
+
+    #[test]
+    fn test_service_limits_reject_dos_shadow_blur_particles_and_negative_blur() {
+        let limits = ServiceLimits::default();
+        let bad_shadow: Scene = serde_json::from_str(
+            r##"{"canvas":{"width":320,"height":180,"fps":30,"duration_secs":1.0},"layers":[{"type":"rect","x":0,"y":0,"width":10,"height":10,"color":"#FFFFFF","shadow":{"blur":999.0}}]}"##,
+        )
+        .unwrap();
+        assert!(validate_scene_for_service(&bad_shadow, &limits).is_err());
+
+        let neg_blur: Scene = serde_json::from_str(
+            r##"{"canvas":{"width":320,"height":180,"fps":30,"duration_secs":1.0},"layers":[{"type":"rect","x":0,"y":0,"width":10,"height":10,"color":"#FFFFFF","blur":-5.0}]}"##,
+        )
+        .unwrap();
+        assert!(validate_scene_for_service(&neg_blur, &limits).is_err());
+
+        let huge_particles: Scene = serde_json::from_str(
+            r##"{"canvas":{"width":320,"height":180,"fps":30,"duration_secs":1.0},"layers":[{"type":"particles","x":0,"y":0,"count":50000,"color":"#FFFFFF"}]}"##,
+        )
+        .unwrap();
+        assert!(validate_scene_for_service(&huge_particles, &limits).is_err());
     }
 }

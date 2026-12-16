@@ -64,12 +64,13 @@ export function createTurntableShadowCatcher({
     mount,
     shadowMesh,
     update(t) {
-      stage.rotation.y = t * spinSpeed;
+      const safeT = Number.isFinite(t) ? t : 0;
+      stage.rotation.y = safeT * spinSpeed;
       if (hopAmp > 0) {
-        const wave = Math.abs(Math.sin(t * Math.PI * hopFreq));
+        const wave = Math.abs(Math.sin(safeT * Math.PI * hopFreq));
         mount.position.y = topY + wave * hopAmp;
-        const stretch = 1 + (wave - 0.35) * squashAmp;
-        const inv = 1 / Math.sqrt(Math.max(0.5, stretch));
+        const stretch = Math.max(0.5, 1 + (wave - 0.35) * squashAmp);
+        const inv = 1 / Math.sqrt(stretch);
         mount.scale.set(inv, stretch, inv);
         const shScale = Math.max(0.55, 1 - wave * 0.32);
         shadowMesh.scale.setScalar(shScale);

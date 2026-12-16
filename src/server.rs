@@ -22,7 +22,9 @@ use uuid::Uuid;
 use crate::{
     collect_lint_warnings, render_scene_to_file,
     schema::Scene,
-    security::{ServiceLimits, validate_remote_url, validate_scene_for_service},
+    security::{
+        ServiceLimits, build_safe_http_agent, validate_remote_url, validate_scene_for_service,
+    },
 };
 
 #[derive(Clone)]
@@ -605,7 +607,7 @@ async fn process_job(state: AppState, job: QueuedJob) {
             "error": err_msg,
         });
         let _ = tokio::task::spawn_blocking(move || {
-            let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).redirects(0).build();
+            let agent = build_safe_http_agent(Duration::from_secs(5), Duration::from_secs(10));
             let _ = agent.post(&webhook_url).set("Content-Type", "application/json").send_string(&payload.to_string());
         })
         .await;
@@ -668,14 +670,24 @@ pub async fn run_server(config: ServeConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn cors_middleware(req: Request<Body>, next: Next) -> Response {
+async fn cors_middleware(
+    State(state): State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
     let mut resp = if req.method() == Method::OPTIONS {
         Response::builder().status(StatusCode::NO_CONTENT).body(Body::empty()).unwrap()
     } else {
         next.run(req).await
     };
     let h = resp.headers_mut();
-    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    if let Ok(origin) = std::env::var("RUSTREN_CORS_ORIGIN")
+        && let Ok(val) = HeaderValue::from_str(origin.trim())
+    {
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
+    } else if state.config.api_key.is_none() {
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    }
     h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, DELETE, OPTIONS"));
     h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("Authorization, Content-Type"));
     resp
@@ -707,11 +719,7 @@ async fn llm_proxy_endpoint(
 
     let (api_key, body_str) = (req.api_key, req.body.to_string());
     let result = tokio::task::spawn_blocking(move || {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout(Duration::from_secs(90))
-            .redirects(0)
-            .build();
+        let agent = build_safe_http_agent(Duration::from_secs(10), Duration::from_secs(90));
         let mut r = agent.post(&url).set("Content-Type", "application/json");
         if !api_key.trim().is_empty() {
             r = r.set("Authorization", &format!("Bearer {}", api_key.trim()));
@@ -758,7 +766,7 @@ fn build_router(state: AppState) -> Router {
         .route("/jobs/:id", get(get_job_status))
         .route("/jobs/:id/video", get(download_job_video))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
-        .layer(middleware::from_fn(cors_middleware))
+        .layer(middleware::from_fn_with_state(state.clone(), cors_middleware))
         .with_state(state)
 }
 

@@ -9,22 +9,34 @@ if (!inPath || !outPath) {
 
 const spec = JSON.parse(fs.readFileSync(inPath, 'utf8'));
 const comp = spec.composition;
-const fps = comp.fps || 30;
-const totalFrames = comp.durationInFrames || 300;
+const rawFps = Number(comp.fps);
+const fps = Number.isFinite(rawFps) && rawFps > 0 ? rawFps : 30;
+const rawFrames = Number(comp.durationInFrames);
+const totalFrames = Number.isFinite(rawFrames) && rawFrames > 0 ? rawFrames : 300;
 const durationSecs = totalFrames / fps;
-const width = comp.width || 1080;
-const height = comp.height || 1920;
+const width = Number.isFinite(Number(comp.width)) && Number(comp.width) > 0 ? Number(comp.width) : 1080;
+const height = Number.isFinite(Number(comp.height)) && Number(comp.height) > 0 ? Number(comp.height) : 1920;
+
+function escapeXmlAttr(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 function normalizeColor(c) {
   if (!c || c === 'transparent' || c === 'none') return null;
-  if (c.startsWith('#')) return c;
-  const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+  if (typeof c !== 'string') return null;
+  const trimmed = c.trim();
+  if (trimmed.startsWith('#')) return trimmed;
+  const m = trimmed.match(/rgba?\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)(?:\s*,\s*(-?[\d.]+))?\s*\)/i);
   if (m) {
-    const clamp255 = (n) => Math.max(0, Math.min(255, Math.round(Number(n))));
+    const clamp255 = (n) => Math.max(0, Math.min(255, Math.round(Number(n) || 0)));
     const r = clamp255(m[1]).toString(16).padStart(2, '0');
     const g = clamp255(m[2]).toString(16).padStart(2, '0');
     const b = clamp255(m[3]).toString(16).padStart(2, '0');
-    const a = m[4] !== undefined ? clamp255(Number(m[4]) * 255).toString(16).padStart(2, '0') : 'ff';
+    const a = m[4] !== undefined ? clamp255((Number(m[4]) || 0) * 255).toString(16).padStart(2, '0') : 'ff';
     return `#${r}${g}${b}${a}`;
   }
   return null;
@@ -47,9 +59,15 @@ function convertAnims(anims, seqFromFrame) {
     if (!prop) continue;
 
     if (a.from !== undefined && a.to !== undefined) {
-      const delay = a.delay || 0;
-      const startSec = (seqFromFrame + delay) / fps;
-      const endSec = (seqFromFrame + delay + 18) / fps;
+      const startOffset = Number.isFinite(Number(a.fromFrame)) ? Number(a.fromFrame) : (Number(a.delay) || 0);
+      const durFrames = Number.isFinite(Number(a.durationInFrames)) && Number(a.durationInFrames) > 0
+        ? Number(a.durationInFrames)
+        : 18;
+      const endOffset = Number.isFinite(Number(a.toFrame))
+        ? Math.max(startOffset + 1, Number(a.toFrame))
+        : (startOffset + durFrames);
+      const startSec = (seqFromFrame + startOffset) / fps;
+      const endSec = (seqFromFrame + endOffset) / fps;
       out.push({
         property: prop,
         from: a.property === 'widthPercent' ? (a.from / 100) * width : a.from,
@@ -87,7 +105,8 @@ function convertNode(node, seqFromFrame, seqEndSec, parentW = width, parentH = h
   const anims = convertAnims(node.animations, seqFromFrame);
 
   if (node.type === 'grid') {
-    const cell = Math.max(1, Number(st.cellSize) || 72);
+    const rawCell = Number(st.cellSize);
+    const cell = Number.isFinite(rawCell) && rawCell > 0 ? Math.max(1, rawCell) : 72;
     const stroke = normalizeColor(st.strokeColor) || '#172033';
     let lines = '';
     for (let gx = 0; gx <= width; gx += cell) lines += `<line x1="${gx}" y1="0" x2="${gx}" y2="${height}" stroke="${stroke}" stroke-width="${st.strokeWidth || 1}"/>`;
@@ -105,7 +124,7 @@ function convertNode(node, seqFromFrame, seqEndSec, parentW = width, parentH = h
     return {
       type: 'svg', position: pos, start_sec: startSec, end_sec: seqEndSec,
       x, y, width: w, height: h, opacity: st.opacity ?? 1.0,
-      src: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><path d="${node.d}" stroke="${stroke}" stroke-width="${sw}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+      src: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><path d="${escapeXmlAttr(node.d)}" stroke="${stroke}" stroke-width="${sw}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     };
   }
 

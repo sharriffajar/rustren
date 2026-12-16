@@ -4,7 +4,7 @@ use anyhow::{Result, anyhow};
 use cosmic_text::{FontSystem, SwashCache};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 use tiny_skia::Pixmap;
 
@@ -216,7 +216,63 @@ fn clear_render_caches_inner() {
     super::lottie::bump_lottie_cache_epoch();
 }
 
+static ACTIVE_RENDER_SESSIONS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+pub static RENDER_CACHE_SESSION_TEST_LOCK: std::sync::Mutex<()> =
+    std::sync::Mutex::new(());
+
+fn clear_render_caches_for_session() {
+    #[cfg(test)]
+    let _guard = CACHE_OBSERVATION_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    clear_render_caches_inner();
+    super::clear_extra_render_caches();
+}
+
+/// RAII session guard for cross-frame render caches.
+///
+/// Clears caches only when transitioning `0 -> 1` active renders (on entry)
+/// and `1 -> 0` active renders (on drop), preventing concurrent HTTP server
+/// jobs from wiping another in-flight job's caches mid-render while ensuring
+/// caches are always released when the last render finishes or errors out.
+pub struct RenderCacheGuard {
+    _private: (),
+}
+
+pub fn begin_render_cache_session(reset_stats: bool) -> RenderCacheGuard {
+    let prev = ACTIVE_RENDER_SESSIONS.fetch_add(1, Ordering::AcqRel);
+    if prev == 0 {
+        if reset_stats {
+            reset_cache_stats();
+            super::clear_extra_render_caches();
+        } else {
+            clear_render_caches_for_session();
+        }
+    } else if reset_stats {
+        SVG_CACHE_HITS.store(0, Ordering::Relaxed);
+        SVG_CACHE_MISSES.store(0, Ordering::Relaxed);
+        BLUR_CACHE_HITS.store(0, Ordering::Relaxed);
+        BLUR_CACHE_MISSES.store(0, Ordering::Relaxed);
+        FRAME_DEDUP_HITS.store(0, Ordering::Relaxed);
+        FRAME_DEDUP_MISSES.store(0, Ordering::Relaxed);
+    }
+    RenderCacheGuard { _private: () }
+}
+
+impl Drop for RenderCacheGuard {
+    fn drop(&mut self) {
+        if ACTIVE_RENDER_SESSIONS.fetch_sub(1, Ordering::AcqRel) == 1 {
+            clear_render_caches_for_session();
+        }
+    }
+}
+
+#[cfg(test)]
 pub fn clear_render_caches() {
+    #[cfg(test)]
+    let _session_guard = RENDER_CACHE_SESSION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     #[cfg(test)]
     let _guard = CACHE_OBSERVATION_LOCK.read().unwrap_or_else(|e| e.into_inner());
     clear_render_caches_inner();
@@ -360,4 +416,36 @@ where
     let mut guard = RestoreFontSys(Some(entry));
     let (_, font_system, swash_cache) = guard.0.as_mut().unwrap();
     f(font_system, swash_cache)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_render_cache_guard_preserves_active_concurrent_sessions() {
+        let _session_guard = RENDER_CACHE_SESSION_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let g1 = begin_render_cache_session(false);
+        const KEY: u64 = 0xDEAD_BEEF_CAFE_BABE;
+        GLOBAL_FRAME_DEDUP_CACHE
+            .write()
+            .unwrap()
+            .insert(KEY, Arc::new(vec![1, 2, 3, 4]));
+        {
+            // Second overlapping session must NOT wipe g1's active cache on enter or exit.
+            let _g2 = begin_render_cache_session(false);
+            assert!(GLOBAL_FRAME_DEDUP_CACHE.read().unwrap().contains_key(&KEY));
+        }
+        assert!(
+            GLOBAL_FRAME_DEDUP_CACHE.read().unwrap().contains_key(&KEY),
+            "dropping one concurrent session must not wipe another active session's cache"
+        );
+        drop(g1);
+        assert!(
+            !GLOBAL_FRAME_DEDUP_CACHE.read().unwrap().contains_key(&KEY),
+            "dropping the last active session must clear global caches"
+        );
+    }
 }

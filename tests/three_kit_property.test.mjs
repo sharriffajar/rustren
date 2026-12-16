@@ -29,6 +29,7 @@ import {
   collectSharedThreeKits,
   collectSharedLocalAssets,
 } from '../scripts/render_three.mjs';
+import { cleanLabel, searchFiles } from '../scripts/mocap_catalog.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -195,8 +196,65 @@ test('composition_to_rustren.mjs maps InOut easing, clamps RGB, and survives cel
     assert.ok(out.layers[0].src.includes('#ff14ffff'), `expected clamped rgba color, got: ${out.layers[0].src.slice(0, 140)}`);
     assert.equal(out.layers[1].color, '#ff00ffff');
     assert.equal(out.layers[1].animations[0].easing, 'ease_in_out', 'cubicInOut must map to ease_in_out');
+    assert.equal(out.layers[1].animations[0].start_sec, 0);
+    assert.equal(out.layers[1].animations[0].end_sec, 1.0, 'fromFrame/toFrame must control end_sec instead of hardcoded +18');
     assert.equal(out.layers[1].animations[1].easing, 'ease_out');
     assert.equal(out.layers[1].animations[2].easing, 'ease_in');
+
+    // Negative cellSize, non-positive fps, whitespace/negative rgba, and XML-unsafe SVG path d
+    fs.writeFileSync(inJson, JSON.stringify({
+      composition: { width: 320, height: 180, fps: -5, durationInFrames: 60 },
+      globalLayers: [
+        { type: 'grid', style: { cellSize: -50, strokeColor: 'rgba( -10 , 260 , 12.6 , -0.2 )' } },
+        { type: 'path', d: 'M0 0 "L10 <10>"', style: { stroke: { color: '#ff0000', width: 2 } } },
+      ],
+      sequences: [],
+    }));
+    const res2 = spawnSync(process.execPath, [
+      path.join(REPO_ROOT, 'scripts', 'composition_to_rustren.mjs'),
+      inJson,
+      outJson,
+    ], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(res2.status, 0, `composition_to_rustren edge-case failed: ${res2.stderr}`);
+    const out2 = JSON.parse(fs.readFileSync(outJson, 'utf8'));
+    assert.equal(out2.canvas.fps, 30, 'non-positive fps must fall back to 30');
+    assert.ok(Number.isFinite(out2.canvas.duration_secs) && out2.canvas.duration_secs > 0);
+    const lineCount = (out2.layers[0].src.match(/<line /g) || []).length;
+    assert.ok(lineCount < 20, `negative cellSize should fall back to 72px, got ${lineCount} lines`);
+    assert.ok(out2.layers[0].src.includes('#00ff0d00'), `expected clamped rgba with spaces/negatives, got: ${out2.layers[0].src.slice(0, 140)}`);
+    assert.ok(out2.layers[1].src.includes('&quot;') && out2.layers[1].src.includes('&lt;'), 'SVG path d must be XML-escaped');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('cook_glb.mjs runs via symlink and normalizes mesh_cube.glb bounds cleanly', (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rustren_cook_glb_'));
+  const linkPath = path.join(tmpDir, 'cook_link.mjs');
+  const outGlb = path.join(tmpDir, 'cooked.glb');
+  const target = path.join(REPO_ROOT, 'scripts', 'cook_glb.mjs');
+  try {
+    fs.symlinkSync(target, linkPath);
+  } catch (err) {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    t.skip(`symlink unavailable: ${err.code || err.message}`);
+    return;
+  }
+  try {
+    const r = spawnSync(process.execPath, [
+      linkPath,
+      '--in', path.join(REPO_ROOT, 'assets', 'mesh_cube.glb'),
+      '--out', outGlb,
+      '--target-size', '2.0',
+    ], { encoding: 'utf8', timeout: 20000 });
+    assert.equal(r.status, 0, `symlinked cook_glb failed: ${r.stderr}\n${r.stdout}`);
+    assert.ok(fs.existsSync(outGlb), 'cooked.glb not created');
+    const metaPath = path.join(tmpDir, 'cooked.meta.json');
+    assert.ok(fs.existsSync(metaPath), 'cooked.meta.json not created');
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    const maxDim = Math.max(...meta.bounds.size);
+    assert.ok(Math.abs(maxDim - 2.0) < 0.02, `expected normalized maxDim=2.0, got ${maxDim}`);
+    assert.ok(Math.abs(meta.bounds.min[1]) < 0.02, `expected feet grounded at y=0, got y_min=${meta.bounds.min[1]}`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -337,6 +395,22 @@ test('three-kit/index.json registers every block with an exact export list', () 
   }
 });
 
+test('mocap_catalog.mjs imports cleanly and ranks exact/prefix/word-boundary matches highest', () => {
+  assert.equal(cleanLabel('Sitting_Talking__a1b2c3.fbx'), 'Sitting Talking');
+  assert.equal(cleanLabel('Walk_Loop.FBX'), 'Walk Loop');
+
+  const corpus = [
+    'Long_Prefix_Sitting_Talking_Extra__0001.fbx',
+    'Sitting_Talking__abcd12.fbx',
+    'Sitting_Talking_Idle__9999.fbx',
+    'Running_Jump__beef.fbx',
+  ];
+  const hits = searchFiles('sitting talk', corpus);
+  assert.equal(hits.length, 3);
+  assert.equal(hits[0], 'Sitting_Talking__abcd12.fbx', 'shortest prefix match should rank first');
+  assert.deepEqual(searchFiles('', corpus), corpus);
+});
+
 // ============================================================================
 // PART B — Headless Chromium WebGL + Three-Kit Property Suite (1 shared browser)
 // ============================================================================
@@ -382,6 +456,9 @@ test('Three-kit WebGL & browser property suite (all blocks + CC0 humanoid + FXAA
     import { createStatelessParticles } from '/three-kit/blocks/stateless_particles.mjs';
     import { createTurntableShadowCatcher } from '/three-kit/blocks/turntable_shadow_catcher.mjs';
     import { createPmremStudio } from '/three-kit/blocks/pmrem_studio.mjs';
+    import { createToonGradient, createCelPalette } from '/three-kit/blocks/cel_toon_ink.mjs';
+    import { makeCanvasTexture, createCard2DIn3D } from '/three-kit/blocks/card_2d_in_3d.mjs';
+    import { createNeonLine2 } from '/three-kit/blocks/neon_line2.mjs';
     import { clamp01, mulberry32 } from '/three-kit/blocks/_utils.mjs';
 
     window.__KIT__ = {
@@ -391,7 +468,8 @@ test('Three-kit WebGL & browser property suite (all blocks + CC0 humanoid + FXAA
       createNprSurfaceMaterial, attachInkOutline, applyNprToHumanoid,
       applyNprToObject, createNprSkyDome, createNprPostPass,
       createStatelessParticles, createTurntableShadowCatcher, createPmremStudio,
-      clamp01, mulberry32,
+      createToonGradient, createCelPalette, makeCanvasTexture, createCard2DIn3D,
+      createNeonLine2, clamp01, mulberry32,
     };
     window.__HARNESS_READY__ = true;
   </script>
@@ -402,21 +480,22 @@ test('Three-kit WebGL & browser property suite (all blocks + CC0 humanoid + FXAA
   const sharedThreeKits = collectSharedThreeKits(tmpDir);
   const sharedLocalAssets = collectSharedLocalAssets(tmpDir);
   const server = createStageServer(tmpDir, 'harness.html', sharedNodeModules, sharedThreeKits, sharedLocalAssets);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-
-  const puppeteer = await loadPuppeteer(sharedNodeModules);
-  const backend = resolveBackend('auto');
-  const browser = await puppeteer.launch({
-    headless: 'new',
-    executablePath: findChrome(),
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', ...glArgs(backend)],
-    env: backendEnv(backend),
-  });
-
+  let browser = null;
+  let page = null;
   const failedRequests = [];
-  let page;
   try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+
+    const puppeteer = await loadPuppeteer(sharedNodeModules);
+    const backend = resolveBackend('auto');
+    browser = await puppeteer.launch({
+      headless: 'new',
+      executablePath: findChrome(),
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', ...glArgs(backend)],
+      env: backendEnv(backend),
+    });
+
     page = await browser.newPage();
     await page.setViewport({ width: 256, height: 256, deviceScaleFactor: 1 });
     page.on('response', (resp) => {
@@ -935,10 +1014,354 @@ test('Three-kit WebGL & browser property suite (all blocks + CC0 humanoid + FXAA
       assert.equal(res.styled, true, 'applyNprToHumanoid did not apply NPR shader materials');
     });
 
+    await t.test('formal invariants: clamp01/steppedTime/director beats/WAV hardening/particles parity/FXAA resize/NaN safety', async () => {
+      const res = await page.evaluate(async () => {
+        const {
+          THREE, clamp01, steppedTime, mulberry32, createDirector,
+          loadWavEnvelope, mouthFromAmplitude, FACE_MOUTHS,
+          createStatelessParticles, loadGlbProp, createAgyMascot, createClaudeMascot,
+          loadModularHumanoid, attachFace2D, applyNprToHumanoid, createFastFxaaRenderer,
+        } = window.__KIT__;
+
+        // 1. clamp01 NaN/Infinity/-0 invariants
+        const clampOk = clamp01(NaN) === 0
+          && clamp01(-Infinity) === 0
+          && clamp01(Infinity) === 1
+          && clamp01(-0) === 0
+          && clamp01(0.42) === 0.42;
+
+        // 2. steppedTime exact IEEE-754 idempotence across tricky rates (12, 14, 23.976, 24, 29.97, 49, 60)
+        const rng = mulberry32(20261215);
+        const fpsList = [12, 14, 23.976, 24, 29.97, 49, 60];
+        let steppedFailures = 0;
+        for (const fps of fpsList) {
+          for (let i = 0; i < 60; i++) {
+            const tVal = (i < 20) ? i / fps : rng() * 50;
+            const s1 = steppedTime(tVal, fps);
+            const s2 = steppedTime(s1, fps);
+            if (!Number.isFinite(s1) || Math.abs(s2 - s1) > 1e-12) steppedFailures++;
+          }
+        }
+        const steppedNaNOk = steppedTime(NaN, 12) === 0 && steppedTime(1.5, 0) === 1.5 && steppedTime(1.5, -12) === 1.5;
+
+        // 3. director.mjs overlapping camera beats + inverted end<start + negative timeScale wrap
+        const cam = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+        const dir = createDirector(cam, {
+          beats: [
+            { start: 0, end: 5, preset: 'rack_dolly', fromPos: [0, 0, 10], toPos: [0, 0, 0], target: [0, 0, -5], arcX: 0, arcY: 0, ease: 'none' },
+            { start: 2, end: 3, preset: 'rack_dolly', fromPos: [50, 0, 10], toPos: [50, 0, 10], target: [50, 0, 0], arcX: 0, arcY: 0, ease: 'none' },
+          ],
+        });
+        dir.seek(1.0);
+        const camAt1X = cam.position.x;
+        dir.seek(2.5);
+        const camAt25X = cam.position.x;
+        dir.seek(4.0);
+        const camAt4X = cam.position.x;
+        const camAt4Z = cam.position.z;
+
+        // Inverted beat end < start must not produce NaN
+        const camInv = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+        const dirInv = createDirector(camInv, { beats: [{ start: 3, end: 1, preset: 'punch_in' }] });
+        dirInv.seek(2);
+        const invFinite = Number.isFinite(camInv.position.x) && Number.isFinite(camInv.position.z);
+
+        // Negative timeScale modular wrap on bindMixer (while t < start holds at 0)
+        const objRev = new THREE.Object3D();
+        const revTrack = new THREE.NumberKeyframeTrack('.position[x]', [0, 1], [0, 10]);
+        const revClip = new THREE.AnimationClip('rev', 1, [revTrack]);
+        const mRev = new THREE.AnimationMixer(objRev);
+        mRev.clipAction(revClip).play();
+        dir.bindMixer(mRev, { start: 1.0, timeScale: -1.0, loopDuration: 1.0 });
+        dir.seek(0.5);
+        const revBeforeStart = objRev.position.x;
+        dir.seek(1.25);
+        const revAt125 = objRev.position.x; // (-0.25 mod 1) = 0.75 -> x = 7.5
+
+        // 4. face_2d.mjs malformed WAV rejection & negative-t/NaN-amp mouthFromAmplitude
+        const origFetch = window.fetch;
+        const mockBufs = new Map();
+        const mkBuf = (bytes) => new Uint8Array(bytes).buffer;
+        // Not RIFF/WAVE
+        mockBufs.set('mock://notriff.wav', mkBuf(new Array(64).fill(0x41)));
+        // Valid RIFF/WAVE with missing fmt chunk (only data)
+        {
+          const b = new ArrayBuffer(28);
+          const dv = new DataView(b);
+          const ws = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+          ws(0, 'RIFF'); dv.setUint32(4, 20, true); ws(8, 'WAVE');
+          ws(12, 'data'); dv.setUint32(16, 8, true);
+          mockBufs.set('mock://nofmt.wav', b);
+        }
+        // Truncated fmt chunk (sz=8 < 16)
+        {
+          const b = new ArrayBuffer(36);
+          const dv = new DataView(b);
+          const ws = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+          ws(0, 'RIFF'); dv.setUint32(4, 28, true); ws(8, 'WAVE');
+          ws(12, 'fmt '); dv.setUint32(16, 8, true);
+          ws(28, 'data'); dv.setUint32(32, 0, true);
+          mockBufs.set('mock://truncfmt.wav', b);
+        }
+        // Float format (3) with invalid 16-bit depth
+        {
+          const b = new ArrayBuffer(44);
+          const dv = new DataView(b);
+          const ws = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+          ws(0, 'RIFF'); dv.setUint32(4, 36, true); ws(8, 'WAVE');
+          ws(12, 'fmt '); dv.setUint32(16, 16, true);
+          dv.setUint16(20, 3, true); dv.setUint16(22, 1, true); dv.setUint32(24, 8000, true);
+          dv.setUint32(28, 16000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+          ws(36, 'data'); dv.setUint32(40, 0, true);
+          mockBufs.set('mock://float16.wav', b);
+        }
+        window.fetch = async (url) => {
+          if (mockBufs.has(url)) return { ok: true, status: 200, arrayBuffer: async () => mockBufs.get(url).slice(0) };
+          return origFetch(url);
+        };
+        const wavRejects = {};
+        try {
+          for (const k of mockBufs.keys()) {
+            let threw = false;
+            try { await loadWavEnvelope(k, 24); } catch { threw = true; }
+            wavRejects[k] = threw;
+          }
+        } finally {
+          window.fetch = origFetch;
+        }
+        const negMouth = mouthFromAmplitude(0.5, -12.34, { speaking: true });
+        const nanMouth = mouthFromAmplitude(NaN, -5.0, { speaking: true });
+        const mouthGuardsOk = FACE_MOUTHS.includes(negMouth) && FACE_MOUTHS.includes(nanMouth);
+
+        // 5. stateless_particles exact Three.js Euler(XYZ) matrix parity + NaN/count=0/dispose detach
+        let maxParticleErr = 0;
+        const tmpMat = new THREE.Matrix4();
+        const dummy = new THREE.Object3D();
+        const dp = new THREE.Vector3(), dq = new THREE.Quaternion(), ds = new THREE.Vector3();
+        for (const preset of ['dust', 'sparks', 'snow', 'confetti', 'speed_lines']) {
+          const p = createStatelessParticles({ preset, count: 16, seed: 1234 });
+          p.update(1.73);
+          for (let i = 0; i < 16; i++) {
+            p.object.getMatrixAt(i, tmpMat);
+            tmpMat.decompose(dp, dq, ds);
+            dummy.position.copy(dp);
+            dummy.rotation.setFromQuaternion(dq, 'XYZ');
+            dummy.scale.copy(ds);
+            dummy.updateMatrix();
+            for (let k = 0; k < 16; k++) {
+              maxParticleErr = Math.max(maxParticleErr, Math.abs(tmpMat.elements[k] - dummy.matrix.elements[k]));
+            }
+          }
+          p.dispose();
+        }
+        const pZero = createStatelessParticles({ count: 0, bounds: [-5, NaN, 0], speed: NaN });
+        const pHolder = new THREE.Group();
+        pHolder.add(pZero.object);
+        pZero.update(NaN);
+        pZero.dispose();
+        const particleDetached = pZero.object.parent === null;
+
+        // 6. glb_prop negative timeScale & mascot dispose detach
+        const revProp = await loadGlbProp('/starter-mocap/quaternius_ual_basic_cc0.glb', { loop: true, timeScale: -1.0 });
+        revProp.update(0.25);
+        const revPropTime = revProp.mixer?._actions?.[0]?.time ?? 0;
+        revProp.update(NaN);
+        revProp.dispose();
+
+        const mScene = new THREE.Scene();
+        const agy2 = await createAgyMascot();
+        const claude2 = createClaudeMascot();
+        mScene.add(agy2.object, claude2.object);
+        agy2.dispose();
+        claude2.dispose();
+        const mascotsDetached = agy2.object.parent === null && claude2.object.parent === null;
+
+        // 7. modular_humanoid blendClips parity + NaN resilience + applyNprToHumanoid skipping __isFace2D
+        const h = await loadModularHumanoid('/starter-mocap/quaternius_mannequin_cc0.glb');
+        const clips = await h.loadClips('/starter-mocap/quaternius_ual_basic_cc0.glb');
+        const clipNames = Object.keys(clips);
+        h.blendClips(clipNames[0], 0.3, clipNames[1], 0.6, 0.5);
+        const blend1 = Object.values(h.bones).flatMap((b) => [b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w]);
+        h.blendClips(clipNames[0], 1.2, clipNames[1], 0.1, 0.8);
+        h.blendClips(clipNames[0], 0.3, clipNames[1], 0.6, 0.5);
+        const blend2 = Object.values(h.bones).flatMap((b) => [b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w]);
+        const blendNan = blend1.some((v) => !Number.isFinite(v));
+        const blendDiff = blend1.reduce((m, v, i) => Math.max(m, Math.abs(v - blend2[i])), 0);
+        h.setPose(NaN, { pose: 'walk', speed: NaN, headYaw: NaN, headPitch: NaN });
+        const poseNan = Object.values(h.bones).some((b) => !Number.isFinite(b.quaternion.x) || !Number.isFinite(b.position.y));
+
+        const f2 = attachFace2D(h, { resolution: 128 });
+        h.parts.body.push(f2.mesh); // simulate caller or mesh list containing Face2D
+        const origFaceMat2 = f2.mesh.material;
+        const humNpr2 = applyNprToHumanoid(h, { style: 'anime' });
+        const humNprSkippedFace = f2.mesh.material === origFaceMat2;
+        humNpr2.dispose();
+        f2.dispose();
+        h.dispose();
+
+        // 8. FXAA dynamic resize invariant
+        const canvas = document.getElementById('gl');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, preserveDrawingBuffer: true });
+        renderer.setSize(128, 128, false);
+        renderer.setClearColor(0x000000, 0);
+        const scene = new THREE.Scene();
+        const cam2 = new THREE.PerspectiveCamera(45, 1, 0.1, 20);
+        cam2.position.set(0, 0, 4);
+        const box = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 1.2), new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
+        scene.add(box);
+        const fxaa = createFastFxaaRenderer(renderer, { width: 128, height: 128 });
+        fxaa.render(scene, cam2);
+        // Resize renderer without recreating fxaa
+        renderer.setSize(192, 96, false);
+        cam2.aspect = 192 / 96;
+        cam2.updateProjectionMatrix();
+        fxaa.render(scene, cam2);
+        const gl = renderer.getContext();
+        const pxCorner = new Uint8Array(4);
+        const pxCenter = new Uint8Array(4);
+        gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxCorner);
+        gl.readPixels(96, 48, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxCenter);
+        fxaa.dispose();
+        box.geometry.dispose();
+        box.material.dispose();
+        renderer.dispose();
+
+        return {
+          clampOk, steppedFailures, steppedNaNOk,
+          camAt1X, camAt25X, camAt4X, camAt4Z, invFinite,
+          revBeforeStart, revAt125,
+          wavRejects, mouthGuardsOk,
+          maxParticleErr, particleDetached,
+          revPropTime, mascotsDetached,
+          blendNan, blendDiff, poseNan, humNprSkippedFace,
+          resizeCornerAlpha: pxCorner[3], resizeCenterAlpha: pxCenter[3],
+        };
+      });
+
+      assert.equal(res.clampOk, true, 'clamp01 failed NaN/Infinity/-0 invariants');
+      assert.equal(res.steppedFailures, 0, `steppedTime broke idempotence ${res.steppedFailures} times`);
+      assert.equal(res.steppedNaNOk, true, 'steppedTime failed NaN/non-positive fps guard');
+      assert.ok(Math.abs(res.camAt1X) < 1e-2, `beat0 at t=1 expected x~0, got ${res.camAt1X}`);
+      assert.ok(Math.abs(res.camAt25X - 50) < 1e-2, `cutaway beat1 at t=2.5 expected x~50, got ${res.camAt25X}`);
+      assert.ok(Math.abs(res.camAt4X) < 1e-2 && Math.abs(res.camAt4Z - 2) < 0.25, `at t=4.0 director must return to enclosing beat0, got (${res.camAt4X}, ${res.camAt4Z})`);
+      assert.equal(res.invFinite, true, 'inverted end<start beat produced NaN');
+      assert.ok(Math.abs(res.revBeforeStart) < 1e-3, `mixer before start must hold 0, got ${res.revBeforeStart}`);
+      assert.ok(Math.abs(res.revAt125 - 7.5) < 0.05, `negative timeScale bindMixer did not wrap modulo loopDuration: got ${res.revAt125}`);
+      for (const [k, threw] of Object.entries(res.wavRejects)) {
+        assert.equal(threw, true, `malformed WAV ${k} was not rejected`);
+      }
+      assert.equal(res.mouthGuardsOk, true, 'mouthFromAmplitude failed negative t or NaN amp guard');
+      assert.ok(res.maxParticleErr < 1e-5, `stateless_particles matrix diverged from THREE.Object3D: ${res.maxParticleErr}`);
+      assert.equal(res.particleDetached, true, 'stateless_particles.dispose() did not detach mesh');
+      assert.ok(res.revPropTime > 0, `glb_prop negative timeScale froze at ${res.revPropTime}`);
+      assert.equal(res.mascotsDetached, true, 'mascot dispose() did not detach root from parent');
+      assert.equal(res.blendNan, false, 'blendClips produced NaN');
+      assert.ok(res.blendDiff < 1e-5, `blendClips seek-order diverged: ${res.blendDiff}`);
+      assert.equal(res.poseNan, false, 'setPose(NaN) produced NaN bone state');
+      assert.equal(res.humNprSkippedFace, true, 'applyNprToHumanoid overwrote __isFace2D mesh');
+      assert.equal(res.resizeCornerAlpha, 0, `FXAA dynamic resize broke corner alpha: ${res.resizeCornerAlpha}`);
+      assert.equal(res.resizeCenterAlpha, 255, `FXAA dynamic resize broke center alpha: ${res.resizeCenterAlpha}`);
+    });
+
+    await t.test('remaining blocks invariants: cel_toon_ink, card_2d_in_3d, neon_line2, turntable volume conservation', async () => {
+      const res = await page.evaluate(() => {
+        const {
+          THREE, createToonGradient, createCelPalette,
+          makeCanvasTexture, createCard2DIn3D, createNeonLine2,
+          createTurntableShadowCatcher,
+        } = window.__KIT__;
+
+        // 1. cel_toon_ink empty & non-finite levels
+        const gEmpty = createToonGradient([]);
+        const gNan = createToonGradient([NaN, -50, 999]);
+        const toonOk = gEmpty.image.width >= 1 && gNan.image.width === 3
+          && gNan.image.data[0] === 175 && gNan.image.data[4] === 0 && gNan.image.data[8] === 255;
+        gEmpty.dispose();
+        gNan.dispose();
+        const pal = createCelPalette({ levels: [] });
+        const celBox = pal.box(1, 1, 1, 0x38bdf8, { outline: 'both' });
+        const celOk = celBox.children.length === 2;
+        celBox.geometry.dispose();
+        celBox.material.dispose();
+        pal.dispose();
+
+        // 2. card_2d_in_3d zero canvas size + NaN t + dispose detach
+        const tex = makeCanvasTexture(0, -10, (ctx, w, h) => {
+          ctx.fillStyle = '#22d3ee';
+          ctx.fillRect(0, 0, w, h);
+        });
+        const cardScene = new THREE.Scene();
+        const card = createCard2DIn3D({ texture: tex, bobAmp: 0.25, position: [0, 1.5, 0] });
+        cardScene.add(card.object);
+        card.update(NaN);
+        const cardPosFinite = Number.isFinite(card.object.position.y);
+        card.dispose();
+        tex.dispose();
+        const cardDetached = card.object.parent === null;
+
+        // 3. neon_line2 init reveal state, [0,0] resolution clamp, NaN t, dispose detach
+        const lineScene = new THREE.Scene();
+        const neon = createNeonLine2({
+          points: [[0, 0, 0], [1, 1, 0], [2, 0, 1]],
+          dashed: true,
+          drawStart: 1.0,
+          drawEnd: 2.0,
+          resolution: [0, 0],
+        });
+        lineScene.add(neon.object);
+        const initHidden = neon.object.visible === false && neon.geometry.instanceCount === 0;
+        const resClamped = neon.material.resolution.x >= 1 && neon.material.resolution.y >= 1;
+        neon.update(NaN);
+        const dashFinite = Number.isFinite(neon.material.dashOffset);
+        neon.update(2.0);
+        const fullDrawn = neon.object.visible === true && neon.geometry.instanceCount > 0;
+        neon.dispose();
+        const neonDetached = neon.object.parent === null;
+
+        // 4. turntable_shadow_catcher NaN safety + exact volume conservation under extreme squashAmp
+        const tt = createTurntableShadowCatcher({ hopAmp: 0.5, squashAmp: -5.0 });
+        tt.update(NaN);
+        const ttNanSafe = Number.isFinite(tt.mount.position.y) && Number.isFinite(tt.mount.scale.x);
+        let maxVolErr = 0;
+        let minScaleY = Infinity;
+        for (const sq of [-5.0, -1.5, 0.08, 2.5, 8.0]) {
+          const t2 = createTurntableShadowCatcher({ hopAmp: 0.4, squashAmp: sq });
+          for (let k = 0; k < 25; k++) {
+            t2.update(k * 0.07);
+            const s = t2.mount.scale;
+            const vol = s.x * s.y * s.z;
+            maxVolErr = Math.max(maxVolErr, Math.abs(vol - 1.0));
+            minScaleY = Math.min(minScaleY, s.y);
+          }
+          t2.dispose();
+        }
+        tt.dispose();
+
+        return {
+          toonOk, celOk, cardPosFinite, cardDetached,
+          initHidden, resClamped, dashFinite, fullDrawn, neonDetached,
+          ttNanSafe, maxVolErr, minScaleY,
+        };
+      });
+
+      assert.equal(res.toonOk, true, 'createToonGradient failed empty/NaN level guard');
+      assert.equal(res.celOk, true, 'createCelPalette.box outline failed');
+      assert.equal(res.cardPosFinite, true, 'card_2d_in_3d update(NaN) produced NaN position');
+      assert.equal(res.cardDetached, true, 'card_2d_in_3d dispose() did not detach');
+      assert.equal(res.initHidden, true, 'neon_line2 drawStart>0 flashed visible before first update');
+      assert.equal(res.resClamped, true, 'neon_line2 allowed 0x0 resolution');
+      assert.equal(res.dashFinite, true, 'neon_line2 update(NaN) produced NaN dashOffset');
+      assert.equal(res.fullDrawn, true, 'neon_line2 did not draw at t=drawEnd');
+      assert.equal(res.neonDetached, true, 'neon_line2 dispose() did not detach from parent');
+      assert.equal(res.ttNanSafe, true, 'turntable update(NaN) produced NaN');
+      assert.ok(res.minScaleY >= 0.5, `turntable scale.y fell below 0.5: ${res.minScaleY}`);
+      assert.ok(res.maxVolErr < 1e-6, `turntable volume conservation violated: max err=${res.maxVolErr}`);
+    });
+
     assert.deepEqual(failedRequests, [], `Unexpected HTTP >=400 requests in harness: ${failedRequests.join(', ')}`);
   } finally {
     if (page) await page.close().catch(() => {});
-    await browser.close().catch(() => {});
+    if (browser) await browser.close().catch(() => {});
     server.close();
     cleanupNvidiaIcd();
     fs.rmSync(tmpDir, { recursive: true, force: true });

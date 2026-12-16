@@ -137,7 +137,9 @@ export function resolveStyleName(style) {
  * Keep camera at full 24fps while stepping character pose time for Spider-Verse / hand-drawn feel!
  */
 export function steppedTime(t, fps = 12) {
-  return fps > 0 ? Math.floor(t * fps) / fps : t;
+  if (!Number.isFinite(t)) return 0;
+  if (!Number.isFinite(fps) || fps <= 0) return t;
+  return Math.floor(t * fps + 1e-9) / fps;
 }
 
 const DEFAULT_LIGHT_DIR = new THREE.Vector3(0.58, 0.72, 0.45).normalize();
@@ -376,6 +378,7 @@ export function applyNprToHumanoid(humanoid, {
     const isSkin = paletteKey === 'body';
     const isFlatDark = paletteKey === 'eyes' || paletteKey === 'eyebrows';
     for (const mesh of meshList) {
+      if (!mesh || mesh.userData?.__isNprOutline || mesh.userData?.__isFace2D) continue;
       const mat = createNprSurfaceMaterial({ style, isSkin, isFlatDark, lightDir });
       mesh.material = mat;
       surfaceEntries.push({ partKey: paletteKey, mat });

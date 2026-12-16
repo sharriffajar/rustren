@@ -26,32 +26,28 @@ static GRAIN_LUT_256: std::sync::LazyLock<[i8; 256 * 256]> = std::sync::LazyLock
 /// removing the redundant work. Bounded to one entry, so memory stays flat.
 #[derive(Default)]
 struct SurfaceXLut {
-    key: Option<(usize, i32, i32, u32)>,
+    key: Option<(usize, i32, i32)>,
     width: usize,
     vx: Vec<f32>,
-    xstep: Vec<f32>,
     txs: Vec<usize>,
 }
 
 impl SurfaceXLut {
-    fn ensure(&mut self, w: usize, bx: i32, grain_ox: i32, step_uv: f32) {
-        let key = (w, bx, grain_ox, step_uv.to_bits());
+    fn ensure(&mut self, w: usize, bx: i32, grain_ox: i32) {
+        let key = (w, bx, grain_ox);
         if self.key == Some(key) && self.width == w {
             return;
         }
         self.key = Some(key);
         self.width = w;
         self.vx.clear();
-        self.xstep.clear();
         self.txs.clear();
         self.vx.reserve(w);
-        self.xstep.reserve(w);
         self.txs.reserve(w);
         let half_w = (w as f32 * 0.5).max(1.0);
         for x in 0..w {
             let nx = (x as f32 + 0.5 - half_w) / half_w;
             self.vx.push(nx * nx);
-            self.xstep.push(x as f32 * step_uv);
             self.txs.push(((bx + x as i32 + grain_ox) & 255) as usize);
         }
     }
@@ -61,6 +57,23 @@ thread_local! {
     static SURFACE_X_LUT: std::cell::RefCell<SurfaceXLut> =
         std::cell::RefCell::new(SurfaceXLut::default());
 }
+
+static INV_ALPHA_LUT: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| {
+    let mut lut = [0.0f32; 256];
+    for (i, slot) in lut.iter_mut().enumerate().skip(1) {
+        *slot = 1.0 / (i as f32);
+    }
+    lut
+});
+
+/// Precomputed `sqrt(luma) * 0.95` for quantized luma in `0..=255`.
+static HALFTONE_DOT_R_LUT: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| {
+    let mut lut = [0.0f32; 256];
+    for (i, slot) in lut.iter_mut().enumerate() {
+        *slot = (i as f32 / 255.0).sqrt() * 0.95;
+    }
+    lut
+});
 
 /// Apply deterministic per-pixel surface effects (vignette, halftone, film grain)
 /// strictly within the cropped bounding box `(bx, by, pw, ph)`.
@@ -79,9 +92,9 @@ pub(in crate::renderer) fn apply_surface_effects_cropped(
     if w == 0 || h == 0 || (grain <= 0.0 && vignette <= 0.0 && halftone <= 0.0) {
         return;
     }
-    let vig = vignette.clamp(0.0, 1.0);
-    let gr = grain.clamp(0.0, 1.0);
-    let has_ht = halftone > 0.0;
+    let vig = if vignette.is_finite() { vignette.clamp(0.0, 1.0) } else { 0.0 };
+    let gr = if grain.is_finite() { grain.clamp(0.0, 1.0) } else { 0.0 };
+    let has_ht = halftone.is_finite() && halftone > 0.0;
     let is_film_grain = grain_mode == crate::schema::GrainMode::Film;
 
     let frame_seed = if is_film_grain {
@@ -114,9 +127,8 @@ pub(in crate::renderer) fn apply_surface_effects_cropped(
 
     SURFACE_X_LUT.with(|cell_ref| {
         let mut xlut = cell_ref.borrow_mut();
-        xlut.ensure(w, bx, grain_ox, step_uv);
+        xlut.ensure(w, bx, grain_ox);
         let vx: &[f32] = &xlut.vx;
-        let xstep: &[f32] = &xlut.xstep;
         let txs: &[usize] = &xlut.txs;
         let data = pm.data_mut();
 
@@ -141,7 +153,7 @@ pub(in crate::renderer) fn apply_surface_effects_cropped(
                     } else {
                         txs[x]
                     };
-                    let delta = (lut[ty | tx] as i32 * scale_q8 * (a as i32)) / 65536;
+                    let delta = (lut[ty | tx] as i32 * scale_q8 * (a as i32)) >> 16;
                     let ai = a as i32;
                     px[0] = (px[0] as i32 + delta).clamp(0, ai) as u8;
                     px[1] = (px[1] as i32 + delta).clamp(0, ai) as u8;
@@ -196,19 +208,38 @@ pub(in crate::renderer) fn apply_surface_effects_cropped(
             return;
         }
 
+        // Halftone (+ optional vignette + optional grain) fast path:
+        // incremental fractional UV stepping eliminates 2x floor()/px,
+        // LUTs eliminate per-pixel float division and luma sqrt().
         let half_h = (h as f32 * 0.5).max(1.0);
         let wx0 = bx as f32 + 0.5;
         let gr_amp = gr * (grain_amp / (127.0 * 255.0));
+        let has_vig = vig > 0.0;
+        let has_gr = gr > 0.0;
+        let vig_k = vig * 0.375;
+        let inv_a_lut = &*INV_ALPHA_LUT;
+        let dot_r_lut = &*HALFTONE_DOT_R_LUT;
 
         for y in 0..h {
             let ny = (y as f32 + 0.5 - half_h) / half_h;
             let ny_sq = ny * ny;
             let wyf = (by + y as i32) as f32 + 0.5;
-            let u_row = (wx0 + wyf) * step_uv;
-            let v_row = (wyf - wx0) * step_uv;
+            let mut u = ((wx0 + wyf) * step_uv).rem_euclid(1.0);
+            let mut v = ((wyf - wx0) * step_uv).rem_euclid(1.0);
             let ty = (((by + y as i32 + grain_oy) & 255) as usize) << 8;
             let row = &mut data[y * w * 4..(y + 1) * w * 4];
             for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let fx = u - 0.5;
+                let fy = v - 0.5;
+                u += step_uv;
+                if u >= 1.0 {
+                    u -= 1.0;
+                }
+                v -= step_uv;
+                if v < 0.0 {
+                    v += 1.0;
+                }
+
                 let a = px[3];
                 if a == 0 {
                     continue;
@@ -218,38 +249,34 @@ pub(in crate::renderer) fn apply_surface_effects_cropped(
                 let mut g = px[1] as f32;
                 let mut b = px[2] as f32;
 
-                if vig > 0.0 {
-                    let r2 = (vx[x] + ny_sq) * 0.5;
-                    let factor = (1.0 - vig * (r2 * 0.75).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                if has_vig {
+                    let factor = (1.0 - ((vx[x] + ny_sq) * vig_k).min(vig)).max(0.0);
                     r *= factor;
                     g *= factor;
                     b *= factor;
                 }
 
-                if has_ht {
-                    let u = u_row + xstep[x];
-                    let v = v_row - xstep[x];
-                    let fx = u - u.floor() - 0.5;
-                    let fy = v - v.floor() - 0.5;
-                    let dist = (fx * fx + fy * fy).sqrt() * std::f32::consts::SQRT_2;
-                    let luma = ((0.299 * r + 0.587 * g + 0.114 * b) / af).clamp(0.0, 1.0);
-                    let dot_r = luma.sqrt() * 0.95;
-                    let cov = ((dot_r - dist) * ht_scale + 0.5).clamp(0.15, 1.0);
-                    r *= cov;
-                    g *= cov;
-                    b *= cov;
-                }
+                let dist = (fx * fx + fy * fy).sqrt() * std::f32::consts::SQRT_2;
+                let luma_idx = ((0.299 * r + 0.587 * g + 0.114 * b)
+                    * inv_a_lut[a as usize]
+                    * 255.0)
+                    .clamp(0.0, 255.0) as usize;
+                let dot_r = dot_r_lut[luma_idx];
+                let cov = ((dot_r - dist) * ht_scale + 0.5).clamp(0.15, 1.0);
+                r *= cov;
+                g *= cov;
+                b *= cov;
 
-                if gr > 0.0 {
+                if has_gr {
                     let delta = (lut[ty | txs[x]] as f32) * gr_amp * af;
                     r = (r + delta).clamp(0.0, af);
                     g = (g + delta).clamp(0.0, af);
                     b = (b + delta).clamp(0.0, af);
                 }
 
-                px[0] = r.round().clamp(0.0, af) as u8;
-                px[1] = g.round().clamp(0.0, af) as u8;
-                px[2] = b.round().clamp(0.0, af) as u8;
+                px[0] = (r + 0.5).min(af) as u8;
+                px[1] = (g + 0.5).min(af) as u8;
+                px[2] = (b + 0.5).min(af) as u8;
             }
         }
     });

@@ -16,12 +16,12 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import { spawnSync } from 'child_process';
 import { NodeIO, getBounds } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dedup, prune, quantize, simplify, weld } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
+import { isDirectInvocation } from './render_three.mjs';
 
 function parseArgs(argv) {
   const args = {
@@ -245,7 +245,7 @@ export async function cookGlb(args) {
   return { outPath, metaPath, meta };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+if (isDirectInvocation(import.meta.url)) {
   const args = parseArgs(process.argv);
   cookGlb(args)
     .then(({ outPath, metaPath, meta }) => {

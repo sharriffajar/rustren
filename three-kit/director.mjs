@@ -174,9 +174,10 @@ export function createDirector(camera, opts = {}) {
 
   function addCameraBeats(beats) {
     for (const beat of beats) {
-      const start = Number(beat.start ?? 0);
-      const end = Number(beat.end ?? (start + Number(beat.duration ?? 2.0)));
-      const duration = Math.max(1e-4, end - start);
+      const start = Number.isFinite(Number(beat.start)) ? Number(beat.start) : 0;
+      const rawEnd = beat.end !== undefined ? Number(beat.end) : (start + Number(beat.duration ?? 2.0));
+      const end = Number.isFinite(rawEnd) ? Math.max(start + 1e-4, rawEnd) : start + 2.0;
+      const duration = end - start;
       const compiled = compileCameraPreset(beat);
       const proxy = { u: 0 };
       tl.fromTo(
@@ -232,14 +233,23 @@ export function createDirector(camera, opts = {}) {
     tl.totalTime(sec, true);
 
     if (cameraBeats.length > 0) {
-      let active = cameraBeats[0];
+      // Prefer the latest beat whose [start, end] interval actually contains `sec`
+      // (so a short nested cutaway beat returns cleanly to an enclosing longer beat).
+      // If between beats, hold the latest started beat; before all beats, hold beat 0.
+      let active = null;
+      let lastStarted = cameraBeats[0];
       for (let i = 0; i < cameraBeats.length; i++) {
-        if (sec >= cameraBeats[i].start - 1e-6) {
-          active = cameraBeats[i];
+        const b = cameraBeats[i];
+        if (sec >= b.start - 1e-6) {
+          lastStarted = b;
+          if (sec <= b.end + 1e-6) {
+            active = b;
+          }
         } else {
           break;
         }
       }
+      if (!active) active = lastStarted;
       const u = sec <= active.start ? 0 : sec >= active.end ? 1 : active.proxy.u;
       if (Math.abs(camera.fov - defaultFov) > 1e-4) {
         camera.fov = defaultFov;
@@ -249,9 +259,13 @@ export function createDirector(camera, opts = {}) {
     }
 
     for (const m of mixers) {
-      let lt = Math.max(0, (sec - m.start) * m.timeScale);
+      const elapsed = Math.max(0, sec - m.start);
+      const raw = elapsed * m.timeScale;
+      let lt;
       if (m.loopDuration && m.loopDuration > 0) {
-        lt = lt % m.loopDuration;
+        lt = ((raw % m.loopDuration) + m.loopDuration) % m.loopDuration;
+      } else {
+        lt = Math.max(0, raw);
       }
       seekMixerStateless(m.mixer, lt);
     }

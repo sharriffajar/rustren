@@ -43,8 +43,10 @@ export function createNeonLine2({
   geometry.setPositions(positions);
   const totalSegments = sampled.length - 1;
 
-  const resW = resolution ? resolution[0] : (typeof window !== 'undefined' ? window.innerWidth : 720);
-  const resH = resolution ? resolution[1] : (typeof window !== 'undefined' ? window.innerHeight : 1280);
+  const rawW = resolution ? resolution[0] : (typeof window !== 'undefined' ? window.innerWidth : 720);
+  const rawH = resolution ? resolution[1] : (typeof window !== 'undefined' ? window.innerHeight : 1280);
+  const resW = Math.max(1, Number.isFinite(rawW) ? rawW : 720);
+  const resH = Math.max(1, Number.isFinite(rawH) ? rawH : 1280);
   const material = new LineMaterial({
     color,
     linewidth,
@@ -60,24 +62,32 @@ export function createNeonLine2({
   const line = new Line2(geometry, material);
   line.computeLineDistances();
 
+  function update(t) {
+    const safeT = Number.isFinite(t) ? t : 0;
+    if (dashed) {
+      material.dashOffset = -safeT * dashSpeed;
+    }
+    if (drawEnd > drawStart) {
+      const u = clamp01((safeT - drawStart) / (drawEnd - drawStart));
+      // Ease-out cubic reveal
+      const eased = 1 - Math.pow(1 - u, 3);
+      const segs = Math.round(totalSegments * eased);
+      line.visible = segs > 0;
+      geometry.instanceCount = segs;
+    }
+  }
+
+  if (drawEnd > drawStart) {
+    update(0);
+  }
+
   return {
     object: line,
     material,
     geometry,
-    update(t) {
-      if (dashed) {
-        material.dashOffset = -t * dashSpeed;
-      }
-      if (drawEnd > drawStart) {
-        const u = clamp01((t - drawStart) / (drawEnd - drawStart));
-        // Ease-out cubic reveal
-        const eased = 1 - Math.pow(1 - u, 3);
-        const segs = Math.round(totalSegments * eased);
-        line.visible = segs > 0;
-        geometry.instanceCount = segs;
-      }
-    },
+    update,
     dispose() {
+      if (line.parent) line.parent.remove(line);
       geometry.dispose();
       material.dispose();
     },

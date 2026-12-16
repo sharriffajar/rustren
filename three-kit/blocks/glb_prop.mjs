@@ -63,13 +63,16 @@ export async function loadGlbProp(url, {
 
   function update(t) {
     if (!mixer) return;
-    let lt = Math.max(0, (t - start) * timeScale);
+    const safeT = Number.isFinite(t) ? t : 0;
+    const elapsed = Math.max(0, safeT - start);
+    const raw = elapsed * timeScale;
+    let lt;
     if (clipDuration <= 0) {
       lt = 0;
     } else if (loop) {
-      lt = lt % clipDuration;
+      lt = ((raw % clipDuration) + clipDuration) % clipDuration;
     } else {
-      lt = Math.min(lt, clipDuration);
+      lt = Math.max(0, Math.min(raw, clipDuration));
     }
     seekMixerStateless(mixer, lt);
   }

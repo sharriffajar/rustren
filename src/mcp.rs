@@ -6,12 +6,17 @@
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use crate::actions::{ActionRequest, apply_action_to_json};
-use crate::schema::Scene;
+use crate::assets::AssetStore;
+use crate::schema::{Layer, LayerKind, Scene};
 
 const DEFAULT_MAX_INLINE_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MULTI_SNAPSHOT_INLINE_FRAMES: usize = 8;
@@ -78,32 +83,196 @@ pub fn run_mcp_server(scene_path: &Path) -> Result<()> {
             out.flush()?;
         }
     }
+    shutdown_warm_three_daemon();
     Ok(())
 }
 
 /// Zero-dependency RFC 4648 Base64 encoder for MCP `image` content blocks.
 pub(crate) fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
+    let mut out = Vec::with_capacity(input.len().div_ceil(3) * 4);
+    let mut chunks = input.chunks_exact(3);
+    for chunk in chunks.by_ref() {
+        let triple = ((chunk[0] as u32) << 16) | ((chunk[1] as u32) << 8) | (chunk[2] as u32);
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize]);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize]);
+        out.push(TABLE[((triple >> 6) & 0x3F) as usize]);
+        out.push(TABLE[(triple & 0x3F) as usize]);
+    }
+    let rem = chunks.remainder();
+    match rem.len() {
+        1 => {
+            let triple = (rem[0] as u32) << 16;
+            out.push(TABLE[((triple >> 18) & 0x3F) as usize]);
+            out.push(TABLE[((triple >> 12) & 0x3F) as usize]);
+            out.push(b'=');
+            out.push(b'=');
         }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
+        2 => {
+            let triple = ((rem[0] as u32) << 16) | ((rem[1] as u32) << 8);
+            out.push(TABLE[((triple >> 18) & 0x3F) as usize]);
+            out.push(TABLE[((triple >> 12) & 0x3F) as usize]);
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize]);
+            out.push(b'=');
+        }
+        _ => {}
+    }
+    String::from_utf8(out).expect("base64 output is strictly ASCII")
+}
+
+static MCP_ASSET_CACHE: OnceLock<Mutex<Option<(u64, Arc<AssetStore>)>>> = OnceLock::new();
+
+fn hash_asset_path_meta(hasher: &mut DefaultHasher, base_dir: Option<&Path>, src: &str) {
+    src.hash(hasher);
+    if src.starts_with("http://") || src.starts_with("https://") {
+        return;
+    }
+    let p = Path::new(src);
+    let resolved = if p.is_absolute() {
+        p.to_path_buf()
+    } else if let Some(dir) = base_dir {
+        dir.join(p)
+    } else {
+        p.to_path_buf()
+    };
+    if let Ok(meta) = std::fs::metadata(&resolved) {
+        meta.len().hash(hasher);
+        if let Ok(mtime) = meta.modified()
+            && let Ok(dur) = mtime.duration_since(UNIX_EPOCH)
+        {
+            dur.as_secs().hash(hasher);
+            dur.subsec_nanos().hash(hasher);
         }
     }
-    out
+}
+
+fn hash_layer_assets(
+    hasher: &mut DefaultHasher,
+    base_dir: Option<&Path>,
+    layers: &[Layer],
+    has_three: &mut bool,
+) {
+    for l in layers {
+        if let Some(uv) = &l.uv_warp
+            && let Some(mask) = &uv.mask_src
+        {
+            "uv_mask".hash(hasher);
+            hash_asset_path_meta(hasher, base_dir, mask);
+        }
+        match &l.kind {
+            LayerKind::Image { src, .. } => {
+                "img".hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+            }
+            LayerKind::Svg { src, .. } => {
+                "svg".hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+            }
+            LayerKind::Video { src, .. } => {
+                "vid".hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+            }
+            LayerKind::Three {
+                src,
+                width,
+                height,
+                alpha,
+                ..
+            } => {
+                *has_three = true;
+                "three".hash(hasher);
+                width.map(f32::to_bits).hash(hasher);
+                height.map(f32::to_bits).hash(hasher);
+                alpha.hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+            }
+            #[cfg(feature = "exp-3d")]
+            LayerKind::Mesh3d { src, texture, .. } => {
+                if let Some(s) = src.as_deref() {
+                    "mesh3d".hash(hasher);
+                    hash_asset_path_meta(hasher, base_dir, s);
+                }
+                if let Some(tex) = texture.as_deref() {
+                    "mesh3d_tex".hash(hasher);
+                    hash_asset_path_meta(hasher, base_dir, tex);
+                }
+            }
+            LayerKind::Waveform {
+                audio_src: Some(src),
+                ..
+            } => {
+                "wave".hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+            }
+            LayerKind::Caption { src: Some(src), .. } => {
+                "cap".hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+            }
+            LayerKind::Lottie { src, .. } => {
+                "lottie".hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+            }
+            LayerKind::Container { children, .. } => {
+                hash_layer_assets(hasher, base_dir, children, has_three);
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn mcp_asset_cache_fingerprint(
+    scene: &Scene,
+    base_dir: Option<&Path>,
+    layout_only: bool,
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    layout_only.hash(&mut hasher);
+    if let Some(dir) = base_dir {
+        dir.to_string_lossy().hash(&mut hasher);
+    }
+    for f in &scene.fonts {
+        "font".hash(&mut hasher);
+        hash_asset_path_meta(&mut hasher, base_dir, f);
+    }
+    for a in &scene.audio {
+        "audio".hash(&mut hasher);
+        hash_asset_path_meta(&mut hasher, base_dir, &a.src);
+    }
+    let mut has_three = false;
+    hash_layer_assets(&mut hasher, base_dir, &scene.layers, &mut has_three);
+    if has_three {
+        scene.canvas.width.hash(&mut hasher);
+        scene.canvas.height.hash(&mut hasher);
+        scene.canvas.fps.hash(&mut hasher);
+        scene.canvas.duration_secs.to_bits().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn load_cached_assets(
+    scene: &Scene,
+    scene_path: &Path,
+    layout_only: bool,
+) -> Result<Arc<AssetStore>> {
+    let base_dir = scene_path.parent();
+    let fp = mcp_asset_cache_fingerprint(scene, base_dir, layout_only);
+    let cache = MCP_ASSET_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock()
+        && let Some((cached_fp, store)) = guard.as_ref()
+        && *cached_fp == fp
+    {
+        return Ok(Arc::clone(store));
+    }
+    let loaded = if layout_only {
+        AssetStore::load_for_layout_with_base(scene, Path::new(".rustren_cache"), base_dir)?
+    } else {
+        AssetStore::load_for_scene_with_base(scene, Path::new(".rustren_cache"), base_dir)?
+    };
+    let arc = Arc::new(loaded);
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((fp, Arc::clone(&arc)));
+    }
+    Ok(arc)
 }
 
 fn tool_def_schema(name: &str, description: &str, mut schema: Value) -> Value {
@@ -562,6 +731,9 @@ fn snapshot_scene_tool(scene_path: &Path, args: &Value) -> Result<Value> {
     if times.is_empty() {
         bail!("snapshot_scene: provide `t` or a non-empty `times` array");
     }
+    if times.iter().any(|t| !t.is_finite()) {
+        bail!("snapshot_scene: timestamps must be finite numbers");
+    }
     let output = PathBuf::from(arg_str(args, "output").unwrap_or("snapshot.png"));
     let sheet = arg_bool(args, "sheet").unwrap_or(false);
     let cols = args.get("cols").and_then(|v| v.as_u64()).map(|v| v as u32);
@@ -572,11 +744,7 @@ fn snapshot_scene_tool(scene_path: &Path, args: &Value) -> Result<Value> {
         .map(|v| v as usize)
         .unwrap_or(DEFAULT_MAX_INLINE_IMAGE_BYTES);
 
-    let assets = crate::assets::AssetStore::load_for_scene_with_base(
-        &scene,
-        Path::new(".rustren_cache"),
-        scene_path.parent(),
-    )?;
+    let assets = load_cached_assets(&scene, scene_path, false)?;
 
     let mut image_blocks: Vec<Value> = Vec::new();
     let mut output_files: Vec<PathBuf> = Vec::new();
@@ -692,6 +860,220 @@ fn resolve_three_snapshot_output(scene_path: &Path, output: &str) -> PathBuf {
     base.join(out)
 }
 
+struct WarmThreeDaemon {
+    html_path: PathBuf,
+    state_path: PathBuf,
+    port: u16,
+    token: String,
+    child: std::process::Child,
+}
+
+impl WarmThreeDaemon {
+    fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn stop(mut self) {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(2))
+            .build();
+        let _ = agent
+            .post(&format!("http://127.0.0.1:{}/stop", self.port))
+            .set("x-preview-token", &self.token)
+            .send_string("{}");
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.state_path);
+    }
+}
+
+static MCP_THREE_DAEMON: OnceLock<Mutex<Option<WarmThreeDaemon>>> = OnceLock::new();
+
+pub(crate) fn shutdown_warm_three_daemon() {
+    if let Some(lock) = MCP_THREE_DAEMON.get()
+        && let Ok(mut guard) = lock.lock()
+        && let Some(daemon) = guard.take()
+    {
+        daemon.stop();
+    }
+}
+
+fn post_warm_three_snap(
+    port: u16,
+    token: &str,
+    html_path: &Path,
+    output: &Path,
+    times: &[f32],
+    width: u32,
+    height: u32,
+    cols: u32,
+    reload: bool,
+) -> Result<()> {
+    let abs_out = if output.is_absolute() {
+        output.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(output)
+    };
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(3))
+        .timeout(std::time::Duration::from_secs(60))
+        .build();
+    let payload = json!({
+        "html": html_path,
+        "times": times,
+        "cols": cols,
+        "reload": reload,
+        "width": width,
+        "height": height,
+        "outPath": abs_out,
+    });
+    let resp = agent
+        .post(&format!("http://127.0.0.1:{port}/snap"))
+        .set("Content-Type", "application/json")
+        .set("x-preview-token", token)
+        .send_string(&payload.to_string())
+        .context("warm preview daemon /snap request failed")?;
+    let body: Value = serde_json::from_reader(resp.into_reader())
+        .context("invalid JSON response from warm preview daemon")?;
+    if body.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        bail!(
+            "warm preview daemon error: {}",
+            body.get("error").and_then(|v| v.as_str()).unwrap_or("unknown")
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_warm_three_snapshot(
+    script: &Path,
+    html_path: &Path,
+    node_paths: &[PathBuf],
+    output: &Path,
+    times: &[f32],
+    width: u32,
+    height: u32,
+    cols: u32,
+    reload: bool,
+) -> Result<()> {
+    let canon_html = std::fs::canonicalize(html_path).unwrap_or_else(|_| html_path.to_path_buf());
+    let lock = MCP_THREE_DAEMON.get_or_init(|| Mutex::new(None));
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    if let Some(daemon) = guard.as_mut() {
+        if daemon.html_path == canon_html
+            && daemon.is_alive()
+            && post_warm_three_snap(
+                daemon.port,
+                &daemon.token,
+                &canon_html,
+                output,
+                times,
+                width,
+                height,
+                cols,
+                reload,
+            )
+            .is_ok()
+        {
+            return Ok(());
+        }
+        if let Some(old) = guard.take() {
+            old.stop();
+        }
+    }
+
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let state_path = std::env::temp_dir().join(format!(
+        "rustren_mcp_three_daemon_{}_{}.json",
+        std::process::id(),
+        seq
+    ));
+    let _ = std::fs::remove_file(&state_path);
+
+    let mut cmd = std::process::Command::new("node");
+    cmd.arg(script)
+        .arg("serve")
+        .arg("--html")
+        .arg(&canon_html)
+        .args([
+            "--width",
+            &width.to_string(),
+            "--height",
+            &height.to_string(),
+            "--idle-timeout",
+            "180000",
+        ])
+        .arg("--state")
+        .arg(&state_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    for nm in node_paths {
+        cmd.arg("--node-modules").arg(nm);
+    }
+    if !node_paths.is_empty()
+        && let Ok(joined) = std::env::join_paths(node_paths)
+    {
+        cmd.env("NODE_PATH", joined);
+    }
+
+    let mut child = cmd.spawn().context("Failed to spawn warm preview_three daemon")?;
+    let ready_line = {
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("warm preview daemon stdout unavailable"))?;
+        let mut reader = std::io::BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        line
+    };
+    if !ready_line.starts_with("PREVIEW_READY ") {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(&state_path);
+        bail!("warm preview daemon did not report PREVIEW_READY");
+    }
+    let state_raw = std::fs::read_to_string(&state_path)
+        .context("warm preview daemon did not write state file")?;
+    let state_json: Value = serde_json::from_str(&state_raw)?;
+    let port = state_json["port"]
+        .as_u64()
+        .ok_or_else(|| anyhow::anyhow!("missing port in daemon state"))? as u16;
+    let token = state_json["token"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("missing token in daemon state"))?
+        .to_string();
+
+    // Freshly loaded page already reflects disk state, so skip redundant reload on the first snap.
+    let res = post_warm_three_snap(
+        port,
+        &token,
+        &canon_html,
+        output,
+        times,
+        width,
+        height,
+        cols,
+        false,
+    );
+    let daemon = WarmThreeDaemon {
+        html_path: canon_html,
+        state_path,
+        port,
+        token,
+        child,
+    };
+    if res.is_ok() {
+        *guard = Some(daemon);
+        Ok(())
+    } else {
+        daemon.stop();
+        res
+    }
+}
+
 fn snapshot_three_tool(scene_path: &Path, args: &Value) -> Result<Value> {
     snapshot_three_tool_with_script(scene_path, args, None)
 }
@@ -730,10 +1112,16 @@ fn snapshot_three_tool_with_script(
     let times: Vec<f32> = args
         .get("times")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_f64())
+                .map(|v| v as f32)
+                .filter(|t| t.is_finite())
+                .collect()
+        })
         .unwrap_or_else(|| vec![arg_f32(args, "t").unwrap_or(0.0)]);
-    if times.is_empty() {
-        bail!("snapshot_three: provide `t` or a non-empty `times` array");
+    if times.is_empty() || times.iter().any(|t| !t.is_finite()) {
+        bail!("snapshot_three: provide finite `t` or a non-empty `times` array");
     }
 
     // Default fast preview resolution preserving canvas aspect ratio (capped at 480px short side)
@@ -777,51 +1165,69 @@ fn snapshot_three_tool_with_script(
         .join(",");
     let node_paths = crate::assets::collect_three_node_paths(&html_path, &script, scene_path.parent());
 
-    let mut cmd = std::process::Command::new("node");
-    cmd.arg(&script)
-        .arg("snap")
-        .arg("--html")
-        .arg(&html_path)
-        .arg("--out")
-        .arg(&output)
-        .arg("--times")
-        .arg(&times_csv)
-        .args([
-            "--width",
-            &width.to_string(),
-            "--height",
-            &height.to_string(),
-            "--cols",
-            &cols.to_string(),
-        ]);
-    if reload {
-        cmd.arg("--reload");
-    }
-    for nm in &node_paths {
-        cmd.arg("--node-modules").arg(nm);
-    }
-    if !node_paths.is_empty()
-        && let Ok(joined) = std::env::join_paths(&node_paths)
-    {
-        cmd.env("NODE_PATH", joined);
-    }
+    let use_warm_daemon = script_override.is_none()
+        && std::env::var("RUSTREN_THREE_WARM_DAEMON").as_deref() != Ok("0");
+    let warm_ok = use_warm_daemon
+        && try_warm_three_snapshot(
+            &script,
+            &html_path,
+            &node_paths,
+            &output,
+            &times,
+            width,
+            height,
+            cols,
+            reload,
+        )
+        .is_ok();
 
-    let out = cmd
-        .output()
-        .with_context(|| format!("Failed to invoke node {}", script.display()))?;
-    if !out.status.success() {
-        let stderr_s = String::from_utf8_lossy(&out.stderr);
-        let stdout_s = String::from_utf8_lossy(&out.stdout);
-        bail!(
-            "snapshot_three failed ({}): {}{}",
-            out.status,
-            stderr_s.trim(),
-            if stdout_s.trim().is_empty() {
-                String::new()
-            } else {
-                format!("\nstdout: {}", stdout_s.trim())
-            }
-        );
+    if !warm_ok {
+        let mut cmd = std::process::Command::new("node");
+        cmd.arg(&script)
+            .arg("snap")
+            .arg("--html")
+            .arg(&html_path)
+            .arg("--out")
+            .arg(&output)
+            .arg("--times")
+            .arg(&times_csv)
+            .args([
+                "--width",
+                &width.to_string(),
+                "--height",
+                &height.to_string(),
+                "--cols",
+                &cols.to_string(),
+            ]);
+        if reload {
+            cmd.arg("--reload");
+        }
+        for nm in &node_paths {
+            cmd.arg("--node-modules").arg(nm);
+        }
+        if !node_paths.is_empty()
+            && let Ok(joined) = std::env::join_paths(&node_paths)
+        {
+            cmd.env("NODE_PATH", joined);
+        }
+
+        let out = cmd
+            .output()
+            .with_context(|| format!("Failed to invoke node {}", script.display()))?;
+        if !out.status.success() {
+            let stderr_s = String::from_utf8_lossy(&out.stderr);
+            let stdout_s = String::from_utf8_lossy(&out.stdout);
+            bail!(
+                "snapshot_three failed ({}): {}{}",
+                out.status,
+                stderr_s.trim(),
+                if stdout_s.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("\nstdout: {}", stdout_s.trim())
+                }
+            );
+        }
     }
 
     let png_bytes = std::fs::read(&output)
@@ -869,11 +1275,7 @@ fn snapshot_three_tool_with_script(
 fn inspect_layout_tool(scene_path: &Path, args: &Value) -> Result<Value> {
     let t = arg_f32(args, "t").unwrap_or(0.0);
     let (scene, _) = load_scene_with_format(scene_path, arg_str(args, "composition"))?;
-    let assets = crate::assets::AssetStore::load_for_layout_with_base(
-        &scene,
-        Path::new(".rustren_cache"),
-        scene_path.parent(),
-    )?;
+    let assets = load_cached_assets(&scene, scene_path, true)?;
     let layout = crate::renderer::inspect_layout_at_time(&scene, &assets, t)?;
     let payload = if arg_bool(args, "diagnose").unwrap_or(false) {
         json!({ "layout": layout, "diagnostics": crate::renderer::diagnose_layout_at_time(&scene, &assets, t)? })
@@ -1419,6 +1821,50 @@ fs.writeFileSync(args[outIdx + 1], png);
             assert!(disk_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
             assert_eq!(content[1]["data"].as_str().unwrap(), encode_base64(&disk_bytes));
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_encode_base64_rfc4648_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foob"), "Zm9vYg==");
+        assert_eq!(encode_base64(b"fooba"), "Zm9vYmE=");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(encode_base64(&[0xFF, 0x00, 0xAB, 0xCD]), "/wCrzQ==");
+    }
+
+    #[test]
+    fn test_mcp_asset_cache_fingerprint_invalidation() {
+        let dir = std::env::temp_dir().join(format!("rustren_mcp_fp_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let img = dir.join("pic.png");
+        std::fs::write(&img, b"v1-bytes").unwrap();
+
+        let scene_a: Scene = serde_json::from_value(json!({
+            "canvas": { "width": 640, "height": 360, "fps": 30, "duration_secs": 2.0 },
+            "layers": [
+                { "type": "image", "src": "pic.png", "x": 10.0, "y": 10.0, "width": 100.0, "height": 100.0 }
+            ]
+        }))
+        .unwrap();
+        let mut scene_moved = scene_a.clone();
+        if let LayerKind::Image { x, .. } = &mut scene_moved.layers[0].kind {
+            *x = 220.0;
+        }
+        // Moving a layer without changing asset paths or files MUST keep the same asset fingerprint.
+        let fp1 = mcp_asset_cache_fingerprint(&scene_a, Some(&dir), false);
+        let fp2 = mcp_asset_cache_fingerprint(&scene_moved, Some(&dir), false);
+        assert_eq!(fp1, fp2);
+        assert_ne!(fp1, mcp_asset_cache_fingerprint(&scene_a, Some(&dir), true));
+
+        // Modifying the asset file size on disk MUST invalidate the fingerprint.
+        std::fs::write(&img, b"v2-longer-bytes-changed").unwrap();
+        let fp3 = mcp_asset_cache_fingerprint(&scene_a, Some(&dir), false);
+        assert_ne!(fp1, fp3);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

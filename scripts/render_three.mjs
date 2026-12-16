@@ -25,15 +25,35 @@ import { createRequire } from 'module';
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SCRIPT_ROOT = path.resolve(path.dirname(SCRIPT_PATH), '..');
 
-// Symlink-safe direct-invocation guard: compare real paths so invoking this
+// Symlink-safe direct-invocation guard: compare real paths so invoking a
 // script through a symlink still runs main() instead of silently exiting 0.
-function isDirectInvocation() {
+function isDirectInvocation(metaUrl = import.meta.url) {
   if (!process.argv[1]) return false;
+  const self = metaUrl === import.meta.url ? SCRIPT_PATH : fileURLToPath(metaUrl);
   try {
-    return fs.realpathSync(SCRIPT_PATH) === fs.realpathSync(process.argv[1]);
+    return fs.realpathSync(self) === fs.realpathSync(process.argv[1]);
   } catch {
-    return path.resolve(SCRIPT_PATH) === path.resolve(process.argv[1]);
+    return path.resolve(self) === path.resolve(process.argv[1]);
   }
+}
+
+async function captureCanvasFrames(page, { times, postUrl, mime, quality }) {
+  await page.evaluate(async ({ times, mime, quality, postUrl }) => {
+    const c = document.querySelector('canvas');
+    if (!c) throw new Error('capture-mode=canvas requires a <canvas> element');
+    let prevPost = Promise.resolve();
+    for (let i = 0; i < times.length; i++) {
+      window.renderFrame(times[i]);
+      const blob = await new Promise((resolve, reject) => {
+        c.toBlob(b => (b ? resolve(b) : reject(new Error('canvas.toBlob returned null'))), mime, quality);
+      });
+      await prevPost;
+      prevPost = fetch(postUrl, { method: 'POST', body: blob }).then(res => {
+        if (!res.ok) throw new Error(`frame sink HTTP ${res.status}`);
+      });
+    }
+    await prevPost;
+  }, { times, mime, quality, postUrl });
 }
 
 // Resolve puppeteer-core from cwd, NODE_PATH, --node-modules, or script dir
@@ -142,12 +162,58 @@ function parseArgs(argv) {
   return args;
 }
 
-function findChrome(override) {
-  if (override && fs.existsSync(override)) return override;
-  for (const p of ['/usr/bin/chromium-browser', '/usr/bin/chromium', '/usr/bin/google-chrome', '/snap/bin/chromium']) {
-    if (fs.existsSync(p)) return p;
+function findPlaywrightChrome() {
+  const roots = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH,
+    path.join(os.homedir(), '.cache', 'ms-playwright'),
+    '/ms-playwright',
+  ].filter(Boolean);
+  const directRel = [
+    path.join('chrome-linux', 'chrome'),
+    path.join('chrome-linux64', 'chrome'),
+    path.join('chrome-headless-shell-linux64', 'chrome-headless-shell'),
+    path.join('chrome-headless-shell-linux64', 'headless_shell'),
+    path.join('chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+    path.join('chrome-win', 'chrome.exe'),
+  ];
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue;
+    for (const rel of directRel) {
+      const p = path.join(root, rel);
+      if (fs.existsSync(p)) return p;
+    }
+    try {
+      const entries = fs.readdirSync(root).filter((e) => e.startsWith('chromium')).sort().reverse();
+      for (const entry of entries) {
+        for (const rel of directRel) {
+          const p = path.join(root, entry, rel);
+          if (fs.existsSync(p)) return p;
+        }
+      }
+    } catch {}
   }
-  throw new Error('Chromium/Chrome binary not found. Pass --chrome <path>.');
+  return null;
+}
+
+function findChrome(override) {
+  for (const envCandidate of [override, process.env.CHROME_PATH, process.env.PUPPETEER_EXECUTABLE_PATH]) {
+    if (envCandidate && fs.existsSync(envCandidate)) return envCandidate;
+  }
+  const sysPaths = process.platform === 'darwin'
+    ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium']
+    : process.platform === 'win32'
+      ? [
+          path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+          path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+          path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        ]
+      : ['/usr/bin/chromium-browser', '/usr/bin/chromium', '/usr/bin/google-chrome', '/snap/bin/chromium'];
+  for (const p of sysPaths) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  const pw = findPlaywrightChrome();
+  if (pw) return pw;
+  throw new Error('Chromium/Chrome binary not found. Pass --chrome <path> or set CHROME_PATH.');
 }
 
 function runFfmpeg(ffArgs) {
@@ -409,6 +475,7 @@ export function resolveStageRequest(rawUrl, serveDir, htmlFile, sharedNodeModule
     const sub = rel.slice('starter-mocap/'.length);
     return resolveMountedSubpath(sub, [
       path.join(serveDir, 'starter-mocap'),
+      path.join(serveDir, 'assets', 'starter-mocap'),
       ...sharedThreeKits.map(d => path.join(path.dirname(d), 'assets', 'starter-mocap')),
     ]);
   }
@@ -474,6 +541,10 @@ export function createStageServer(serveDir, htmlFile, sharedNodeModules = [], sh
         return;
       }
       const chunks = [];
+      req.on('error', () => {
+        if (!res.headersSent) res.writeHead(400);
+        res.end();
+      });
       req.on('data', c => chunks.push(c));
       req.on('end', () => {
         Promise.resolve(sink(Buffer.concat(chunks)))
@@ -613,7 +684,7 @@ export function planWorkerChunks({ duration, fps, captureFps, workers }) {
   return { totalOutFrames, totalCapFrames, chunks };
 }
 
-async function renderChunk({ puppeteer, workerId, totalWorkers, startOut, endOut, url, segPath, chromePath, backend, videoEncoder, args, frameSinks, frameToken }) {
+async function renderChunk({ puppeteer, workerId, totalWorkers, startOut, endOut, url, segPath, faststart = false, chromePath, backend, videoEncoder, args, frameSinks, frameToken }) {
   const codec = (args.png || args.alpha) ? 'png' : 'mjpeg';
   const captureFps = args.captureFps || args.fps;
   // Build the exact unique capture indices and repeat counts for output frames [startOut..endOut)
@@ -633,14 +704,18 @@ async function renderChunk({ puppeteer, workerId, totalWorkers, startOut, endOut
     '-f', 'image2pipe', '-vcodec', codec, '-r', String(args.fps), '-i', '-',
   ];
   if (args.alpha) {
-    ffArgs.push('-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-crf', String(Math.max(args.crf, 22)), '-b:v', '0', '-deadline', 'realtime', '-cpu-used', '6', segPath);
+    ffArgs.push('-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-crf', String(Math.max(args.crf, 22)), '-b:v', '0', '-deadline', 'realtime', '-cpu-used', '6');
   } else if (videoEncoder === 'h264_nvenc') {
-    ffArgs.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', String(args.crf), '-b:v', '0', '-pix_fmt', 'yuv420p', segPath);
+    ffArgs.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', String(args.crf), '-b:v', '0', '-pix_fmt', 'yuv420p');
   } else if (videoEncoder === 'h264_videotoolbox') {
-    ffArgs.push('-c:v', 'h264_videotoolbox', '-q:v', '68', '-pix_fmt', 'yuv420p', segPath);
+    ffArgs.push('-c:v', 'h264_videotoolbox', '-q:v', '68', '-pix_fmt', 'yuv420p');
   } else {
-    ffArgs.push('-c:v', 'libx264', '-preset', args.preset, '-crf', String(args.crf), '-pix_fmt', 'yuv420p', segPath);
+    ffArgs.push('-c:v', 'libx264', '-preset', args.preset, '-crf', String(args.crf), '-pix_fmt', 'yuv420p');
   }
+  if (faststart && !args.alpha) {
+    ffArgs.push('-movflags', '+faststart');
+  }
+  ffArgs.push(segPath);
   const launchEnv = backendEnv(backend, totalWorkers);
   const ff = spawn('ffmpeg', ffArgs, { stdio: ['pipe', 'ignore', 'pipe'], env: launchEnv });
   let ffErr = '';
@@ -770,22 +845,7 @@ async function renderChunk({ puppeteer, workerId, totalWorkers, startOut, endOut
       try {
         const times = uniqueShots.map(s => s.t);
         const postUrl = `/__frame/${workerId}/${frameToken}`;
-        await page.evaluate(async ({ times, mime, quality, postUrl }) => {
-          const c = document.querySelector('canvas');
-          if (!c) throw new Error('capture-mode=canvas requires a <canvas> element');
-          let prevPost = Promise.resolve();
-          for (let i = 0; i < times.length; i++) {
-            window.renderFrame(times[i]);
-            const blob = await new Promise((resolve, reject) => {
-              c.toBlob(b => (b ? resolve(b) : reject(new Error('canvas.toBlob returned null'))), mime, quality);
-            });
-            await prevPost;
-            prevPost = fetch(postUrl, { method: 'POST', body: blob }).then(res => {
-              if (!res.ok) throw new Error(`frame sink HTTP ${res.status}`);
-            });
-          }
-          await prevPost;
-        }, { times, mime, quality, postUrl });
+        await captureCanvasFrames(page, { times, postUrl, mime, quality });
       } finally {
         frameSinks.delete(workerId);
       }
@@ -856,14 +916,17 @@ async function main() {
 
   const tAll = Date.now();
   const segExt = args.alpha ? '.webm' : '.mp4';
+  const directSingleOutput = actualWorkers === 1 && !args.audio;
   const segPaths = [];
   const listPath = path.join(outDir, `_three_concat_${process.pid}.txt`);
 
   try {
     try {
       const jobs = plan.chunks.map((ch) => {
-        const segPath = path.join(outDir, `_three_seg_${ch.workerId}_${process.pid}${segExt}`);
-        segPaths.push(segPath);
+        const segPath = directSingleOutput
+          ? outPath
+          : path.join(outDir, `_three_seg_${ch.workerId}_${process.pid}${segExt}`);
+        if (!directSingleOutput) segPaths.push(segPath);
         return renderChunk({
           puppeteer,
           workerId: ch.workerId,
@@ -872,6 +935,7 @@ async function main() {
           endOut: ch.endOut,
           url,
           segPath,
+          faststart: directSingleOutput,
           chromePath,
           backend,
           videoEncoder,
@@ -885,19 +949,21 @@ async function main() {
       server.close();
     }
 
-    // Concat segments (+ optional audio mux)
-    fs.writeFileSync(listPath, segPaths.map(p => `file '${p.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
+    if (!directSingleOutput) {
+      // Concat segments (+ optional audio mux)
+      fs.writeFileSync(listPath, segPaths.map(p => `file '${p.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
 
-    const finalFf = ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', listPath];
-    if (args.audio) finalFf.push('-i', path.resolve(args.audio));
-    finalFf.push('-c:v', 'copy');
-    if (args.audio) {
-      finalFf.push('-c:a', args.alpha ? 'libopus' : 'aac', '-b:a', '192k', '-shortest');
+      const finalFf = ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', listPath];
+      if (args.audio) finalFf.push('-i', path.resolve(args.audio));
+      finalFf.push('-c:v', 'copy');
+      if (args.audio) {
+        finalFf.push('-c:a', args.alpha ? 'libopus' : 'aac', '-b:a', '192k', '-shortest');
+      }
+      if (!args.alpha) finalFf.push('-movflags', '+faststart');
+      finalFf.push(outPath);
+
+      await runFfmpeg(finalFf);
     }
-    if (!args.alpha) finalFf.push('-movflags', '+faststart');
-    finalFf.push(outPath);
-
-    await runFfmpeg(finalFf);
   } finally {
     for (const p of [...segPaths, listPath]) { try { fs.unlinkSync(p); } catch {} }
     cleanupNvidiaIcd();
@@ -906,8 +972,10 @@ async function main() {
   console.log(`Done: ${outPath} (${args.width}x${args.height} @ ${fpsTag}, ${args.duration}s, ${actualWorkers} workers) in ${((Date.now() - tAll) / 1000).toFixed(1)}s`);
 }
 
-// Export reusable stage/launch helpers for scripts/preview_three.mjs & unit tests
+// Export reusable stage/launch helpers for scripts/preview_three.mjs, cook_glb.mjs & unit tests
 export {
+  isDirectInvocation,
+  captureCanvasFrames,
   loadPuppeteer,
   findChrome,
   resolveBackend,

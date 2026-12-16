@@ -33,15 +33,23 @@ export async function loadWavEnvelope(url, fps = 24) {
   const ab = await res.arrayBuffer();
   if (ab.byteLength < 12) throw new Error(`Invalid WAV buffer (${ab.byteLength} bytes) in ${url}`);
   const dv = new DataView(ab);
+  const riff = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+  const wave = String.fromCharCode(dv.getUint8(8), dv.getUint8(9), dv.getUint8(10), dv.getUint8(11));
+  if (riff !== 'RIFF' || wave !== 'WAVE') {
+    throw new Error(`Invalid WAV header (${riff}/${wave}) in ${url}`);
+  }
 
   // Parse standard RIFF/WAVE chunks cleanly (8/16/24/32-bit integer PCM & 32-bit IEEE float)
   let audioFormat = 1, channels = 1, sampleRate = 48000, bitsPerSample = 16;
-  let dataOffset = 0, dataBytes = 0, foundData = false;
+  let dataOffset = 0, dataBytes = 0, foundFmt = false, foundData = false;
   let off = 12;
   while (off + 8 <= ab.byteLength) {
     const id = String.fromCharCode(dv.getUint8(off), dv.getUint8(off + 1), dv.getUint8(off + 2), dv.getUint8(off + 3));
     const sz = dv.getUint32(off + 4, true);
     if (id === 'fmt ') {
+      if (sz < 16 || off + 24 > ab.byteLength) {
+        throw new Error(`Truncated WAV fmt chunk (${sz} bytes) in ${url}`);
+      }
       audioFormat = dv.getUint16(off + 8, true);
       channels = dv.getUint16(off + 10, true);
       sampleRate = dv.getUint32(off + 12, true);
@@ -50,6 +58,7 @@ export async function loadWavEnvelope(url, fps = 24) {
       if (audioFormat === 0xfffe && sz >= 40 && off + 34 <= ab.byteLength) {
         audioFormat = dv.getUint16(off + 32, true);
       }
+      foundFmt = true;
     } else if (id === 'data') {
       dataOffset = off + 8;
       dataBytes = Math.max(0, Math.min(sz, ab.byteLength - dataOffset));
@@ -59,11 +68,20 @@ export async function loadWavEnvelope(url, fps = 24) {
     off += 8 + sz + (sz & 1);
   }
 
+  if (!foundFmt) {
+    throw new Error(`Missing WAV fmt chunk in ${url}`);
+  }
   if (audioFormat !== 1 && audioFormat !== 3) {
     throw new Error(`Unsupported WAV format tag ${audioFormat} in ${url} (expected PCM=1 or IEEE float=3)`);
   }
+  if (audioFormat === 3 && bitsPerSample !== 32) {
+    throw new Error(`Unsupported IEEE float WAV bitsPerSample=${bitsPerSample} in ${url} (expected 32)`);
+  }
   if (![8, 16, 24, 32].includes(bitsPerSample)) {
     throw new Error(`Unsupported WAV bitsPerSample=${bitsPerSample} in ${url} (expected 8, 16, 24, or 32)`);
+  }
+  if (!Number.isFinite(channels) || channels < 1) {
+    throw new Error(`Invalid WAV channels=${channels} in ${url}`);
   }
   if (!Number.isFinite(sampleRate) || sampleRate <= 0) {
     throw new Error(`Invalid WAV sampleRate=${sampleRate} in ${url}`);
@@ -139,9 +157,10 @@ export async function loadWavEnvelope(url, fps = 24) {
  * Deterministic speech syllable viseme mapper from normalized audio amplitude `[0..1]` + timestamp `t`.
  */
 export function mouthFromAmplitude(amp, t = 0, { resting = 'closed', speaking = true } = {}) {
-  if (!speaking || amp < 0.14) return resting;
+  if (!speaking || !Number.isFinite(amp) || amp < 0.14) return resting;
+  const safeT = Number.isFinite(t) ? t : 0;
   // Deterministic pseudo-phoneme cycling at syllable rate (~7-9 Hz) so open vowels alternate naturally!
-  const syl = Math.floor(t * 7.5 + amp * 3.1) % 5;
+  const syl = ((Math.floor(safeT * 7.5 + amp * 3.1) % 5) + 5) % 5;
   if (amp > 0.68) return syl === 2 ? 'O' : 'A';
   if (amp > 0.42) return syl === 0 ? 'A' : (syl === 1 ? 'E' : (syl === 3 ? 'O' : 'E'));
   return syl % 2 === 0 ? 'F' : 'E';
@@ -194,8 +213,12 @@ function buildConformalFaceGeometry(humanoid, {
       vA.fromBufferAttribute(posAttr, a).applyMatrix4(bodyMesh.matrixWorld).sub(headWorldPos).applyQuaternion(invHeadQuat);
       vB.fromBufferAttribute(posAttr, b).applyMatrix4(bodyMesh.matrixWorld).sub(headWorldPos).applyQuaternion(invHeadQuat);
       vC.fromBufferAttribute(posAttr, c).applyMatrix4(bodyMesh.matrixWorld).sub(headWorldPos).applyQuaternion(invHeadQuat);
-      if (Math.max(vA.y, vB.y, vC.y) > yMin - 0.03 && Math.min(vA.y, vB.y, vC.y) < yMax + 0.03 && Math.max(vA.z, vB.z, vC.z) > 0.04) {
-        tris.push(new THREE.Triangle(vA.clone(), vB.clone(), vC.clone()));
+      const minY = Math.min(vA.y, vB.y, vC.y);
+      const maxY = Math.max(vA.y, vB.y, vC.y);
+      const minX = Math.min(vA.x, vB.x, vC.x);
+      const maxX = Math.max(vA.x, vB.x, vC.x);
+      if (maxY > yMin - 0.03 && minY < yMax + 0.03 && maxX > -halfW - 0.02 && minX < halfW + 0.02 && Math.max(vA.z, vB.z, vC.z) > 0.04) {
+        tris.push({ tri: new THREE.Triangle(vA.clone(), vB.clone(), vC.clone()), minX, maxX, minY, maxY });
       }
     }
 
@@ -222,27 +245,33 @@ function buildConformalFaceGeometry(humanoid, {
       const u = ix / segX; // 0 = character's right (-X), 1 = character's left (+X)
       const x = -halfW + (2 * halfW) * u;
       let bestZ = null;
-      let bestN = null;
+      let bestNx = 0, bestNy = 0, bestNz = 1;
+      let hasHit = false;
       if (tris.length > 0) {
         ray.origin.set(x, y, 0.5);
         for (let t = 0; t < tris.length; t++) {
-          const tri = tris[t];
+          const item = tris[t];
+          if (x < item.minX || x > item.maxX || y < item.minY || y > item.maxY) continue;
+          const tri = item.tri;
           if (ray.intersectTriangle(tri.a, tri.b, tri.c, false, hit)) {
             if (bestZ === null || hit.z > bestZ) {
               bestZ = hit.z;
               tri.getNormal(triNorm);
               if (triNorm.z < 0) triNorm.negate();
-              bestN = triNorm.clone();
+              bestNx = triNorm.x;
+              bestNy = triNorm.y;
+              bestNz = triNorm.z;
+              hasHit = true;
             }
           }
         }
       }
 
       // Clamp nose extrusion smoothly in nose-transparent zone so mesh grid stays clean without stretching
-      const baseZ = bestZ !== null ? bestZ : fallbackZ(x);
-      const nx = bestN ? bestN.x : (x / 0.14);
-      const ny = bestN ? bestN.y : 0;
-      const nz = bestN ? bestN.z : 1;
+      const baseZ = hasHit ? bestZ : fallbackZ(x);
+      const nx = hasHit ? bestNx : (x / 0.14);
+      const ny = hasHit ? bestNy : 0;
+      const nz = hasHit ? bestNz : 1;
       const nLen = Math.hypot(nx, ny, nz) || 1;
 
       const idx = iy * cols + ix;

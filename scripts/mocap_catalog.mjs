@@ -14,12 +14,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { isDirectInvocation } from './render_three.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_MOCAP_DIR = process.env.RUSTREN_MOCAP_DIR
   || path.join(REPO_ROOT, 'local-assets', 'mocap');
 
-function listFbxFiles(dir = DEFAULT_MOCAP_DIR) {
+export function listFbxFiles(dir = DEFAULT_MOCAP_DIR) {
   if (!fs.existsSync(dir)) {
     throw new Error(`Mocap directory not found: ${dir}`);
   }
@@ -28,11 +29,11 @@ function listFbxFiles(dir = DEFAULT_MOCAP_DIR) {
     .sort();
 }
 
-function cleanLabel(filename) {
+export function cleanLabel(filename) {
   return filename.replace(/__[0-9a-f]+\.fbx$/i, '').replace(/\.fbx$/i, '').replace(/_/g, ' ');
 }
 
-function inspectFbxFile(fullPath) {
+export function inspectFbxFile(fullPath) {
   globalThis.window = globalThis;
   globalThis.document = globalThis.document || { createElementNS: () => ({ style: {} }) };
   const loader = new FBXLoader();
@@ -81,7 +82,7 @@ function inspectFbxFile(fullPath) {
   };
 }
 
-function searchFiles(query, files) {
+export function searchFiles(query, files) {
   const tokens = String(query || '')
     .toLowerCase()
     .split(/[\s,_-]+/)
@@ -106,66 +107,68 @@ function searchFiles(query, files) {
   return scored.map((s) => s.file);
 }
 
-const [, , cmd = 'stats', ...rest] = process.argv;
+if (isDirectInvocation(import.meta.url)) {
+  const [, , cmd = 'stats', ...rest] = process.argv;
 
-if (cmd === 'stats') {
-  const files = listFbxFiles();
-  let totalBytes = 0;
-  const cats = new Map();
-  for (const f of files) {
-    totalBytes += fs.statSync(path.join(DEFAULT_MOCAP_DIR, f)).size;
-    const prefix = f.split('_')[0];
-    cats.set(prefix, (cats.get(prefix) || 0) + 1);
-  }
-  const top = [...cats.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15);
-  console.log(`Mocap dir : ${DEFAULT_MOCAP_DIR}`);
-  console.log(`Total FBX : ${files.length} clips (${(totalBytes / (1024 * 1024)).toFixed(1)} MB)`);
-  console.log(`Top tags  : ${top.map(([k, v]) => `${k}(${v})`).join(', ')}`);
-} else if (cmd === 'search') {
-  const inspect = rest.includes('--inspect');
-  const limitIdx = rest.indexOf('--limit');
-  const limit = limitIdx >= 0 ? Math.max(1, Number(rest[limitIdx + 1]) || 15) : 15;
-  const query = rest.filter((a, i) => a !== '--inspect' && a !== '--limit' && (limitIdx < 0 || i !== limitIdx + 1)).join(' ');
-  const files = listFbxFiles();
-  const hits = searchFiles(query, files);
-  console.log(`Query "${query}" -> ${hits.length} match(es) (showing ${Math.min(hits.length, limit)}):`);
-  for (const f of hits.slice(0, limit)) {
-    const full = path.join(DEFAULT_MOCAP_DIR, f);
-    const kb = Math.round(fs.statSync(full).size / 1024);
-    if (inspect) {
-      const meta = inspectFbxFile(full);
-      const warn = meta.flags?.length ? `  [${meta.flags.join(', ')}]` : '';
-      console.log(`  /mocap/${f.padEnd(44)} ${String(kb).padStart(4)}KB  dur=${String(meta.duration).padStart(5)}s  hipsY=${meta.hipsY?.join('..').padStart(7)}  ${meta.kind}${warn}`);
-    } else {
-      console.log(`  /mocap/${f.padEnd(44)} ${String(kb).padStart(4)}KB  (${cleanLabel(f)})`);
+  if (cmd === 'stats') {
+    const files = listFbxFiles();
+    let totalBytes = 0;
+    const cats = new Map();
+    for (const f of files) {
+      totalBytes += fs.statSync(path.join(DEFAULT_MOCAP_DIR, f)).size;
+      const prefix = f.split('_')[0];
+      cats.set(prefix, (cats.get(prefix) || 0) + 1);
     }
-  }
-} else if (cmd === 'info') {
-  const target = rest[0];
-  if (!target) throw new Error('Usage: mocap_catalog.mjs info <filename.fbx>');
-  const full = fs.existsSync(target) ? target : path.join(DEFAULT_MOCAP_DIR, target);
-  console.log(JSON.stringify({ file: path.basename(full), mountUrl: `/mocap/${path.basename(full)}`, ...inspectFbxFile(full) }, null, 2));
-} else if (cmd === 'pick') {
-  const outIdx = rest.indexOf('--out');
-  const outPath = outIdx >= 0 ? rest[outIdx + 1] : null;
-  const query = rest.filter((a, i) => a !== '--out' && (outIdx < 0 || i !== outIdx + 1)).join(' ');
-  const files = listFbxFiles();
-  const hits = searchFiles(query, files);
-  if (hits.length === 0) {
-    console.error(`No match for "${query}"`);
-    process.exit(1);
-  }
-  const best = hits[0];
-  const src = path.join(DEFAULT_MOCAP_DIR, best);
-  const meta = inspectFbxFile(src);
-  if (outPath) {
-    const dest = outPath.endsWith('.fbx') ? outPath : path.join(outPath, best);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(src, dest);
-    console.log(`Copied ${best} -> ${dest} (${meta.duration}s, ${meta.kind})`);
+    const top = [...cats.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15);
+    console.log(`Mocap dir : ${DEFAULT_MOCAP_DIR}`);
+    console.log(`Total FBX : ${files.length} clips (${(totalBytes / (1024 * 1024)).toFixed(1)} MB)`);
+    console.log(`Top tags  : ${top.map(([k, v]) => `${k}(${v})`).join(', ')}`);
+  } else if (cmd === 'search') {
+    const inspect = rest.includes('--inspect');
+    const limitIdx = rest.indexOf('--limit');
+    const limit = limitIdx >= 0 ? Math.max(1, Number(rest[limitIdx + 1]) || 15) : 15;
+    const query = rest.filter((a, i) => a !== '--inspect' && a !== '--limit' && (limitIdx < 0 || i !== limitIdx + 1)).join(' ');
+    const files = listFbxFiles();
+    const hits = searchFiles(query, files);
+    console.log(`Query "${query}" -> ${hits.length} match(es) (showing ${Math.min(hits.length, limit)}):`);
+    for (const f of hits.slice(0, limit)) {
+      const full = path.join(DEFAULT_MOCAP_DIR, f);
+      const kb = Math.round(fs.statSync(full).size / 1024);
+      if (inspect) {
+        const meta = inspectFbxFile(full);
+        const warn = meta.flags?.length ? `  [${meta.flags.join(', ')}]` : '';
+        console.log(`  /mocap/${f.padEnd(44)} ${String(kb).padStart(4)}KB  dur=${String(meta.duration).padStart(5)}s  hipsY=${meta.hipsY?.join('..').padStart(7)}  ${meta.kind}${warn}`);
+      } else {
+        console.log(`  /mocap/${f.padEnd(44)} ${String(kb).padStart(4)}KB  (${cleanLabel(f)})`);
+      }
+    }
+  } else if (cmd === 'info') {
+    const target = rest[0];
+    if (!target) throw new Error('Usage: mocap_catalog.mjs info <filename.fbx>');
+    const full = fs.existsSync(target) ? target : path.join(DEFAULT_MOCAP_DIR, target);
+    console.log(JSON.stringify({ file: path.basename(full), mountUrl: `/mocap/${path.basename(full)}`, ...inspectFbxFile(full) }, null, 2));
+  } else if (cmd === 'pick') {
+    const outIdx = rest.indexOf('--out');
+    const outPath = outIdx >= 0 ? rest[outIdx + 1] : null;
+    const query = rest.filter((a, i) => a !== '--out' && (outIdx < 0 || i !== outIdx + 1)).join(' ');
+    const files = listFbxFiles();
+    const hits = searchFiles(query, files);
+    if (hits.length === 0) {
+      console.error(`No match for "${query}"`);
+      process.exit(1);
+    }
+    const best = hits[0];
+    const src = path.join(DEFAULT_MOCAP_DIR, best);
+    const meta = inspectFbxFile(src);
+    if (outPath) {
+      const dest = outPath.endsWith('.fbx') ? outPath : path.join(outPath, best);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(src, dest);
+      console.log(`Copied ${best} -> ${dest} (${meta.duration}s, ${meta.kind})`);
+    } else {
+      console.log(`/mocap/${best} (${meta.duration}s, ${meta.kind})`);
+    }
   } else {
-    console.log(`/mocap/${best} (${meta.duration}s, ${meta.kind})`);
+    console.log('Usage: node scripts/mocap_catalog.mjs <stats|search|info|pick> ...');
   }
-} else {
-  console.log('Usage: node scripts/mocap_catalog.mjs <stats|search|info|pick> ...');
 }

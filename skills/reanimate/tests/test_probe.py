@@ -64,6 +64,31 @@ class CutDetection(unittest.TestCase):
     def test_empty(self):
         self.assertEqual(probe.cuts_from_series([]), [])
 
+    def test_fast_bisect_matches_naive_oracle_on_300_frames(self):
+        import random
+        rng = random.Random(1337)
+        series = [
+            (round(i / 24.0, 4), 18.0 if i in (40, 140) else (2.4 if i == 90 else rng.uniform(0.0, 0.8)))
+            for i in range(300)
+        ]
+
+        def naive(seq, threshold=probe.SCDET_THRESHOLD, min_gap=probe.MIN_CUT_GAP,
+                  floor=1.0, window=0.5, factor=2.5):
+            cuts, last = [], -1e9
+            for t, score in seq:
+                if t <= 0.0 or score < floor or t - last < min_gap:
+                    continue
+                if score < threshold:
+                    local = sorted(s for tt, s in seq if 0.10 < abs(tt - t) <= window)
+                    bg = local[len(local) // 2] if local else 0.0
+                    if score < max(floor, bg * factor):
+                        continue
+                cuts.append(round(t, 3))
+                last = t
+            return cuts
+
+        self.assertEqual(probe.cuts_from_series(series), naive(series))
+
 
 class Windows(unittest.TestCase):
     def test_shot_windows(self):
@@ -74,6 +99,12 @@ class Windows(unittest.TestCase):
 
     def test_shot_windows_zero_duration_falls_back(self):
         self.assertEqual(probe.shot_windows([], 0.0), [(0.0, 0.0)])
+
+    def test_shot_windows_sanitizes_unsorted_duplicate_and_oob_cuts(self):
+        self.assertEqual(
+            probe.shot_windows([4.0, -1.0, 2.0, 2.0, 9.0, 6.0], 6.0),
+            [(0.0, 2.0), (2.0, 4.0), (4.0, 6.0)],
+        )
 
     def test_sample_times_are_sorted_and_capped(self):
         times = probe.pick_sample_times([2.0, 4.0], 6.0, 0.5, cap=12)
@@ -151,6 +182,11 @@ class Palette(unittest.TestCase):
 
     def test_empty(self):
         self.assertEqual(probe.palette_from_rgb(b""), [])
+
+    def test_truncated_subpixel_buffer_and_zero_top_are_safe(self):
+        self.assertEqual(probe.palette_from_rgb(b"\xff"), [])
+        self.assertEqual(probe.palette_from_rgb(b"\xff\xff"), [])
+        self.assertEqual(probe.palette_from_rgb(b"\xff\x00\x00", top=0), [])
 
 
 class Beats(unittest.TestCase):

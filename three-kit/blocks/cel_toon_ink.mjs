@@ -5,15 +5,17 @@
 import * as THREE from 'three';
 
 export function createToonGradient(levels = [175, 255]) {
-  const data = new Uint8Array(levels.length * 4);
-  levels.forEach((v, i) => {
-    const c = Math.max(0, Math.min(255, Math.round(v)));
+  const safeLevels = Array.isArray(levels) && levels.length > 0 ? levels : [175, 255];
+  const data = new Uint8Array(safeLevels.length * 4);
+  for (let i = 0; i < safeLevels.length; i++) {
+    const raw = safeLevels[i];
+    const c = Math.max(0, Math.min(255, Math.round(Number.isFinite(raw) ? raw : 175)));
     data[i * 4] = c;
     data[i * 4 + 1] = c;
     data[i * 4 + 2] = c;
     data[i * 4 + 3] = 255;
-  });
-  const tex = new THREE.DataTexture(data, levels.length, 1, THREE.RGBAFormat);
+  }
+  const tex = new THREE.DataTexture(data, safeLevels.length, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
   tex.generateMipmaps = false;

@@ -20,15 +20,24 @@ mod text;
 mod yuv;
 
 pub use cache::{
-    clear_render_caches, get_cache_stats, get_frame_dedup_stats, get_text_cache_stats,
-    record_frame_dedup_hits, recycle_frame_buffer, reset_cache_stats,
+    begin_render_cache_session, get_cache_stats, get_frame_dedup_stats, get_text_cache_stats,
+    record_frame_dedup_hits, recycle_frame_buffer,
 };
+#[cfg(test)]
+pub use cache::clear_render_caches;
+#[cfg(test)]
+pub use cache::RENDER_CACHE_SESSION_TEST_LOCK;
 #[allow(unused_imports)]
 pub use inspect::{
     LayerLayoutInfo, LayoutDiagnostic, LayoutDiagnosticKind, TextMeasureInfo,
     diagnose_layout_at_time, inspect_layout_at_time,
 };
-pub use temporal::{build_static_prefix_pixmap, compute_frame_temporal_signature};
+pub use temporal::{
+    build_static_prefix_pixmap, compute_frame_temporal_signature_with_hash,
+    compute_scene_content_hash,
+};
+#[cfg(test)]
+pub use temporal::compute_frame_temporal_signature;
 
 use anyhow::{Result, anyhow};
 use cosmic_text::{FontSystem, SwashCache};

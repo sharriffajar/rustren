@@ -127,6 +127,11 @@ export async function createAgyMascot({
   const faceTex = track(new THREE.CanvasTexture(faceCanvas));
   faceTex.colorSpace = THREE.SRGBColorSpace;
 
+  const visorBgGrad = fctx.createLinearGradient(0, 0, 0, 256);
+  visorBgGrad.addColorStop(0, 'rgba(66,133,244,0.18)');
+  visorBgGrad.addColorStop(0.5, 'rgba(7,11,20,0)');
+  visorBgGrad.addColorStop(1, 'rgba(52,168,83,0.15)');
+
   let lastFaceKey = '';
   function drawVisorFace(mood, t, gazeX = 0, gazeY = 0, blinkAmt = 0) {
     const qGX = Math.round(gazeX * 20) / 20;
@@ -145,12 +150,7 @@ export async function createAgyMascot({
 
     fctx.fillStyle = '#070B14';
     fctx.fillRect(0, 0, 512, 256);
-
-    const grad = fctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, 'rgba(66,133,244,0.18)');
-    grad.addColorStop(0.5, 'rgba(7,11,20,0)');
-    grad.addColorStop(1, 'rgba(52,168,83,0.15)');
-    fctx.fillStyle = grad;
+    fctx.fillStyle = visorBgGrad;
     fctx.fillRect(0, 0, 512, 256);
 
     const ox = qGX * 26;
@@ -656,6 +656,7 @@ export async function createAgyMascot({
       setState(t, { mood: defaultMood });
     },
     dispose() {
+      if (root.parent) root.parent.remove(root);
       for (const item of disposables) {
         if (item && typeof item.dispose === 'function') item.dispose();
       }

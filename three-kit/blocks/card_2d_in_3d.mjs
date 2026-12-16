@@ -5,11 +5,13 @@
 import * as THREE from 'three';
 
 export function makeCanvasTexture(width, height, drawFn) {
+  const w = Math.max(1, Math.round(Number.isFinite(width) ? width : 1));
+  const h = Math.max(1, Math.round(Number.isFinite(height) ? height : 1));
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext('2d');
-  drawFn(ctx, width, height);
+  drawFn(ctx, w, h);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -84,7 +86,8 @@ export function createCard2DIn3D({
     object: group,
     update(t) {
       if (bobAmp > 0) {
-        group.position.y = baseY + Math.sin(t * bobSpeed + bobPhase) * bobAmp;
+        const safeT = Number.isFinite(t) ? t : 0;
+        group.position.y = baseY + Math.sin(safeT * bobSpeed + bobPhase) * bobAmp;
       }
     },
     dispose() {

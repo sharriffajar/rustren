@@ -225,6 +225,7 @@ export function createClaudeMascot({
       setState(t, { expr: defaultExpr });
     },
     dispose() {
+      if (root.parent) root.parent.remove(root);
       for (const item of disposables) {
         if (item && typeof item.dispose === 'function') item.dispose();
       }

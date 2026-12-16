@@ -3,7 +3,7 @@
  */
 import * as THREE from 'three';
 
-export const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+export const clamp01 = (v) => (!(v > 0) ? 0 : v > 1 ? 1 : v);
 
 /** Deterministic Mulberry32 PRNG (multi-worker safe). */
 export function mulberry32(seed) {

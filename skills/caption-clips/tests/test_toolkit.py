@@ -103,6 +103,18 @@ class TestBuild(unittest.TestCase):
         for a, b in zip(cards, cards[1:]):
             self.assertLessEqual(a["t1"], b["t0"])
 
+    def test_card_timings_never_overlap_when_tightly_spaced(self) -> None:
+        words = [
+            {"t0": 1.00, "t1": 1.06, "text": "a", "conf": 1.0, "line": 0},
+            {"t0": 1.10, "t1": 1.20, "text": "b", "conf": 1.0, "line": 1},
+            {"t0": 1.14, "t1": 1.30, "text": "c", "conf": 1.0, "line": 2},
+        ]
+        lines = [indexed_line(i, [words[i]], i) for i in range(3)]
+        cards, _ = build.group_cards(lines, words, keep_noise=False)
+        self.assertEqual(len(cards), 3)
+        for a, b in zip(cards, cards[1:]):
+            self.assertLessEqual(a["t1"], b["t0"], f"card overlap: {a['t1']} > {b['t0']}")
+
 
 if __name__ == "__main__":
     unittest.main()

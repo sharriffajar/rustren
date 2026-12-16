@@ -45,6 +45,13 @@ pub(in super::super) fn get_text_cache_stats() -> (u64, u64) {
     )
 }
 
+/// Exact rounded `v / 255` for all `v in 0..=65025` (avoids hardware division in glyph loops).
+#[inline(always)]
+fn div255_round(v: u32) -> u32 {
+    let t = v + 128;
+    (t + (t >> 8)) >> 8
+}
+
 #[inline]
 fn blend_glyph_rect_premul(
     dst: &mut [u8],
@@ -60,35 +67,43 @@ fn blend_glyph_rect_premul(
     if sa == 0 || w == 0 || h == 0 {
         return;
     }
-    let (pr, pg, pb) = if sa == 255 {
-        (col.r() as u32, col.g() as u32, col.b() as u32)
-    } else {
-        (
-            (col.r() as u32 * sa + 127) / 255,
-            (col.g() as u32 * sa + 127) / 255,
-            (col.b() as u32 * sa + 127) / 255,
-        )
-    };
-    let inv_a = 255 - sa;
     let x_start = gx.max(0) as usize;
     let y_start = gy.max(0) as usize;
     let x_end = (gx + w as i32).min(pm_w as i32).max(0) as usize;
     let y_end = (gy + h as i32).min(pm_h as i32).max(0) as usize;
+    if x_start >= x_end || y_start >= y_end {
+        return;
+    }
+
+    if sa == 255 {
+        let px_bytes = [col.r(), col.g(), col.b(), 255u8];
+        for py in y_start..y_end {
+            let row_off = py * pm_w;
+            for px in x_start..x_end {
+                let idx = (row_off + px) * 4;
+                dst[idx..idx + 4].copy_from_slice(&px_bytes);
+            }
+        }
+        return;
+    }
+
+    let pr = div255_round(col.r() as u32 * sa);
+    let pg = div255_round(col.g() as u32 * sa);
+    let pb = div255_round(col.b() as u32 * sa);
+    let inv_a = 255 - sa;
+    let px_bytes = [pr as u8, pg as u8, pb as u8, sa as u8];
     for py in y_start..y_end {
         let row_off = py * pm_w;
         for px in x_start..x_end {
             let idx = (row_off + px) * 4;
             let da = dst[idx + 3] as u32;
-            if sa == 255 || da == 0 {
-                dst[idx] = pr as u8;
-                dst[idx + 1] = pg as u8;
-                dst[idx + 2] = pb as u8;
-                dst[idx + 3] = sa as u8;
+            if da == 0 {
+                dst[idx..idx + 4].copy_from_slice(&px_bytes);
             } else {
-                dst[idx] = (pr + (dst[idx] as u32 * inv_a + 127) / 255).min(255) as u8;
-                dst[idx + 1] = (pg + (dst[idx + 1] as u32 * inv_a + 127) / 255).min(255) as u8;
-                dst[idx + 2] = (pb + (dst[idx + 2] as u32 * inv_a + 127) / 255).min(255) as u8;
-                dst[idx + 3] = (sa + (da * inv_a + 127) / 255).min(255) as u8;
+                dst[idx] = (pr + div255_round(dst[idx] as u32 * inv_a)).min(255) as u8;
+                dst[idx + 1] = (pg + div255_round(dst[idx + 1] as u32 * inv_a)).min(255) as u8;
+                dst[idx + 2] = (pb + div255_round(dst[idx + 2] as u32 * inv_a)).min(255) as u8;
+                dst[idx + 3] = (sa + div255_round(da * inv_a)).min(255) as u8;
             }
         }
     }
@@ -507,4 +522,23 @@ pub(super) fn get_or_rasterize_text(
         guard.insert(cache_key, built.clone());
     }
     Ok(built)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_div255_round_exact_across_all_byte_products() {
+        for a in 0u32..=255 {
+            for b in 0u32..=255 {
+                let prod = a * b;
+                assert_eq!(
+                    div255_round(prod),
+                    (prod + 127) / 255,
+                    "div255_round mismatch for {a} * {b} = {prod}"
+                );
+            }
+        }
+    }
 }

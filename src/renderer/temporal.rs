@@ -147,6 +147,26 @@ fn fnv1a_feed(h: &mut u64, bytes: &[u8]) {
     }
 }
 
+struct FnvWriter(u64);
+
+impl std::fmt::Write for FnvWriter {
+    #[inline]
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        fnv1a_feed(&mut self.0, s.as_bytes());
+        Ok(())
+    }
+}
+
+/// Compute a deterministic, allocation-free content hash of the full `Scene`
+/// structure so temporal frame deduplication never aliases across distinct
+/// scenes that happen to reuse the same memory address.
+pub fn compute_scene_content_hash(scene: &Scene) -> u64 {
+    use std::fmt::Write as _;
+    let mut w = FnvWriter(0xcbf29ce484222325);
+    let _ = write!(&mut w, "{scene:?}");
+    w.0
+}
+
 fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mut u64) -> bool {
     if layer.grain > 0.0
         || layer.echo.is_some()
@@ -178,7 +198,13 @@ fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mu
             }
         } else {
             let val = eval_property(&layer.animations, a.property, time_sec, 0.0);
-            fnv1a_feed(h, &((val * 100.0).round() as i32).to_le_bytes());
+            if !val.is_finite() {
+                return false;
+            }
+            // Quantize to 1e-4 so smooth sub-percent opacity/scale/trim animations
+            // are never falsely collapsed while truly static holds still deduplicate.
+            let q = (val as f64 * 10_000.0).round() as i64;
+            fnv1a_feed(h, &q.to_le_bytes());
         }
         fnv1a_feed(h, &[0xfe]);
     }
@@ -251,20 +277,17 @@ fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mu
     true
 }
 
-pub fn compute_frame_temporal_signature(
+pub fn compute_frame_temporal_signature_with_hash(
     scene: &Scene,
+    scene_content_hash: u64,
     time_sec: f32,
     static_prefix_len: usize,
 ) -> Option<u64> {
-    if scene.world.is_some() {
+    if scene.world.is_some() || !time_sec.is_finite() {
         return None;
     }
     let mut h: u64 = 0xcbf29ce484222325;
-    // Include scene identity address + canvas dimensions so different scenes never alias.
-    fnv1a_feed(
-        &mut h,
-        &(scene as *const Scene as usize as u64).to_le_bytes(),
-    );
+    fnv1a_feed(&mut h, &scene_content_hash.to_le_bytes());
     fnv1a_feed(&mut h, &scene.canvas.width.to_le_bytes());
     fnv1a_feed(&mut h, &scene.canvas.height.to_le_bytes());
     fnv1a_feed(&mut h, &(scene.layers.len() as u64).to_le_bytes());
@@ -287,5 +310,73 @@ pub fn compute_frame_temporal_signature(
         }
     }
     Some(h)
+}
+
+#[cfg(test)]
+pub fn compute_frame_temporal_signature(
+    scene: &Scene,
+    time_sec: f32,
+    static_prefix_len: usize,
+) -> Option<u64> {
+    if scene.world.is_some() || !time_sec.is_finite() {
+        return None;
+    }
+    let scene_hash = compute_scene_content_hash(scene);
+    compute_frame_temporal_signature_with_hash(scene, scene_hash, time_sec, static_prefix_len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_temporal_signature_distinct_scenes_never_alias_at_same_memory_address() {
+        let mut scene: Scene = serde_json::from_str(
+            r##"{"canvas":{"width":320,"height":180,"fps":30,"duration_secs":2.0,"background":"#000000"},"layers":[{"type":"rect","x":10,"y":10,"width":80,"height":80,"color":"#FF0000"}]}"##,
+        )
+        .unwrap();
+        let ptr_a = &scene as *const Scene as usize;
+        let sig_a = compute_frame_temporal_signature(&scene, 0.5, 0).unwrap();
+
+        // Overwrite the exact same stack slot with a structurally different scene (different color).
+        scene = serde_json::from_str(
+            r##"{"canvas":{"width":320,"height":180,"fps":30,"duration_secs":2.0,"background":"#000000"},"layers":[{"type":"rect","x":10,"y":10,"width":80,"height":80,"color":"#00FF00"}]}"##,
+        )
+        .unwrap();
+        let ptr_b = &scene as *const Scene as usize;
+        assert_eq!(ptr_a, ptr_b, "test verifies identical stack address");
+        let sig_b = compute_frame_temporal_signature(&scene, 0.5, 0).unwrap();
+        assert_ne!(
+            sig_a, sig_b,
+            "distinct scenes reusing the same memory address must never collide"
+        );
+    }
+
+    #[test]
+    fn test_temporal_signature_preserves_sub_percent_smooth_opacity_motion_and_guards_nan() {
+        let scene: Scene = serde_json::from_str(
+            r##"{
+              "canvas":{"width":320,"height":180,"fps":60,"duration_secs":2.0,"background":"#000000"},
+              "layers":[{
+                "type":"rect","x":0,"y":0,"width":50,"height":50,"color":"#FFFFFF",
+                "animations":[{"property":"opacity","from":0.0,"to":0.24,"start_sec":0.0,"end_sec":1.0,"easing":"linear"}]
+              }]
+            }"##,
+        )
+        .unwrap();
+        // At 60fps over 1s, opacity increments by 0.004 per frame — previously collapsed by *100 rounding.
+        let s0 = compute_frame_temporal_signature(&scene, 0.0, 0).unwrap();
+        let s1 = compute_frame_temporal_signature(&scene, 1.0 / 60.0, 0).unwrap();
+        assert_ne!(
+            s0, s1,
+            "sub-percent opacity step (0.004) must not be falsely deduplicated"
+        );
+        // After animation finishes (t=1.2 vs t=1.5), static hold MUST still deduplicate.
+        let hold_a = compute_frame_temporal_signature(&scene, 1.2, 0).unwrap();
+        let hold_b = compute_frame_temporal_signature(&scene, 1.5, 0).unwrap();
+        assert_eq!(hold_a, hold_b);
+        // Non-finite timestamp must safely disable dedup.
+        assert!(compute_frame_temporal_signature(&scene, f32::NAN, 0).is_none());
+    }
 }
 

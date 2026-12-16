@@ -118,8 +118,14 @@ def group_cards(lines: list[dict], words: list[dict], keep_noise: bool,
         c["t1"] = round(c["words"][-1]["t1"] + 0.10, 3)
     for i, c in enumerate(merged):
         c["t1"] = max(c["t1"], round(c["t0"] + 0.05, 3))
-        if i + 1 < len(merged) and c["t1"] > merged[i + 1]["t0"] - 0.02:
-            c["t1"] = round(max(c["t0"] + 0.15, merged[i + 1]["t0"] - 0.02), 3)
+        if i + 1 < len(merged):
+            next_t0 = merged[i + 1]["t0"]
+            if c["t1"] > next_t0 - 0.02:
+                target = next_t0 - 0.02
+                if target >= c["t0"] + 0.05:
+                    c["t1"] = round(target, 3)
+                elif next_t0 > c["t0"]:
+                    c["t1"] = round(next_t0, 3)
     return merged, skipped
 
 

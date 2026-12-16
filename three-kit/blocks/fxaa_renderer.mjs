@@ -17,7 +17,9 @@ export function createFastFxaaRenderer(renderer, { width, height, grain = 0.0 } 
   const w = Math.max(1, Math.round(size.x > 0 ? size.x : (width || 1280) * dpr));
   const h = Math.max(1, Math.round(size.y > 0 ? size.y : (height || 720) * dpr));
 
-  const fbTex = new THREE.FramebufferTexture(w, h);
+  let curW = w;
+  let curH = h;
+  let fbTex = new THREE.FramebufferTexture(curW, curH);
   fbTex.minFilter = THREE.LinearFilter;
   fbTex.magFilter = THREE.LinearFilter;
   fbTex.generateMipmaps = false;
@@ -27,7 +29,7 @@ export function createFastFxaaRenderer(renderer, { width, height, grain = 0.0 } 
   const fxaaMat = new THREE.ShaderMaterial({
     uniforms: {
       tDiffuse: { value: fbTex },
-      uInvRes: { value: new THREE.Vector2(1 / w, 1 / h) },
+      uInvRes: { value: new THREE.Vector2(1 / curW, 1 / curH) },
       uGrain: { value: grain },
       uTime: { value: 0.0 },
     },
@@ -56,6 +58,10 @@ export function createFastFxaaRenderer(renderer, { width, height, grain = 0.0 } 
 
       void main() {
         vec4 cM4 = texture2D(tDiffuse, vUv);
+        if (cM4.a < 0.004) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
         vec3 cM  = cM4.rgb;
         vec3 cNW = texture2D(tDiffuse, vUv + vec2(-1.0, -1.0) * uInvRes).rgb;
         vec3 cNE = texture2D(tDiffuse, vUv + vec2( 1.0, -1.0) * uInvRes).rgb;
@@ -92,7 +98,7 @@ export function createFastFxaaRenderer(renderer, { width, height, grain = 0.0 } 
           col = (lB < lMin || lB > lMax) ? rgbA : rgbB;
         }
 
-        if (uGrain > 0.001 && cM4.a > 0.01) {
+        if (uGrain > 0.001) {
           float tStep = floor(uTime * 12.0);
           float g = (hash12(floor(gl_FragCoord.xy * 0.85) + tStep * 7.3) - 0.5) * uGrain;
           col = clamp(col + vec3(g, g * 0.95, g * 0.82), 0.0, 1.0);
@@ -114,6 +120,20 @@ export function createFastFxaaRenderer(renderer, { width, height, grain = 0.0 } 
   }
 
   function render(scene, camera, t = 0) {
+    renderer.getDrawingBufferSize(size);
+    const nextW = Math.max(1, Math.round(size.x || curW));
+    const nextH = Math.max(1, Math.round(size.y || curH));
+    if (nextW !== curW || nextH !== curH) {
+      curW = nextW;
+      curH = nextH;
+      fbTex.dispose();
+      fbTex = new THREE.FramebufferTexture(curW, curH);
+      fbTex.minFilter = THREE.LinearFilter;
+      fbTex.magFilter = THREE.LinearFilter;
+      fbTex.generateMipmaps = false;
+      fxaaMat.uniforms.tDiffuse.value = fbTex;
+      fxaaMat.uniforms.uInvRes.value.set(1 / curW, 1 / curH);
+    }
     renderer.render(scene, camera);
     fxaaMat.uniforms.uTime.value = t;
     renderer.copyFramebufferToTexture(fbTex);
@@ -129,5 +149,5 @@ export function createFastFxaaRenderer(renderer, { width, height, grain = 0.0 } 
     fxaaMat.dispose();
   }
 
-  return { render, setGrain, dispose, texture: fbTex, material: fxaaMat };
+  return { render, setGrain, dispose, get texture() { return fbTex; }, material: fxaaMat };
 }

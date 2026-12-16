@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use rayon::prelude::*;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,19 +34,24 @@ fn summarize_items(items: &[String], label: &str) -> String {
 }
 
 fn frame_luma_std(rgba: &[u8]) -> f64 {
-    let n = rgba.len() / 4;
+    let pixels = rgba.as_chunks::<4>().0;
+    let n = pixels.len();
     if n == 0 {
         return 0.0;
     }
-    let (mut sum, mut sum_sq) = (0.0f64, 0.0f64);
-    for px in rgba.chunks_exact(4) {
-        let luma = 0.2126 * px[0] as f64 + 0.7152 * px[1] as f64 + 0.0722 * px[2] as f64;
+    // Integer fixed-point Rec.709 luma scaled by 10_000 (max luma = 2_550_000;
+    // luma^2 fits in u64 up to ~2.8M pixels per chunk without overflow; accumulate in u128 for total safety).
+    let mut sum: u64 = 0;
+    let mut sum_sq: u128 = 0;
+    for px in pixels {
+        let luma = 2126u64 * px[0] as u64 + 7152u64 * px[1] as u64 + 722u64 * px[2] as u64;
         sum += luma;
-        sum_sq += luma * luma;
+        sum_sq += (luma * luma) as u128;
     }
-    let n = n as f64;
-    let mean = sum / n;
-    (sum_sq / n - mean * mean).max(0.0).sqrt()
+    let nf = n as f64;
+    let mean = (sum as f64) / (nf * 10_000.0);
+    let mean_sq = (sum_sq as f64) / (nf * 100_000_000.0);
+    (mean_sq - mean * mean).max(0.0).sqrt()
 }
 
 pub(crate) fn cmd_validate(
@@ -207,70 +213,124 @@ pub(crate) fn cmd_gate(
         )
     });
 
-    match AssetStore::load_for_scene_with_budget(&scene, Path::new(&cache_dir), input.parent(), None) {
-        Ok(assets) => {
-            let n = frames.max(1) as usize;
-            let fps = scene.canvas.fps.max(1) as f32;
-            let duration = scene.canvas.duration_secs.max(1.0 / fps);
-            let last_t = (duration - 1.0 / fps).max(0.0);
-            let (mut probe_times, mut blank, mut layout_issues) = (Vec::new(), Vec::new(), Vec::new());
-            let (mut rendered, mut error) = (0usize, None);
-            for i in 0..n {
-                let t = (duration * (i as f32 + 0.5) / n as f32).min(last_t);
-                probe_times.push(t);
-                if let Ok(diags) = renderer::diagnose_layout_at_time(&scene, &assets, t) {
-                    layout_issues.extend(diags.into_iter().map(|d| format!("t={t:.2}s: {}", d.message)));
-                }
-                match renderer::render_frame_at_time(&scene, &assets, t) {
-                    Ok(rgba) => {
-                        rendered += 1;
-                        if frame_luma_std(&rgba) < 1.0 {
-                            blank.push(t);
+    // Overlap optional video QA (FFmpeg subprocesses) with asset loading + parallel frame probes.
+    let (probe_stages, video_stage) = std::thread::scope(|s| {
+        let video_handle = video.as_deref().map(|video_path| {
+            s.spawn(move || match qa::run_qa_silent(video_path) {
+                Ok(r) => GateStage::new(
+                    "video",
+                    match r.verdict {
+                        "FAIL" => "FAIL",
+                        "WARN" => "WARN",
+                        _ => "PASS",
+                    },
+                    format!(
+                        "{} ({}x{}, {:.2}s{})",
+                        r.verdict,
+                        r.width,
+                        r.height,
+                        r.duration_sec,
+                        if r.has_audio { ", audio" } else { "" }
+                    ),
+                ),
+                Err(e) => GateStage::new("video", "FAIL", format!("{e:#}")),
+            })
+        });
+
+        let mut local_stages = Vec::new();
+        match AssetStore::load_for_scene_with_budget(
+            &scene,
+            Path::new(&cache_dir),
+            input.parent(),
+            None,
+        ) {
+            Ok(assets) => {
+                let n = frames.max(1) as usize;
+                let fps = scene.canvas.fps.max(1) as f32;
+                let duration = scene.canvas.duration_secs.max(1.0 / fps);
+                let last_t = (duration - 1.0 / fps).max(0.0);
+                let probe_times: Vec<f32> = (0..n)
+                    .map(|i| (duration * (i as f32 + 0.5) / n as f32).min(last_t))
+                    .collect();
+
+                let results: Vec<(f32, Vec<String>, Result<bool, String>)> = probe_times
+                    .par_iter()
+                    .map(|&t| {
+                        let diags = renderer::diagnose_layout_at_time(&scene, &assets, t)
+                            .map(|list| {
+                                list.into_iter()
+                                    .map(|d| format!("t={t:.2}s: {}", d.message))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        let render_res = match renderer::render_frame_at_time(&scene, &assets, t) {
+                            Ok(rgba) => Ok(frame_luma_std(&rgba) < 1.0),
+                            Err(e) => Err(format!("t={t:.2}s: {e:#}")),
+                        };
+                        (t, diags, render_res)
+                    })
+                    .collect();
+
+                let (mut blank, mut layout_issues) = (Vec::new(), Vec::new());
+                let (mut rendered, mut error) = (0usize, None);
+                for (t, diags, render_res) in results {
+                    layout_issues.extend(diags);
+                    match render_res {
+                        Ok(is_blank) => {
+                            rendered += 1;
+                            if is_blank {
+                                blank.push(t);
+                            }
+                        }
+                        Err(e) => {
+                            error = Some(e);
+                            break;
                         }
                     }
-                    Err(e) => {
-                        error = Some(format!("t={t:.2}s: {e:#}"));
-                        break;
-                    }
                 }
+                let status = if error.is_some() || (rendered > 0 && blank.len() == rendered) {
+                    "FAIL"
+                } else if !blank.is_empty() {
+                    "WARN"
+                } else {
+                    "PASS"
+                };
+                let times = probe_times
+                    .iter()
+                    .map(|t| format!("{t:.2}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                local_stages.push(GateStage::new(
+                    "frames",
+                    status,
+                    match error {
+                        Some(e) => format!("render failed: {e}"),
+                        None => format!("{rendered}/{n} rendered (t={times}), {} blank", blank.len()),
+                    },
+                ));
+                local_stages.push(if layout_issues.is_empty() {
+                    GateStage::new("layout", "PASS", "0 overlap/clipping issues")
+                } else {
+                    GateStage::new(
+                        "layout",
+                        "WARN",
+                        summarize_items(&layout_issues, "overlap/clipping issue(s)"),
+                    )
+                });
             }
-            let status = if error.is_some() || (rendered > 0 && blank.len() == rendered) {
-                "FAIL"
-            } else if !blank.is_empty() {
-                "WARN"
-            } else {
-                "PASS"
-            };
-            let times = probe_times.iter().map(|t| format!("{t:.2}")).collect::<Vec<_>>().join(", ");
-            stages.push(GateStage::new(
-                "frames",
-                status,
-                match error {
-                    Some(e) => format!("render failed: {e}"),
-                    None => format!("{rendered}/{n} rendered (t={times}), {} blank", blank.len()),
-                },
-            ));
-            stages.push(if layout_issues.is_empty() {
-                GateStage::new("layout", "PASS", "0 overlap/clipping issues")
-            } else {
-                GateStage::new("layout", "WARN", summarize_items(&layout_issues, "overlap/clipping issue(s)"))
-            });
+            Err(e) => local_stages.push(GateStage::new("assets", "FAIL", format!("{e:#}"))),
         }
-        Err(e) => stages.push(GateStage::new("assets", "FAIL", format!("{e:#}"))),
-    }
 
-    if let Some(video_path) = video.as_deref() {
-        stages.push(match qa::run_qa_silent(video_path) {
-            Ok(r) => GateStage::new(
-                "video",
-                match r.verdict { "FAIL" => "FAIL", "WARN" => "WARN", _ => "PASS" },
-                format!(
-                    "{} ({}x{}, {:.2}s{})",
-                    r.verdict, r.width, r.height, r.duration_sec, if r.has_audio { ", audio" } else { "" }
-                ),
-            ),
-            Err(e) => GateStage::new("video", "FAIL", format!("{e:#}")),
+        let v_stage = video_handle.map(|h| {
+            h.join()
+                .unwrap_or_else(|_| GateStage::new("video", "FAIL", "video QA worker panicked"))
         });
+        (local_stages, v_stage)
+    });
+
+    stages.extend(probe_stages);
+    if let Some(vs) = video_stage {
+        stages.push(vs);
     }
 
     let verdict = if stages.iter().any(|s| s.status == "FAIL") {

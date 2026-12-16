@@ -10,6 +10,32 @@ use crate::encoder::FfmpegPipe;
 use crate::schema::Scene;
 use crate::{capabilities, compilers, lint, manifest, renderer, schema};
 
+fn resolve_quality_settings(
+    crf: Option<u8>,
+    preset: Option<String>,
+    draft: bool,
+    final_quality: bool,
+) -> (u8, String) {
+    let crf = crf.unwrap_or(if draft {
+        28
+    } else if final_quality {
+        18
+    } else {
+        22
+    });
+    let preset = preset.unwrap_or_else(|| {
+        if draft {
+            "ultrafast"
+        } else if final_quality {
+            "medium"
+        } else {
+            "fast"
+        }
+        .to_string()
+    });
+    (crf, preset)
+}
+
 pub(crate) fn cmd_render(
     input: PathBuf,
     output: PathBuf,
@@ -40,23 +66,7 @@ pub(crate) fn cmd_render(
     {
         fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
     }
-    let crf = crf.unwrap_or(if draft {
-        28
-    } else if final_quality {
-        18
-    } else {
-        22
-    });
-    let preset = preset.unwrap_or_else(|| {
-        if draft {
-            "ultrafast"
-        } else if final_quality {
-            "medium"
-        } else {
-            "fast"
-        }
-        .to_string()
-    });
+    let (crf, preset) = resolve_quality_settings(crf, preset, draft, final_quality);
     if draft {
         scene.apply_draft_preview(480, 12);
     }
@@ -147,23 +157,7 @@ pub(crate) fn cmd_build(
     error_format: ErrorFormat,
 ) -> Result<()> {
     require_input(&input, &error_format);
-    let crf = crf.unwrap_or(if draft {
-        28
-    } else if final_quality {
-        18
-    } else {
-        22
-    });
-    let preset = preset.unwrap_or_else(|| {
-        if draft {
-            "ultrafast"
-        } else if final_quality {
-            "medium"
-        } else {
-            "fast"
-        }
-        .to_string()
-    });
+    let (crf, preset) = resolve_quality_settings(crf, preset, draft, final_quality);
     let opts = manifest::BuildOptions {
         cache_dir,
         crf,
@@ -377,13 +371,11 @@ pub fn render_scene_to_file_with_budget(
     profile: bool,
     max_video_cache_bytes: Option<usize>,
 ) -> Result<()> {
-    if profile {
-        renderer::reset_cache_stats();
-        renderer::clear_extra_render_caches();
-    } else {
-        renderer::clear_render_caches();
-        renderer::clear_extra_render_caches();
-    }
+    #[cfg(test)]
+    let _session_test_lock = renderer::RENDER_CACHE_SESSION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _cache_guard = renderer::begin_render_cache_session(profile);
     let mut assets =
         AssetStore::load_for_scene_with_budget(scene, cache_dir, base_dir, max_video_cache_bytes)?;
     let mut audio_tracks: Vec<_> = scene
@@ -424,10 +416,7 @@ pub fn render_scene_to_file_with_budget(
                 crf,
                 preset,
             )?;
-            let res = pipe.finish();
-            renderer::clear_render_caches();
-            renderer::clear_extra_render_caches();
-            res?;
+            pipe.finish()?;
             if profile {
                 println!("--- rustren profile ---");
                 println!("direct_overlay_fastpath: zero-overlay pass-through (0 Rust frames)");
@@ -465,15 +454,10 @@ pub fn render_scene_to_file_with_budget(
                 Ok(p) => p,
                 Err(e) => {
                     let _ = fs::remove_file(&tmp_png);
-                    renderer::clear_render_caches();
-                    renderer::clear_extra_render_caches();
                     return Err(e);
                 }
             };
-            let res = pipe.finish();
-            renderer::clear_render_caches();
-            renderer::clear_extra_render_caches();
-            res?;
+            pipe.finish()?;
             if profile {
                 println!("--- rustren profile ---");
                 println!(
@@ -579,8 +563,6 @@ pub fn render_scene_to_file_with_budget(
             .join()
             .map_err(|_| anyhow::anyhow!("FFmpeg direct-overlay writer thread panicked"))?;
 
-        renderer::clear_render_caches();
-        renderer::clear_extra_render_caches();
         if let Some(e) = render_err {
             return Err(e);
         }
@@ -628,24 +610,40 @@ pub fn render_scene_to_file_with_budget(
         pipe.finish()
     });
 
+    let scene_content_hash = renderer::compute_scene_content_hash(scene);
     let mut render_err: Option<anyhow::Error> = None;
     let mut last_rendered: Option<(u64, std::sync::Arc<Vec<u8>>)> = None;
-    'batches: for batch_start in (0..total_frames).step_by(batch_size as usize) {
+    // Start with a compact warmup batch equal to thread count so FFmpeg receives
+    // frames and spins up x264 lookahead immediately rather than idling for a full batch.
+    let warmup_batch = (rayon::current_num_threads() as u32).clamp(2, batch_size);
+    let mut batch_start = 0u32;
+    'batches: while batch_start < total_frames {
+        let cur_start = batch_start;
+        let cur_batch = if cur_start == 0 {
+            warmup_batch
+        } else {
+            batch_size
+        };
         if assets.images.len() > 8 {
-            let batch_start_sec = batch_start as f32 / scene.canvas.fps as f32;
+            let batch_start_sec = cur_start as f32 / scene.canvas.fps as f32;
             assets.evict_images_before(scene, batch_start_sec - 0.5);
         }
-        let batch_end = (batch_start + batch_size).min(total_frames);
-        let mut batch_sigs: Vec<(u32, Option<u64>)> =
-            Vec::with_capacity((batch_end - batch_start) as usize);
-        let mut unique_to_render: Vec<(u32, Option<u64>)> =
-            Vec::with_capacity((batch_end - batch_start) as usize);
+        let batch_end = (cur_start + cur_batch).min(total_frames);
+        batch_start = batch_end;
+        let batch_len = (batch_end - cur_start) as usize;
+        let mut batch_sigs: Vec<(u32, Option<u64>)> = Vec::with_capacity(batch_len);
+        let mut unique_to_render: Vec<(u32, Option<u64>)> = Vec::with_capacity(batch_len);
         let mut seen_sigs: std::collections::HashSet<u64> =
-            std::collections::HashSet::with_capacity((batch_end - batch_start) as usize);
+            std::collections::HashSet::with_capacity(batch_len);
 
-        for idx in batch_start..batch_end {
+        for idx in cur_start..batch_end {
             let t = idx as f32 / scene.canvas.fps as f32;
-            let sig = renderer::compute_frame_temporal_signature(scene, t, static_prefix_len);
+            let sig = renderer::compute_frame_temporal_signature_with_hash(
+                scene,
+                scene_content_hash,
+                t,
+                static_prefix_len,
+            );
             if let Some(s) = sig
                 && (last_rendered.as_ref().is_some_and(|(ls, _)| *ls == s) || !seen_sigs.insert(s))
             {
@@ -730,13 +728,9 @@ pub fn render_scene_to_file_with_budget(
         .map_err(|_| anyhow::anyhow!("FFmpeg writer thread panicked"))?;
 
     if let Some(e) = render_err {
-        renderer::clear_render_caches();
-        renderer::clear_extra_render_caches();
         return Err(e);
     }
     writer_res?;
-    renderer::clear_render_caches();
-    renderer::clear_extra_render_caches();
 
     if profile {
         let (svg_hits, svg_misses, blur_hits, blur_misses) = renderer::get_cache_stats();
@@ -782,17 +776,78 @@ pub fn render_scene_to_file_with_budget(
 }
 
 pub(crate) fn premul_to_rgba_image(w: u32, h: u32, mut data: Vec<u8>) -> Result<image::RgbaImage> {
-    for px in data.as_chunks_mut::<4>().0 {
-        let a = px[3];
-        if a > 0 && a < 255 {
-            let af = 255.0 / a as f32;
-            px[0] = ((px[0] as f32) * af).round().min(255.0) as u8;
-            px[1] = ((px[1] as f32) * af).round().min(255.0) as u8;
-            px[2] = ((px[2] as f32) * af).round().min(255.0) as u8;
-        }
-    }
+    renderer::unpremultiply_rgba_in_place(&mut data);
     image::RgbaImage::from_raw(w, h, data)
         .ok_or_else(|| anyhow::anyhow!("Failed to construct RGBA image {w}x{h}"))
+}
+
+fn resize_rgba_fast(src: &image::RgbaImage, dst_w: u32, dst_h: u32) -> image::RgbaImage {
+    let (sw, sh) = (src.width(), src.height());
+    if sw == dst_w && sh == dst_h {
+        return src.clone();
+    }
+    if let (Ok(src_img), Ok(mut dst_img)) = (
+        fast_image_resize::images::ImageRef::new(
+            sw,
+            sh,
+            src.as_raw(),
+            fast_image_resize::PixelType::U8x4,
+        ),
+        Ok::<_, fast_image_resize::ImageBufferError>(fast_image_resize::images::Image::new(
+            dst_w,
+            dst_h,
+            fast_image_resize::PixelType::U8x4,
+        )),
+    ) {
+        let mut resizer = fast_image_resize::Resizer::new();
+        let opts = fast_image_resize::ResizeOptions::new().resize_alg(
+            fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::Bilinear),
+        );
+        if resizer.resize(&src_img, &mut dst_img, Some(&opts)).is_ok()
+            && let Some(out) = image::RgbaImage::from_raw(dst_w, dst_h, dst_img.into_vec())
+        {
+            return out;
+        }
+    }
+    image::imageops::resize(src, dst_w, dst_h, image::imageops::FilterType::Triangle)
+}
+
+fn build_contact_sheet(
+    frames: Vec<(f32, image::RgbaImage)>,
+    w: u32,
+    h: u32,
+    cols_opt: Option<u32>,
+) -> image::RgbaImage {
+    let count = frames.len() as u32;
+    let cols = cols_opt.unwrap_or_else(|| count.min(4)).max(1);
+    let rows = count.div_ceil(cols);
+    let max_thumb_w = 640u32;
+    let (tw, th) = if w > max_thumb_w {
+        let scale = max_thumb_w as f32 / w as f32;
+        (max_thumb_w, ((h as f32) * scale).round().max(1.0) as u32)
+    } else {
+        (w, h)
+    };
+    let pad = 16u32;
+    let sheet_w = cols * tw + (cols + 1) * pad;
+    let sheet_h = rows * th + (rows + 1) * pad;
+    let thumbs: Vec<image::RgbaImage> = if tw != w || th != h {
+        frames
+            .into_par_iter()
+            .map(|(_, frame_img)| resize_rgba_fast(&frame_img, tw, th))
+            .collect()
+    } else {
+        frames.into_iter().map(|(_, frame_img)| frame_img).collect()
+    };
+    let mut canvas = image::RgbaImage::from_pixel(sheet_w, sheet_h, image::Rgba([24, 24, 24, 255]));
+    for (idx, thumb) in thumbs.into_iter().enumerate() {
+        let col = (idx as u32) % cols;
+        let row = (idx as u32) / cols;
+        let ox = pad + col * (tw + pad);
+        let oy = pad + row * (th + pad);
+        image::imageops::overlay(&mut canvas, &thumb, ox as i64, oy as i64);
+    }
+    canvas
 }
 
 #[allow(dead_code)]
@@ -816,34 +871,7 @@ pub(crate) fn render_snapshots_to_png_bytes(
     let img = if !sheet && frames.len() == 1 {
         frames.into_iter().next().unwrap().1
     } else {
-        let count = frames.len() as u32;
-        let cols = cols_opt.unwrap_or_else(|| count.min(4)).max(1);
-        let rows = count.div_ceil(cols);
-        let max_thumb_w = 640u32;
-        let (tw, th) = if w > max_thumb_w {
-            let scale = max_thumb_w as f32 / w as f32;
-            (max_thumb_w, ((h as f32) * scale).round().max(1.0) as u32)
-        } else {
-            (w, h)
-        };
-        let pad = 16u32;
-        let sheet_w = cols * tw + (cols + 1) * pad;
-        let sheet_h = rows * th + (rows + 1) * pad;
-        let mut canvas =
-            image::RgbaImage::from_pixel(sheet_w, sheet_h, image::Rgba([24, 24, 24, 255]));
-        for (idx, (_, frame_img)) in frames.into_iter().enumerate() {
-            let col = (idx as u32) % cols;
-            let row = (idx as u32) / cols;
-            let thumb = if tw != w || th != h {
-                image::imageops::resize(&frame_img, tw, th, image::imageops::FilterType::Triangle)
-            } else {
-                frame_img
-            };
-            let ox = pad + col * (tw + pad);
-            let oy = pad + row * (th + pad);
-            image::imageops::overlay(&mut canvas, &thumb, ox as i64, oy as i64);
-        }
-        canvas
+        build_contact_sheet(frames, w, h, cols_opt)
     };
 
     let mut out = std::io::Cursor::new(Vec::new());
@@ -869,12 +897,6 @@ pub(crate) fn render_snapshots(
         })
         .collect::<Result<Vec<_>>>()?;
 
-    if sheet
-        || frames.len() > 1 && output.extension().and_then(|e| e.to_str()) == Some("png") && sheet
-    {
-        // handled below
-    }
-
     if !sheet && frames.len() == 1 {
         if let Some(parent) = output.parent()
             && !parent.as_os_str().is_empty()
@@ -889,10 +911,11 @@ pub(crate) fn render_snapshots(
         let is_dir = output.is_dir() || output.extension().is_none();
         if is_dir {
             fs::create_dir_all(output)?;
-            for (ts, img) in frames {
+            frames.into_par_iter().try_for_each(|(ts, img)| -> Result<()> {
                 let p = output.join(format!("frame_{ts:.2}s.png"));
                 img.save(p)?;
-            }
+                Ok(())
+            })?;
         } else {
             let stem = output
                 .file_stem()
@@ -903,40 +926,16 @@ pub(crate) fn render_snapshots(
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)?;
             }
-            for (ts, img) in frames {
+            frames.into_par_iter().try_for_each(|(ts, img)| -> Result<()> {
                 let p = parent.join(format!("{stem}_{ts:.2}s.{ext}"));
                 img.save(p)?;
-            }
+                Ok(())
+            })?;
         }
         return Ok(());
     }
 
-    let count = frames.len() as u32;
-    let cols = cols_opt.unwrap_or_else(|| count.min(4)).max(1);
-    let rows = count.div_ceil(cols);
-    let max_thumb_w = 640u32;
-    let (tw, th) = if w > max_thumb_w {
-        let scale = max_thumb_w as f32 / w as f32;
-        (max_thumb_w, ((h as f32) * scale).round().max(1.0) as u32)
-    } else {
-        (w, h)
-    };
-    let pad = 16u32;
-    let sheet_w = cols * tw + (cols + 1) * pad;
-    let sheet_h = rows * th + (rows + 1) * pad;
-    let mut canvas = image::RgbaImage::from_pixel(sheet_w, sheet_h, image::Rgba([24, 24, 24, 255]));
-    for (idx, (_, img)) in frames.into_iter().enumerate() {
-        let col = (idx as u32) % cols;
-        let row = (idx as u32) / cols;
-        let thumb = if tw != w || th != h {
-            image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle)
-        } else {
-            img
-        };
-        let ox = pad + col * (tw + pad);
-        let oy = pad + row * (th + pad);
-        image::imageops::overlay(&mut canvas, &thumb, ox as i64, oy as i64);
-    }
+    let canvas = build_contact_sheet(frames, w, h, cols_opt);
     if let Some(parent) = output.parent()
         && !parent.as_os_str().is_empty()
     {

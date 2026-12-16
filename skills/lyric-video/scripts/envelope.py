@@ -21,20 +21,48 @@ import array
 import json
 import math
 import sys
+import warnings
 import wave
+
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        import audioop as _audioop
+except ImportError:  # Python 3.13+ removed stdlib audioop
+    _audioop = None
 
 
 def read_mono(path: str) -> tuple[array.array, int]:
     with wave.open(path, "rb") as w:
         ch, width, rate, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
         raw = w.readframes(n)
-    if width == 1:
+    if ch <= 0:
+        sys.exit(f"error: invalid channel count {ch}")
+    use_c = _audioop is not None and sys.byteorder == "little"
+    if use_c and width in (1, 2, 3, 4):
+        if width == 1:
+            pcm16 = _audioop.lin2lin(_audioop.bias(raw, 1, -128), 1, 2)
+        elif width == 2:
+            pcm16 = raw
+        else:
+            pcm16 = _audioop.lin2lin(raw, width, 2)
+        if ch == 2:
+            pcm16 = _audioop.tomono(pcm16, 2, 0.5, 0.5)
+            return array.array("h", pcm16), rate
+        data = array.array("h", pcm16)
+    elif width == 1:
         data = array.array("B", raw)
         data = array.array("h", ((b - 128) << 8 for b in data))
     elif width == 2:
         data = array.array("h", raw)
         if sys.byteorder == "big":
             data.byteswap()
+    elif width == 3:
+        data = array.array(
+            "h",
+            (int.from_bytes(raw[i + 1 : i + 3], "little", signed=True)
+             for i in range(0, len(raw) - 2, 3)),
+        )
     elif width == 4:
         tmp = array.array("i", raw)
         if sys.byteorder == "big":
@@ -42,7 +70,9 @@ def read_mono(path: str) -> tuple[array.array, int]:
         data = array.array("h", (v >> 16 for v in tmp))
     else:
         sys.exit(f"error: unsupported sample width {width} bytes")
-    if ch > 1:
+    if ch == 2 and _audioop is not None:
+        data = array.array("h", _audioop.tomono(data.tobytes(), 2, 0.5, 0.5))
+    elif ch > 1:
         mono = array.array("h", (0 for _ in range(len(data) // ch)))
         for i in range(len(mono)):
             s = 0
@@ -54,15 +84,28 @@ def read_mono(path: str) -> tuple[array.array, int]:
 
 
 def rms_envelope(samples: array.array, rate: int, fps: float) -> list[float]:
+    if rate <= 0 or fps <= 0:
+        raise ValueError("rate and fps must be greater than 0")
+    total = len(samples)
+    if total == 0:
+        return []
     hop = max(1, int(round(rate / fps)))
+    inv_scale = 1.0 / 32768.0
+    if _audioop is not None and isinstance(samples, array.array) and samples.typecode == "h":
+        mv = memoryview(samples)
+        return [_audioop.rms(mv[start : start + hop], 2) * inv_scale for start in range(0, total, hop)]
+    sumprod = getattr(math, "sumprod", None)
     out = []
-    for start in range(0, len(samples), hop):
-        end = min(len(samples), start + hop)
-        acc = 0
-        for v in samples[start:end]:
-            acc += v * v
-        n = max(1, end - start)
-        out.append(math.sqrt(acc / n) / 32768.0)
+    for start in range(0, total, hop):
+        chunk = samples[start : start + hop]
+        n = len(chunk)
+        if sumprod is not None:
+            acc = sumprod(chunk, chunk)
+        else:
+            acc = 0
+            for v in chunk:
+                acc += v * v
+        out.append(math.sqrt(acc / n) * inv_scale)
     return out
 
 
@@ -85,11 +128,14 @@ def normalise(vals: list[float], pct: float = 0.97,
     """Map [p(floor) .. p(pct)] onto 0..1 so quiet sections actually read as quiet."""
     if not vals:
         return [], 0.0, 0.0
-    s = sorted(vals)
-    lo = s[min(len(s) - 1, int(len(s) * floor_pct))]
-    hi = s[min(len(s) - 1, int(len(s) * pct))]
+    clean = [v if math.isfinite(v) else 0.0 for v in vals]
+    fp = min(1.0, max(0.0, floor_pct))
+    hp = min(1.0, max(fp, pct))
+    s = sorted(clean)
+    lo = s[min(len(s) - 1, int(len(s) * fp))]
+    hi = s[min(len(s) - 1, int(len(s) * hp))]
     span = max(1e-9, hi - lo)
-    return [min(1.0, max(0.0, (v - lo) / span)) for v in vals], hi, lo
+    return [min(1.0, max(0.0, (v - lo) / span)) for v in clean], hi, lo
 
 
 def main() -> None:

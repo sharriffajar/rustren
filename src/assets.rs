@@ -1737,11 +1737,10 @@ pub fn resolve_to_path_with_base(
             return Ok(cached_path);
         }
 
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(10))
-            .timeout(std::time::Duration::from_secs(15))
-            .redirects(0)
-            .build();
+        let agent = crate::security::build_safe_http_agent(
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_secs(15),
+        );
         let resp = agent
             .get(src)
             .call()

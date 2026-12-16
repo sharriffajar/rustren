@@ -110,10 +110,44 @@ fn probe_hw_encoder(encoder: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Probe whether a Linux VAAPI H.264 encoder works on `/dev/dri/renderD128`.
+fn probe_hw_encoder_vaapi() -> bool {
+    let device = "/dev/dri/renderD128";
+    if !Path::new(device).exists() {
+        return false;
+    }
+    Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-vaapi_device",
+            device,
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:d=0.04",
+            "-vf",
+            "format=nv12,hwupload",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "h264_vaapi",
+            "-f",
+            "null",
+            "-",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 /// Detect a working H.264 hardware encoder by default (`auto`), falling back
 /// cleanly to `libx264` when no GPU encoder is usable.
 /// Set `RUSTREN_HW_ENCODER=off` (or `0`/`cpu`) to force `libx264`, or an explicit
-/// encoder name (`h264_nvenc`, `h264_videotoolbox`, `h264_qsv`).
+/// encoder name (`h264_nvenc`, `h264_videotoolbox`, `h264_qsv`, `h264_vaapi`).
 fn detect_video_encoder() -> &'static str {
     static CACHED: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     CACHED.get_or_init(|| {
@@ -135,6 +169,9 @@ fn detect_video_encoder() -> &'static str {
         if mode_trim.eq_ignore_ascii_case("h264_qsv") {
             return "h264_qsv";
         }
+        if mode_trim.eq_ignore_ascii_case("h264_vaapi") {
+            return "h264_vaapi";
+        }
         if let Ok(out) = Command::new("ffmpeg")
             .args(["-hide_banner", "-encoders"])
             .output()
@@ -144,6 +181,9 @@ fn detect_video_encoder() -> &'static str {
                 if text.contains(candidate) && probe_hw_encoder(candidate) {
                     return candidate;
                 }
+            }
+            if text.contains("h264_vaapi") && probe_hw_encoder_vaapi() {
+                return "h264_vaapi";
             }
         }
         "libx264"
@@ -163,6 +203,128 @@ pub(crate) const VALID_X264_PRESETS: &[&str] = &[
     "placebo",
 ];
 
+fn validate_encode_params(crf: u8, preset: &str) -> Result<()> {
+    if crf > 51 {
+        return Err(anyhow!("Invalid CRF {}: must be between 0 and 51", crf));
+    }
+    if !VALID_X264_PRESETS.contains(&preset) {
+        return Err(anyhow!(
+            "Invalid x264 preset '{}': expected one of {:?}",
+            preset,
+            VALID_X264_PRESETS
+        ));
+    }
+    Ok(())
+}
+
+fn attach_audio_inputs(cmd: &mut Command, audio_tracks: &[(AudioTrack, PathBuf)]) -> Result<()> {
+    for (track, path) in audio_tracks {
+        // Fail before spawning ffmpeg: a missing audio file otherwise
+        // surfaces as a broken pipe several frames later, which points
+        // agents at the encoder instead of the asset.
+        if !path.exists() {
+            return Err(anyhow!(
+                "audio file not found: {} (src: {:?}); create the file or fix audio[].src",
+                path.display(),
+                track.src
+            ));
+        }
+        if let Some(ss) = track.trim_start_sec {
+            cmd.args(["-ss", &format!("{:.3}", ss)]);
+        }
+        if let Some(to) = track.trim_end_sec {
+            cmd.args(["-to", &format!("{:.3}", to)]);
+        }
+        cmd.arg("-i").arg(path);
+    }
+    Ok(())
+}
+
+fn attach_video_encoder_args(
+    cmd: &mut Command,
+    vcodec: &str,
+    crf: u8,
+    preset: &str,
+    include_sws_flags: bool,
+) {
+    let crf_arg = crf.to_string();
+    if include_sws_flags {
+        cmd.args(["-sws_flags", "fast_bilinear"]);
+    }
+    cmd.args(["-c:v", vcodec]);
+    if vcodec != "h264_vaapi" {
+        cmd.args(["-pix_fmt", "yuv420p"]);
+    }
+    let ffmpeg_threads_arg = std::env::var("RUSTREN_FFMPEG_THREADS")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "0".to_string());
+    match vcodec {
+        "h264_nvenc" => {
+            cmd.args(["-preset", "p4", "-cq", &crf_arg]);
+        }
+        "h264_qsv" => {
+            cmd.args(["-preset", "faster", "-global_quality", &crf_arg]);
+        }
+        "h264_videotoolbox" => {
+            cmd.args(["-q:v", "65"]);
+        }
+        "h264_vaapi" => {
+            cmd.args(["-qp", &crf_arg]);
+        }
+        _ => {
+            cmd.args([
+                "-threads",
+                &ffmpeg_threads_arg,
+                "-preset",
+                preset,
+                "-crf",
+                &crf_arg,
+            ]);
+        }
+    }
+}
+
+fn spawn_ffmpeg_pipe(
+    cmd: &mut Command,
+    output: &Path,
+    needs_pipe: bool,
+    cleanup_paths: Vec<PathBuf>,
+    context_msg: &'static str,
+) -> Result<FfmpegPipe> {
+    cmd.args(["-movflags", "+faststart"])
+        .arg(output)
+        .stdin(if needs_pipe {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().context(context_msg)?;
+    let stdin = if needs_pipe {
+        Some(
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| anyhow!("Failed to open ffmpeg stdin"))?,
+        )
+    } else {
+        None
+    };
+    // Continuously drain stderr on a helper thread (capped to last 64 KiB) so FFmpeg
+    // can never deadlock on a full OS stderr pipe during long renders.
+    let stderr_thread = child.stderr.take().map(spawn_stderr_drain);
+
+    Ok(FfmpegPipe {
+        child: Some(child),
+        stdin,
+        stderr_thread,
+        cleanup_paths,
+    })
+}
+
 impl FfmpegPipe {
     pub fn spawn(
         width: u32,
@@ -174,16 +336,7 @@ impl FfmpegPipe {
         crf: u8,
         preset: &str,
     ) -> Result<Self> {
-        if crf > 51 {
-            return Err(anyhow!("Invalid CRF {}: must be between 0 and 51", crf));
-        }
-        if !VALID_X264_PRESETS.contains(&preset) {
-            return Err(anyhow!(
-                "Invalid x264 preset '{}': expected one of {:?}",
-                preset,
-                VALID_X264_PRESETS
-            ));
-        }
+        validate_encode_params(crf, preset)?;
         let size_arg = format!("{}x{}", width, height);
         let fps_arg = fps.to_string();
         let input_pix_fmt = if width.is_multiple_of(2) && height.is_multiple_of(2) {
@@ -191,13 +344,14 @@ impl FfmpegPipe {
         } else {
             "rgba"
         };
+        let vcodec = detect_video_encoder();
 
         let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-y", "-hide_banner", "-loglevel", "warning"]);
+        if vcodec == "h264_vaapi" {
+            cmd.args(["-vaapi_device", "/dev/dri/renderD128"]);
+        }
         cmd.args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "warning",
             "-f",
             "rawvideo",
             "-pix_fmt",
@@ -210,25 +364,7 @@ impl FfmpegPipe {
             "pipe:0",
         ]);
 
-        for (track, path) in audio_tracks {
-            // Fail before spawning ffmpeg: a missing audio file otherwise
-            // surfaces as a broken pipe several frames later, which points
-            // agents at the encoder instead of the asset.
-            if !path.exists() {
-                return Err(anyhow!(
-                    "audio file not found: {} (src: {:?}); create the file or fix audio[].src",
-                    path.display(),
-                    track.src
-                ));
-            }
-            if let Some(ss) = track.trim_start_sec {
-                cmd.args(["-ss", &format!("{:.3}", ss)]);
-            }
-            if let Some(to) = track.trim_end_sec {
-                cmd.args(["-to", &format!("{:.3}", to)]);
-            }
-            cmd.arg("-i").arg(path);
-        }
+        attach_audio_inputs(&mut cmd, audio_tracks)?;
 
         if let Some(filter_complex) = build_audio_filter_complex(audio_tracks, audio_mastering) {
             cmd.args([
@@ -244,67 +380,18 @@ impl FfmpegPipe {
                 "192k",
             ]);
         }
-
-        let crf_arg = crf.to_string();
-        let vcodec = detect_video_encoder();
-        cmd.args([
-            "-sws_flags",
-            "fast_bilinear",
-            "-c:v",
-            vcodec,
-            "-pix_fmt",
-            "yuv420p",
-        ]);
-        let ffmpeg_threads_arg = std::env::var("RUSTREN_FFMPEG_THREADS")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "0".to_string());
-        match vcodec {
-            "h264_nvenc" => {
-                cmd.args(["-preset", "p4", "-cq", &crf_arg]);
-            }
-            "h264_qsv" => {
-                cmd.args(["-preset", "faster", "-global_quality", &crf_arg]);
-            }
-            "h264_videotoolbox" => {
-                cmd.args(["-q:v", "65"]);
-            }
-            _ => {
-                cmd.args([
-                    "-threads",
-                    &ffmpeg_threads_arg,
-                    "-preset",
-                    preset,
-                    "-crf",
-                    &crf_arg,
-                ]);
-            }
+        if vcodec == "h264_vaapi" {
+            cmd.args(["-vf", "format=nv12,hwupload"]);
         }
-        cmd.args(["-movflags", "+faststart"])
-            .arg(output)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
 
-        let mut child = cmd
-            .spawn()
-            .context("Failed to spawn ffmpeg. Is ffmpeg installed and in PATH?")?;
-
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| anyhow!("Failed to open ffmpeg stdin"))?;
-
-        // Continuously drain stderr on a helper thread (capped to last 64 KiB) so FFmpeg
-        // can never deadlock on a full OS stderr pipe during long renders.
-        let stderr_thread = child.stderr.take().map(spawn_stderr_drain);
-
-        Ok(Self {
-            child: Some(child),
-            stdin: Some(stdin),
-            stderr_thread,
-            cleanup_paths: Vec::new(),
-        })
+        attach_video_encoder_args(&mut cmd, vcodec, crf, preset, true);
+        spawn_ffmpeg_pipe(
+            &mut cmd,
+            output,
+            true,
+            Vec::new(),
+            "Failed to spawn ffmpeg. Is ffmpeg installed and in PATH?",
+        )
     }
 
     /// Spawn FFmpeg in Direct-Overlay mode: base video is read and scaled
@@ -323,20 +410,15 @@ impl FfmpegPipe {
         crf: u8,
         preset: &str,
     ) -> Result<Self> {
-        if crf > 51 {
-            return Err(anyhow!("Invalid CRF {}: must be between 0 and 51", crf));
-        }
-        if !VALID_X264_PRESETS.contains(&preset) {
-            return Err(anyhow!(
-                "Invalid x264 preset '{}': expected one of {:?}",
-                preset,
-                VALID_X264_PRESETS
-            ));
-        }
+        validate_encode_params(crf, preset)?;
+        let vcodec = detect_video_encoder();
 
         let mut cmd = Command::new("ffmpeg");
-        cmd.args(["-y", "-hide_banner", "-loglevel", "warning", "-i"])
-            .arg(&spec.base.video_path);
+        cmd.args(["-y", "-hide_banner", "-loglevel", "warning"]);
+        if vcodec == "h264_vaapi" {
+            cmd.args(["-vaapi_device", "/dev/dri/renderD128"]);
+        }
+        cmd.arg("-i").arg(&spec.base.video_path);
 
         let has_static_png = spec.static_overlay_png.is_some();
         let needs_pipe = !spec.regions.is_empty() && !has_static_png;
@@ -361,22 +443,7 @@ impl FfmpegPipe {
             ]);
         }
 
-        for (track, path) in audio_tracks {
-            if !path.exists() {
-                return Err(anyhow!(
-                    "audio file not found: {} (src: {:?}); create the file or fix audio[].src",
-                    path.display(),
-                    track.src
-                ));
-            }
-            if let Some(ss) = track.trim_start_sec {
-                cmd.args(["-ss", &format!("{:.3}", ss)]);
-            }
-            if let Some(to) = track.trim_end_sec {
-                cmd.args(["-to", &format!("{:.3}", to)]);
-            }
-            cmd.arg("-i").arg(path);
-        }
+        attach_audio_inputs(&mut cmd, audio_tracks)?;
 
         let mut fg_parts: Vec<String> = Vec::new();
         let mut bg_filters: Vec<String> = Vec::new();
@@ -408,7 +475,7 @@ impl FfmpegPipe {
         fg_parts.push(format!("[0:v]{}[bg]", bg_filters.join(",")));
 
         let overlay_eof = if has_static_png { "repeat" } else { "endall" };
-        let final_v_label = if spec.regions.is_empty() {
+        let mut final_v_label = if spec.regions.is_empty() {
             "[bg]".to_string()
         } else if spec.regions.len() == 1
             && spec.regions[0].strip_y == 0
@@ -454,6 +521,11 @@ impl FfmpegPipe {
             "[vout]".to_string()
         };
 
+        if vcodec == "h264_vaapi" {
+            fg_parts.push(format!("{final_v_label}format=nv12,hwupload[vvaapi]"));
+            final_v_label = "[vvaapi]".to_string();
+        }
+
         let audio_offset = if has_overlay_input { 2 } else { 1 };
         let audio_fc =
             build_audio_filter_complex_with_offset(audio_tracks, audio_mastering, audio_offset);
@@ -470,77 +542,20 @@ impl FfmpegPipe {
         }
 
         let frames_arg = spec.total_frames.to_string();
-        let crf_arg = crf.to_string();
-        let vcodec = detect_video_encoder();
-        cmd.args([
-            "-frames:v",
-            &frames_arg,
-            "-c:v",
-            vcodec,
-            "-pix_fmt",
-            "yuv420p",
-        ]);
-        let ffmpeg_threads_arg = std::env::var("RUSTREN_FFMPEG_THREADS")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "0".to_string());
-        match vcodec {
-            "h264_nvenc" => {
-                cmd.args(["-preset", "p4", "-cq", &crf_arg]);
-            }
-            "h264_qsv" => {
-                cmd.args(["-preset", "faster", "-global_quality", &crf_arg]);
-            }
-            "h264_videotoolbox" => {
-                cmd.args(["-q:v", "65"]);
-            }
-            _ => {
-                cmd.args([
-                    "-threads",
-                    &ffmpeg_threads_arg,
-                    "-preset",
-                    preset,
-                    "-crf",
-                    &crf_arg,
-                ]);
-            }
-        }
-        cmd.args(["-movflags", "+faststart"])
-            .arg(output)
-            .stdin(if needs_pipe {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+        cmd.args(["-frames:v", &frames_arg]);
+        attach_video_encoder_args(&mut cmd, vcodec, crf, preset, false);
 
-        let mut child = cmd
-            .spawn()
-            .context("Failed to spawn ffmpeg (direct-overlay fast-path)")?;
-
-        let stdin = if needs_pipe {
-            Some(
-                child
-                    .stdin
-                    .take()
-                    .ok_or_else(|| anyhow!("Failed to open ffmpeg stdin"))?,
-            )
-        } else {
-            None
-        };
-        let stderr_thread = child.stderr.take().map(spawn_stderr_drain);
         let mut cleanup_paths = Vec::new();
         if let Some(ref png_path) = spec.static_overlay_png {
             cleanup_paths.push(png_path.clone());
         }
-
-        Ok(Self {
-            child: Some(child),
-            stdin,
-            stderr_thread,
+        spawn_ffmpeg_pipe(
+            &mut cmd,
+            output,
+            needs_pipe,
             cleanup_paths,
-        })
+            "Failed to spawn ffmpeg (direct-overlay fast-path)",
+        )
     }
 
     pub fn write_frame(&mut self, rgba: &[u8]) -> Result<()> {

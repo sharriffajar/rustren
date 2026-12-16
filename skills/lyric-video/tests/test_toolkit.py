@@ -152,6 +152,44 @@ class TestEnvelope(unittest.TestCase):
     def test_normalise_empty_input(self) -> None:
         self.assertEqual(envelope.normalise([]), ([], 0.0, 0.0))
 
+    def test_read_mono_supports_24bit_stereo_and_matches_rms_oracle(self) -> None:
+        rate = 8000
+        frames = 8000
+        buf = bytearray()
+        for i in range(frames):
+            v = 0 if i < frames // 2 else int(0.8 * 8388607 * math.sin(2 * math.pi * 440 * i / rate))
+            b = v.to_bytes(3, "little", signed=True)
+            buf.extend(b)
+            buf.extend(b)
+        tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+        tmp.close()
+        with wave.open(tmp.name, "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(3)
+            w.setframerate(rate)
+            w.writeframes(bytes(buf))
+        samples, r = envelope.read_mono(tmp.name)
+        self.assertEqual(r, rate)
+        self.assertEqual(len(samples), frames)
+        vals = envelope.rms_envelope(samples, r, 10.0)
+        self.assertEqual(len(vals), 10)
+        self.assertLess(vals[1], 0.01)
+        self.assertGreater(vals[7], 0.5)
+        # Verify exact parity with pure-float RMS within 1 LSB (1/32768)
+        hop = rate // 10
+        chunk = samples[7 * hop : 8 * hop]
+        ref = math.sqrt(sum(x * x for x in chunk) / len(chunk)) / 32768.0
+        self.assertAlmostEqual(vals[7], ref, delta=1e-4)
+
+    def test_rms_envelope_and_normalise_invariants(self) -> None:
+        with self.assertRaises(ValueError):
+            envelope.rms_envelope(array.array("h", [100]), 0, 15.0)
+        with self.assertRaises(ValueError):
+            envelope.rms_envelope(array.array("h", [100]), 8000, 0.0)
+        norm, hi, lo = envelope.normalise([float("nan"), 0.2, float("inf"), 0.8], pct=0.1, floor_pct=0.9)
+        self.assertTrue(all(0.0 <= v <= 1.0 and math.isfinite(v) for v in norm))
+        self.assertLessEqual(lo, hi)
+
 
 class TestLyricLayout(unittest.TestCase):
     RATIOS = {"alpha": 300.0, "beta": 250.0, "gamma": 280.0, "delta": 200.0}

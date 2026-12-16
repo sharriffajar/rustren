@@ -11,13 +11,19 @@ This script measures. It does not decide. The agent writes style.md.
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import re
 import shutil
+import struct
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
+
+_QUANT_LUT = bytes((b >> 3) << 3 for b in range(256))
+_RGB3_STRUCT = struct.Struct("3s")
 
 MAX_FRAMES = 24
 LONG_EDGE = 720
@@ -79,6 +85,11 @@ def cuts_from_series(
     """
     if not series:
         return []
+    is_sorted = all(series[i][0] <= series[i + 1][0] for i in range(len(series) - 1))
+    ordered = series if is_sorted else sorted(series, key=lambda item: item[0])
+    times = [tt for tt, _ in ordered]
+    scores = [s for _, s in ordered]
+
     cuts: list[float] = []
     last = -1e9
     for t, score in series:
@@ -87,8 +98,12 @@ def cuts_from_series(
         if t - last < min_gap:
             continue
         if score < threshold:
+            lo = bisect.bisect_left(times, t - window - 1e-9)
+            hi = bisect.bisect_right(times, t + window + 1e-9)
             local = sorted(
-                s for tt, s in series if abs(tt - t) <= window and abs(tt - t) > 0.10
+                scores[k]
+                for k in range(lo, hi)
+                if 0.10 < abs(times[k] - t) <= window
             )
             bg = local[len(local) // 2] if local else 0.0
             if score < max(floor, bg * factor):
@@ -99,12 +114,14 @@ def cuts_from_series(
 
 
 def shot_windows(cuts: list[float], duration: float) -> list[tuple[float, float]]:
-    edges = [0.0] + list(cuts) + [max(duration, 0.0)]
+    dur = max(duration, 0.0)
+    clean_cuts = sorted({c for c in cuts if 0.0 < c < dur})
+    edges = [0.0] + clean_cuts + [dur]
     out: list[tuple[float, float]] = []
     for start, end in zip(edges, edges[1:]):
         if end - start > 1e-6:
             out.append((round(start, 3), round(end, 3)))
-    return out or [(0.0, round(max(duration, 0.0), 3))]
+    return out or [(0.0, round(dur, 3))]
 
 
 def derive_interval(cuts: list[float], duration: float) -> float:
@@ -165,15 +182,15 @@ def motion_for_window(
 
 def palette_from_rgb(buf: bytes, top: int = MAX_PALETTE) -> list[dict]:
     """Quantise raw RGB24 to top-N colours with roles and shares."""
-    if not buf:
+    total = len(buf) // 3
+    if total <= 0 or top <= 0:
         return []
-    counts: dict[tuple[int, int, int], int] = {}
-    total = 0
-    for i in range(0, len(buf) - 2, 3):
-        key = ((buf[i] >> 3) << 3, (buf[i + 1] >> 3) << 3, (buf[i + 2] >> 3) << 3)
-        counts[key] = counts.get(key, 0) + 1
-        total += 1
-    ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:top]
+    quantised = bytes(buf[: total * 3]).translate(_QUANT_LUT)
+    counts = Counter(_RGB3_STRUCT.iter_unpack(quantised))
+    ranked = [
+        ((raw_rgb[0], raw_rgb[1], raw_rgb[2]), count)
+        for (raw_rgb,), count in counts.most_common(top)
+    ]
     cols = [
         {
             "hex": "#%02X%02X%02X" % key,
