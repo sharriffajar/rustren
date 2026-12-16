@@ -5,6 +5,20 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-16
+
+### Added
+- **DNS-Rebinding SSRF Defense**: connect-time DNS resolution filtering in the HTTP client validates every resolved IP against private/loopback/reserved ranges, closing rebinding TOCTOU and redirect gaps.
+- **Concurrent Render Cache Sessions & `h264_vaapi`**: `RenderCacheGuard` supports concurrent sessions safely, and `h264_vaapi` hardware encoding is detected and wired through the FFmpeg pipeline.
+
+### Changed
+- **FX/Renderer Hot-Loop Performance**: optimized blur/shadow, surface, warp, living-raster, temporal, text raster, and encoder hot loops.
+- **Hardened Three-Kit & Python Skills**: tightened three-kit blocks, preview/render scripts, composition/cook/mocap tools, and caption-clips, lyric-video, and reanimate Python utilities.
+
+### Fixed
+- **3D/MCP/Inspect Blindspots**: resolved ancestor scripts, added symlink guards, fixed single-mesh humanoid rendering, and removed overlay layout noise.
+- **QA Loudness & Freeze Parsing**: fixed `ebur128` summary parsing with FFmpeg log prefixes and closed EOF freeze segments using video duration.
+
 ## [0.7.1] - 2026-12-14
 
 ### Added
