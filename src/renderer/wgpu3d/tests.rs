@@ -128,6 +128,111 @@ fn test_mesh3d_layer_uses_gpu_path_for_glb() {
 }
 
 #[test]
+fn test_webm_alpha_preserves_transparency() {
+    let glb = format!("{}/assets/mesh_cube.glb", env!("CARGO_MANIFEST_DIR"));
+    if !std::path::Path::new(&glb).exists() || probe_adapter().is_err() {
+        return;
+    }
+    let ffmpeg_ok = std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !ffmpeg_ok {
+        return;
+    }
+
+    let spec = SceneSpec {
+        width: 64,
+        height: 64,
+        fps: 30,
+        duration: 0.1,
+        msaa: 1,
+        alpha: true,
+        background: [0.0, 0.0, 0.0, 0.0],
+        cull_backface: true,
+        floor: FloorSpec::default(),
+        camera: CameraSpec {
+            fov_deg: 40.0,
+            target: [0.0, 1.0, 0.0],
+            distance: 6.0,
+            height: 1.5,
+            start_angle_deg: 0.0,
+            orbit_deg: 0.0,
+            use_spring_intro: false,
+        },
+        post: PostSpec {
+            ink_outline: false,
+            bloom: false,
+            ..Default::default()
+        },
+        objects: vec![ObjectSpec {
+            name: "cube".into(),
+            glb,
+            pos: [0.0, 0.0, 0.0],
+            rot_deg: [0.0, 0.0, 0.0],
+            scale: 1.0,
+            auto_normalize: true,
+            tint: [1.0, 1.0, 1.0, 1.0],
+            explode_offset: [0.0, 0.0, 0.0],
+            explode_start_s: 0.0,
+            spin_y_deg_per_s: 0.0,
+            hop_amp: 0.0,
+            hop_freq: 4.2,
+            instances: 1,
+            instance_spacing: 2.4,
+        }],
+    };
+
+    let mut renderer = RustrenWgpuRenderer::new(spec, None).expect("wgpu init failed");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!(
+        "rustren_gpu3d_alpha_{}_{}.webm",
+        std::process::id(),
+        stamp
+    ));
+    let (frames, _) = renderer
+        .render_to_video(&tmp, 28, "fast")
+        .expect("webm alpha render failed");
+    assert_eq!(frames, 3);
+
+    let out = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-c:v", "libvpx-vp9", "-i"])
+        .arg(&tmp)
+        .args([
+            "-vf",
+            "alphaextract",
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "-",
+        ])
+        .output()
+        .expect("ffmpeg alphaextract failed to run");
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        out.status.success(),
+        "ffmpeg alphaextract failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout.len(), 64 * 64);
+    assert!(
+        out.stdout.contains(&0),
+        "WebM alpha channel lost transparent pixels"
+    );
+    assert!(
+        out.stdout.iter().any(|&v| v > 200),
+        "WebM alpha channel lost opaque pixels"
+    );
+}
+
+#[test]
 fn test_headless_wgpu_alpha_cel_ink_and_bloom() {
     let glb = format!("{}/assets/mesh_cube.glb", env!("CARGO_MANIFEST_DIR"));
     if !std::path::Path::new(&glb).exists() {
