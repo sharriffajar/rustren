@@ -150,7 +150,30 @@ fn convert_gltf_image_to_rgba(img: &gltf::image::Data) -> Vec<u8> {
     }
 }
 
+enum Normalization {
+    None,
+    Floor,
+    Centered,
+}
+
 pub fn load_glb_mesh(path: &str, auto_normalize: bool) -> Result<LoadedMesh, String> {
+    load_glb_mesh_impl(
+        path,
+        if auto_normalize {
+            Normalization::Floor
+        } else {
+            Normalization::None
+        },
+    )
+}
+
+/// Loads a GLB preserving embedded materials/textures and normalizes the mesh
+/// into the same centered unit cube as the CPU `Mesh3d` rasterizer.
+pub fn load_glb_mesh_centered(path: &str) -> Result<LoadedMesh, String> {
+    load_glb_mesh_impl(path, Normalization::Centered)
+}
+
+fn load_glb_mesh_impl(path: &str, normalization: Normalization) -> Result<LoadedMesh, String> {
     let (doc, buffers, images) = gltf::import(path)
         .map_err(|e| format!("Failed to load '{}': {}", path, e))?;
     let mut vertices = Vec::new();
@@ -185,24 +208,42 @@ pub fn load_glb_mesh(path: &str, auto_normalize: bool) -> Result<LoadedMesh, Str
         max_v = max_v.max(p);
     }
 
-    if auto_normalize {
-        let size = max_v - min_v;
-        let max_dim = size.x.max(size.y).max(size.z).max(1e-4);
-        let scale = 2.0 / max_dim;
-        let cx = (min_v.x + max_v.x) * 0.5;
-        let cz = (min_v.z + max_v.z) * 0.5;
-        let mut nmin = Vec3::splat(f32::INFINITY);
-        let mut nmax = Vec3::splat(f32::NEG_INFINITY);
-        for v in &mut vertices {
-            v.pos[0] = (v.pos[0] - cx) * scale;
-            v.pos[1] = (v.pos[1] - min_v.y) * scale;
-            v.pos[2] = (v.pos[2] - cz) * scale;
-            let p = Vec3::from(v.pos);
-            nmin = nmin.min(p);
-            nmax = nmax.max(p);
+    match normalization {
+        Normalization::None => {}
+        Normalization::Floor => {
+            let size = max_v - min_v;
+            let max_dim = size.x.max(size.y).max(size.z).max(1e-4);
+            let scale = 2.0 / max_dim;
+            let cx = (min_v.x + max_v.x) * 0.5;
+            let cz = (min_v.z + max_v.z) * 0.5;
+            let mut nmin = Vec3::splat(f32::INFINITY);
+            let mut nmax = Vec3::splat(f32::NEG_INFINITY);
+            for v in &mut vertices {
+                v.pos[0] = (v.pos[0] - cx) * scale;
+                v.pos[1] = (v.pos[1] - min_v.y) * scale;
+                v.pos[2] = (v.pos[2] - cz) * scale;
+                let p = Vec3::from(v.pos);
+                nmin = nmin.min(p);
+                nmax = nmax.max(p);
+            }
+            min_v = nmin;
+            max_v = nmax;
         }
-        min_v = nmin;
-        max_v = nmax;
+        Normalization::Centered => {
+            let center = (min_v + max_v) * 0.5;
+            let extent = (max_v - min_v).max_element().max(1e-4);
+            let scale = 1.0 / extent;
+            let mut nmin = Vec3::splat(f32::INFINITY);
+            let mut nmax = Vec3::splat(f32::NEG_INFINITY);
+            for v in &mut vertices {
+                let p = (Vec3::from(v.pos) - center) * scale;
+                v.pos = p.to_array();
+                nmin = nmin.min(p);
+                nmax = nmax.max(p);
+            }
+            min_v = nmin;
+            max_v = nmax;
+        }
     }
 
     Ok(LoadedMesh {

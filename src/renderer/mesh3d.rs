@@ -33,6 +33,9 @@ pub struct Vertex {
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// Original file path when loaded from disk (used by the GPU layer fast-path
+    /// to recover embedded glTF materials/textures).
+    pub source_path: Option<PathBuf>,
 }
 
 #[cfg(feature = "exp-3d")]
@@ -111,6 +114,7 @@ impl Mesh {
         Self {
             vertices,
             indices: flat_indices,
+            source_path: None,
         }
     }
 
@@ -161,7 +165,7 @@ impl Mesh {
             }
         }
 
-        Self { vertices, indices }
+        Self { vertices, indices, source_path: None }
     }
 
     /// Generate a pyramid mesh (square base, centered at origin)
@@ -218,7 +222,7 @@ impl Mesh {
             indices.extend_from_slice(&[base_idx, base_idx + 1, base_idx + 2]);
         }
 
-        Self { vertices, indices }
+        Self { vertices, indices, source_path: None }
     }
 
     /// Generate a torus mesh
@@ -278,7 +282,7 @@ impl Mesh {
             }
         }
 
-        Self { vertices, indices }
+        Self { vertices, indices, source_path: None }
     }
 
     /// Load a mesh from `.glb` or `.gltf` bytes.
@@ -420,7 +424,7 @@ impl Mesh {
             v.position = (v.position - center) * fit;
         }
 
-        Ok(Self { vertices, indices })
+        Ok(Self { vertices, indices, source_path: None })
     }
 }
 

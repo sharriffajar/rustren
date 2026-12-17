@@ -193,42 +193,35 @@ fn build_entry(
     height: u32,
     tint: [f32; 4],
 ) -> Result<GpuMeshEntry, String> {
-    let mut min_v = glam::Vec3::splat(f32::INFINITY);
-    let mut max_v = glam::Vec3::splat(f32::NEG_INFINITY);
-    let mut radius = 0.0_f32;
-    for v in &mesh.vertices {
-        min_v = min_v.min(v.position);
-        max_v = max_v.max(v.position);
-        radius = radius.max(v.position.length());
-    }
-    let radius = radius.max(0.001);
     if params.wireframe && mesh.indices.len() < 3 {
         return Err("wireframe mesh has no triangles".to_string());
     }
 
-    let vertices = mesh
-        .vertices
-        .iter()
-        .map(|v| Vertex {
-            pos: v.position.to_array(),
-            normal: v.normal.to_array(),
-            uv: [v.uv[0], 1.0 - v.uv[1]],
-            color: [1.0; 4],
-            mat: [0.0, 0.8],
-        })
-        .collect();
-    let base_texture = params.texture.map(|(_, tex)| LoadedTexture {
-        width: tex.width,
-        height: tex.height,
-        rgba: tex.pixels.clone(),
-    });
-    let loaded = LoadedMesh {
-        vertices,
-        indices: mesh.indices.clone(),
-        local_min: min_v,
-        local_max: max_v,
-        base_texture,
-    };
+    // Prefer re-importing the GLB through the wgpu loader so embedded materials
+    // and textures survive; fall back to the preloaded CPU mesh otherwise.
+    let mut loaded = mesh
+        .source_path
+        .as_deref()
+        .and_then(|p| p.to_str())
+        .and_then(|path| crate::renderer::wgpu3d::gltf_loader::load_glb_mesh_centered(path).ok())
+        .unwrap_or_else(|| loaded_from_cpu_mesh(mesh));
+
+    for v in &mut loaded.vertices {
+        v.uv[1] = 1.0 - v.uv[1];
+    }
+    if let Some((_, tex)) = params.texture {
+        loaded.base_texture = Some(LoadedTexture {
+            width: tex.width,
+            height: tex.height,
+            rgba: tex.pixels.clone(),
+        });
+    }
+
+    let mut radius = 0.0_f32;
+    for v in &loaded.vertices {
+        radius = radius.max(glam::Vec3::from(v.pos).length());
+    }
+    let radius = radius.max(0.001);
 
     let spec = SceneSpec {
         width,
@@ -282,3 +275,31 @@ fn build_entry(
     let renderer = RustrenWgpuRenderer::new_with_meshes(spec, vec![loaded])?;
     Ok(GpuMeshEntry { renderer, radius })
 }
+
+fn loaded_from_cpu_mesh(mesh: &Mesh) -> LoadedMesh {
+    let mut min_v = glam::Vec3::splat(f32::INFINITY);
+    let mut max_v = glam::Vec3::splat(f32::NEG_INFINITY);
+    let vertices = mesh
+        .vertices
+        .iter()
+        .map(|v| {
+            min_v = min_v.min(v.position);
+            max_v = max_v.max(v.position);
+            Vertex {
+                pos: v.position.to_array(),
+                normal: v.normal.to_array(),
+                uv: v.uv,
+                color: [1.0; 4],
+                mat: [0.0, 0.8],
+            }
+        })
+        .collect();
+    LoadedMesh {
+        vertices,
+        indices: mesh.indices.clone(),
+        local_min: min_v,
+        local_max: max_v,
+        base_texture: None,
+    }
+}
+

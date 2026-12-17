@@ -751,9 +751,10 @@ fn collect_mesh3d_models_into(
                 let bytes = fs::read(&path)
                     .with_context(|| format!("Failed to read 3D model: {}", path.display()))?;
                 let base = path.parent();
-                let mesh =
+                let mut mesh =
                     crate::renderer::mesh3d::Mesh::from_gltf_bytes_with_base(&bytes, base)
                         .with_context(|| format!("Failed to parse 3D model: {}", path.display()))?;
+                mesh.source_path = Some(path);
                 out.insert(src.clone(), std::sync::Arc::new(mesh));
             }
             LayerKind::Mesh3d { .. } => {}
