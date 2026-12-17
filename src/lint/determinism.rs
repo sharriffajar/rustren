@@ -138,8 +138,6 @@ fn check_layer_assets(
             LayerKind::Caption { src: Some(src), .. } => Some((src.as_str(), "caption")),
             LayerKind::Waveform { audio_src: Some(src), .. } => Some((src.as_str(), "waveform audio")),
             LayerKind::Scene3d { src, .. } => Some((src.as_str(), "3D scene")),
-            #[cfg(feature = "exp-3d")]
-            LayerKind::Mesh3d { src: Some(src), .. } => Some((src.as_str(), "3D model")),
             LayerKind::Container { children, .. } => {
                 check_layer_assets(children, &format!("{path}.children"), base_dir, out);
                 None
@@ -148,10 +146,6 @@ fn check_layer_assets(
         };
         if let Some((src, kind)) = asset {
             check_asset_exists(src, path.clone(), kind, "src", base_dir, out);
-        }
-        #[cfg(feature = "exp-3d")]
-        if let LayerKind::Mesh3d { texture: Some(texture), .. } = &layer.kind {
-            check_asset_exists(texture, path, "mesh texture", "texture", base_dir, out);
         }
     }
 }

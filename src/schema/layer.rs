@@ -37,15 +37,6 @@ def_fns! {
     fn default_scene3d_camera_fill() -> f32 = 0.72;
 }
 
-#[cfg(feature = "exp-3d")]
-def_fns! {
-    fn default_mesh3d_fov() -> f32 = 45.0;
-    fn default_mesh3d_color() -> String = "#38BDF8".to_string();
-    fn default_mesh3d_ink_threshold() -> f32 = 0.018;
-    fn default_mesh3d_ink_color() -> String = "#080A14".to_string();
-    fn default_mesh3d_bloom_threshold() -> f32 = 0.72;
-    fn default_mesh3d_bloom_strength() -> f32 = 0.55;
-}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Layer {
@@ -222,8 +213,6 @@ impl Layer {
             LayerKind::Svg { .. } => "svg",
             LayerKind::Container { .. } => "container",
             LayerKind::Scene3d { .. } => "scene3d",
-            #[cfg(feature = "exp-3d")]
-            LayerKind::Mesh3d { .. } => "mesh3d",
         }
     }
 
@@ -243,8 +232,6 @@ impl Layer {
             | LayerKind::Lottie { x, y, .. }
             | LayerKind::Container { x, y, .. } => (*x, *y),
             LayerKind::Scene3d { x, y, .. } => (*x, *y),
-            #[cfg(feature = "exp-3d")]
-            LayerKind::Mesh3d { x, y, .. } => (*x, *y),
         }
     }
 
@@ -273,11 +260,6 @@ impl Layer {
                 *x += dx;
                 *y += dy;
             }
-            #[cfg(feature = "exp-3d")]
-            LayerKind::Mesh3d { x, y, .. } => {
-                *x += dx;
-                *y += dy;
-            }
         }
     }
 
@@ -296,8 +278,6 @@ impl Layer {
             | LayerKind::Path { scale, .. }
             | LayerKind::Container { scale, .. } => *scale *= factor,
             LayerKind::Scene3d { scale, .. } => *scale *= factor,
-            #[cfg(feature = "exp-3d")]
-            LayerKind::Mesh3d { scale, .. } => *scale *= factor,
             _ => {}
         }
     }
@@ -888,54 +868,6 @@ pub enum LayerKind {
         #[serde(default = "default_true")]
         strict: bool,
     },
-    #[cfg(feature = "exp-3d")]
-    Mesh3d {
-        #[serde(default)]
-        x: f32,
-        #[serde(default)]
-        y: f32,
-        width: f32,
-        height: f32,
-        #[serde(default)]
-        primitive: Mesh3dPrimitive,
-        #[serde(default)]
-        src: Option<String>,
-        #[serde(default)]
-        texture: Option<String>,
-        #[serde(default = "default_one")]
-        opacity: f32,
-        #[serde(default = "default_one")]
-        scale: f32,
-        #[serde(default)]
-        rotate_x: f32,
-        #[serde(default)]
-        rotate_y: f32,
-        #[serde(default)]
-        rotate_z: f32,
-        #[serde(default = "default_mesh3d_fov")]
-        fov: f32,
-        #[serde(default = "default_mesh3d_color")]
-        color: String,
-        #[serde(default)]
-        light_dir: Option<[f32; 3]>,
-        #[serde(default)]
-        wireframe: bool,
-        /// 0.0 = PBR, 1.0 = 3-band anime cel shading (GPU renderer)
-        #[serde(default)]
-        cel_blend: f32,
-        #[serde(default)]
-        ink_outline: bool,
-        #[serde(default = "default_mesh3d_ink_threshold")]
-        ink_threshold: f32,
-        #[serde(default = "default_mesh3d_ink_color")]
-        ink_color: String,
-        #[serde(default)]
-        bloom: bool,
-        #[serde(default = "default_mesh3d_bloom_threshold")]
-        bloom_threshold: f32,
-        #[serde(default = "default_mesh3d_bloom_strength")]
-        bloom_strength: f32,
-    },
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -1006,13 +938,3 @@ pub enum ParticleShapeSpec {
     Confetti,
 }
 
-#[cfg(feature = "exp-3d")]
-#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Mesh3dPrimitive {
-    #[default]
-    Cube,
-    Sphere,
-    Pyramid,
-    Torus,
-}

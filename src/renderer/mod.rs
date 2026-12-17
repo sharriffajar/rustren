@@ -10,7 +10,6 @@ pub(crate) mod lottie;
 #[cfg(feature = "server")]
 pub use lottie::set_allow_lottie_fs_reads;
 mod media;
-pub mod mesh3d;
 mod shapes;
 mod svg_draw;
 mod temporal;
@@ -1619,8 +1618,6 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
         }
         LayerKind::Circle { cx, cy, scale, .. } => (*cx, *cy, 0.0, *scale),
         LayerKind::Scene3d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
-        #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
     };
     let (tx, ty) = match &layer.kind {
         LayerKind::Circle { cx, cy, .. } => (
@@ -1894,19 +1891,6 @@ fn render_layer_with_transform_scoped(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn is_mesh3d_layer(layer: &Layer) -> bool {
-    #[cfg(feature = "exp-3d")]
-    {
-        matches!(layer.kind, LayerKind::Mesh3d { .. })
-    }
-    #[cfg(not(feature = "exp-3d"))]
-    {
-        let _ = layer;
-        false
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 fn render_layer_inner(
     layer: &Layer,
     scene_duration: f32,
@@ -2042,16 +2026,6 @@ fn render_layer_inner(
             parent_opacity,
             parent_transform,
         ),
-        #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d { .. } => media::render_mesh3d_layer(
-            layer,
-            time_sec,
-            assets,
-            pixmap,
-            layout_override,
-            parent_opacity,
-            parent_transform,
-        ),
     }
 }
 
@@ -2133,8 +2107,6 @@ mod perf_unit_tests {
             audio_paths: Vec::new(),
             audio_envelopes: std::collections::HashMap::new(),
             captions: std::collections::HashMap::new(),
-            #[cfg(feature = "exp-3d")]
-            mesh3d: std::collections::HashMap::new(),
             scene3d_paths: std::collections::HashMap::new(),
         };
         assets.videos.insert(
@@ -2216,8 +2188,6 @@ mod perf_unit_tests {
             audio_paths: Vec::new(),
             audio_envelopes: std::collections::HashMap::new(),
             captions: std::collections::HashMap::new(),
-            #[cfg(feature = "exp-3d")]
-            mesh3d: std::collections::HashMap::new(),
             scene3d_paths: std::collections::HashMap::new(),
         };
         assets.videos.insert(
@@ -2328,8 +2298,6 @@ mod perf_unit_tests {
             audio_paths: Vec::new(),
             audio_envelopes: std::collections::HashMap::new(),
             captions: std::collections::HashMap::new(),
-            #[cfg(feature = "exp-3d")]
-            mesh3d: std::collections::HashMap::new(),
             scene3d_paths: std::collections::HashMap::new(),
         };
         assets.videos.insert(

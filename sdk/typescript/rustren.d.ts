@@ -599,49 +599,6 @@ export interface ParticlesLayer extends BaseLayer {
   rotation?: number;
 }
 
-export interface Mesh3dLayer extends BaseLayer {
-  type: "mesh3d";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
-  /** min: 1 */
-  width?: number;
-  /** min: 1 */
-  height?: number;
-  /** default: "cube" */
-  primitive?: "cube" | "sphere" | "pyramid" | "torus";
-  /** Local .glb/.gltf model path; when set, loaded instead of the procedural primitive */
-  src?: string;
-  /** PNG/JPEG texture sampled with vertex UVs (requires exp-3d) */
-  texture?: string;
-  /** default: 0.0 */
-  rotation?: number;
-  /** default: 0.0 */
-  rotate_z?: number;
-  /** default: 45.0 */
-  fov?: number;
-  /** default: "#38BDF8" */
-  color?: HexColor;
-  light_dir?: number[];
-  /** default: false */
-  wireframe?: boolean;
-  /** 0.0 = PBR, 1.0 = 3-band anime cel shading (GPU renderer); default: 0.0; min: 0; max: 1 */
-  cel_blend?: number;
-  /** default: false */
-  ink_outline?: boolean;
-  /** default: 0.018 */
-  ink_threshold?: number;
-  /** default: "#080A14" */
-  ink_color?: HexColor;
-  /** default: false */
-  bloom?: boolean;
-  /** default: 0.72 */
-  bloom_threshold?: number;
-  /** default: 0.55 */
-  bloom_strength?: number;
-}
-
 export interface Scene3dLayer extends BaseLayer {
   type: "scene3d";
   /** default: 0.0 */
@@ -756,7 +713,6 @@ export type Layer =
   | WaveformLayer
   | LottieLayer
   | ParticlesLayer
-  | Mesh3dLayer
   | Scene3dLayer
   | CaptionLayer
   | PathLayer

@@ -18,8 +18,6 @@ fn layer_base_scale(kind: &LayerKind) -> f32 {
         | LayerKind::Svg { scale, .. }
         | LayerKind::Container { scale, .. } => *scale,
         LayerKind::Scene3d { scale, .. } => *scale,
-        #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d { scale, .. } => *scale,
     }
 }
 
@@ -38,8 +36,6 @@ pub(in crate::renderer) fn set_layer_base_scale(kind: &mut LayerKind, val: f32) 
         | LayerKind::Svg { scale, .. }
         | LayerKind::Container { scale, .. } => *scale = val,
         LayerKind::Scene3d { scale, .. } => *scale = val,
-        #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d { scale, .. } => *scale = val,
     }
 }
 
@@ -62,8 +58,6 @@ pub(in crate::renderer) fn layer_pose_offset_and_scale(
         | LayerKind::Path { x, y, .. }
         | LayerKind::Container { x, y, .. } => (*x, *y),
         LayerKind::Scene3d { x, y, .. } => (*x, *y),
-        #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d { x, y, .. } => (*x, *y),
     };
     let (cur_x, cur_y) = resolve_xy(layer, layout_override, base_x, base_y, time_sec);
     let (ref_x, ref_y) = if layer.position == PositionSpec::Absolute {
@@ -100,8 +94,6 @@ pub(in crate::renderer) fn layer_base_opacity(kind: &LayerKind) -> f32 {
         | LayerKind::Path { opacity, .. }
         | LayerKind::Container { opacity, .. } => *opacity,
         LayerKind::Scene3d { opacity, .. } => *opacity,
-        #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d { opacity, .. } => *opacity,
     }
 }
 
@@ -120,8 +112,6 @@ pub(in crate::renderer) fn set_layer_opacity(kind: &mut LayerKind, val: f32) {
         | LayerKind::Path { opacity, .. }
         | LayerKind::Container { opacity, .. } => *opacity = val,
         LayerKind::Scene3d { opacity, .. } => *opacity = val,
-        #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d { opacity, .. } => *opacity = val,
     }
 }
 

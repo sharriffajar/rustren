@@ -140,7 +140,6 @@ const LAYER_DEFS: &[&str] = &[
     "ParticlesLayer",
     "CaptionLayer",
     "PathLayer",
-    "Mesh3dLayer",
 ];
 
 const VALUE_DEFS: &[&str] = &[

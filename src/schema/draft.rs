@@ -232,10 +232,6 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
         LayerKind::Scene3d { x, y, width, height, .. } => {
             for v in [x, y, width, height] { *v *= s; }
         }
-        #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d { x, y, width, height, .. } => {
-            for v in [x, y, width, height] { *v *= s; }
-        }
     }
 }
 

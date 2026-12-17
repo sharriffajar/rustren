@@ -380,10 +380,6 @@ pub struct AssetStore {
     pub audio_envelopes: HashMap<String, Vec<f32>>,
     /// Parsed SRT/VTT/JSON cues keyed by `Caption.src`.
     pub captions: HashMap<String, Vec<crate::schema::CaptionCue>>,
-    /// Uploaded `.glb`/`.gltf` models keyed by the layer's `src` string, parsed
-    /// once at load time instead of per frame.
-    #[cfg(feature = "exp-3d")]
-    pub mesh3d: HashMap<String, std::sync::Arc<crate::renderer::mesh3d::Mesh>>,
     /// Resolved local paths for `scene3d` (Jolteon) layers keyed by layer `src`.
     pub scene3d_paths: HashMap<String, PathBuf>,
 }
@@ -663,8 +659,6 @@ impl AssetStore {
             audio_paths.push(path);
         }
 
-        #[cfg(feature = "exp-3d")]
-        let mesh3d = collect_mesh3d_models(&scene.layers, cache_dir, base_dir)?;
         let scene3d_paths = collect_scene3d_paths(&scene.layers, cache_dir, base_dir)?;
 
         Ok(Self {
@@ -676,8 +670,6 @@ impl AssetStore {
             audio_paths,
             audio_envelopes,
             captions,
-            #[cfg(feature = "exp-3d")]
-            mesh3d,
             scene3d_paths,
         })
     }
@@ -722,51 +714,7 @@ fn collect_scene3d_paths(
     Ok(out)
 }
 
-/// Parse every `Mesh3d.src` model once, resolving relative paths the same way
-/// images/videos do. Errors surface at load time, so a missing or corrupt model
-/// fails loudly instead of rendering an empty layer.
-#[cfg(feature = "exp-3d")]
-fn collect_mesh3d_models(
-    layers: &[Layer],
-    cache_dir: &Path,
-    base_dir: Option<&Path>,
-) -> Result<HashMap<String, std::sync::Arc<crate::renderer::mesh3d::Mesh>>> {
-    let mut out = HashMap::new();
-    collect_mesh3d_models_into(layers, cache_dir, base_dir, &mut out)?;
-    Ok(out)
-}
 
-#[cfg(feature = "exp-3d")]
-fn collect_mesh3d_models_into(
-    layers: &[Layer],
-    cache_dir: &Path,
-    base_dir: Option<&Path>,
-    out: &mut HashMap<String, std::sync::Arc<crate::renderer::mesh3d::Mesh>>,
-) -> Result<()> {
-    for layer in layers {
-        match &layer.kind {
-            LayerKind::Mesh3d { src: Some(src), .. }
-                if !src.trim().is_empty() && !out.contains_key(src) =>
-            {
-                let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
-                let bytes = fs::read(&path)
-                    .with_context(|| format!("Failed to read 3D model: {}", path.display()))?;
-                let base = path.parent();
-                let mut mesh =
-                    crate::renderer::mesh3d::Mesh::from_gltf_bytes_with_base(&bytes, base)
-                        .with_context(|| format!("Failed to parse 3D model: {}", path.display()))?;
-                mesh.source_path = Some(path);
-                out.insert(src.clone(), std::sync::Arc::new(mesh));
-            }
-            LayerKind::Mesh3d { .. } => {}
-            LayerKind::Container { children, .. } => {
-                collect_mesh3d_models_into(children, cache_dir, base_dir, out)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
 
 #[allow(clippy::too_many_arguments)]
 fn collect_layer_assets(

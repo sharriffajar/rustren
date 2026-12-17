@@ -365,30 +365,6 @@ class ParticlesLayer(TypedDict, total=False):
     shape: Literal["circle", "rect", "confetti"]
     rotation: float
 
-class Mesh3dLayer(TypedDict, total=False):
-    """Mesh3dLayer."""
-    type: Literal["mesh3d"]
-    x: float
-    y: float
-    width: float
-    height: float
-    primitive: Literal["cube", "sphere", "pyramid", "torus"]
-    src: str
-    texture: str
-    rotation: float
-    rotate_z: float
-    fov: float
-    color: str
-    light_dir: list[float]
-    wireframe: bool
-    cel_blend: float
-    ink_outline: bool
-    ink_threshold: float
-    ink_color: str
-    bloom: bool
-    bloom_threshold: float
-    bloom_strength: float
-
 class Scene3dLayer(TypedDict, total=False):
     """Scene3dLayer."""
     type: Literal["scene3d"]
@@ -454,7 +430,7 @@ class IncludeLayer(TypedDict, total=False):
     variables: dict[str, str]
     animations: list[Animation]
 
-Layer = Union[ContainerLayer, RectLayer, CircleLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, WaveformLayer, LottieLayer, ParticlesLayer, Mesh3dLayer, Scene3dLayer, CaptionLayer, PathLayer, IncludeLayer]
+Layer = Union[ContainerLayer, RectLayer, CircleLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, WaveformLayer, LottieLayer, ParticlesLayer, Scene3dLayer, CaptionLayer, PathLayer, IncludeLayer]
 
 class Canvas(TypedDict, total=False):
     """Required: width, height, fps, duration_secs."""

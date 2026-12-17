@@ -155,23 +155,6 @@ fn collect_local_refs_from_layer(layer: &Layer, out: &mut BTreeSet<String>) {
                 collect_local_refs_from_layer(child, out);
             }
         }
-        #[cfg(feature = "exp-3d")]
-        LayerKind::Mesh3d { src, texture, .. } => {
-            if let Some(s) = src
-                && !s.is_empty()
-                && !s.starts_with("http://")
-                && !s.starts_with("https://")
-            {
-                out.insert(s.clone());
-            }
-            if let Some(t) = texture
-                && !t.is_empty()
-                && !t.starts_with("http://")
-                && !t.starts_with("https://")
-            {
-                out.insert(t.clone());
-            }
-        }
         _ => {}
     }
     for extra in [

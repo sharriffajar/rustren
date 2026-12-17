@@ -68,7 +68,6 @@ Copyright: only animate images the user owns or is licensed to use. Ask the user
   - JSON: `{ "type": "include", "src": "card.json", "vars": { "bg": "#1E293B", "label": "Metric A" } }`
 - Particles & experimental 3D:
   - `particles` is built-in (`shape: "circle" | "rect" | "confetti"`, `count`, `seed`, `speed`, `gravity`, `colors`).
-  - `mesh3d` (CPU software 3D primitives & `.glb`/`.gltf`) is **opt-in** via `cargo build --features exp-3d`; check `rustren capabilities` for `"mesh3d": true` before using it.
   - `scene3d` is the native Jolteon CPU 3D layer (zero external renderer deps; works on Android/Termux/CI without Vulkan): `{"type":"scene3d","src":"model.glb","x":0,"y":0,"width":1280,"height":720,"transparent":true,"engine":"fast","spp":16,"tonemap":"agx_punchy","env":"studio_3point","camera_az":32,"camera_el":22,"camera_fill":0.72,"strict":true}`. glTF TRS animations are evaluated per timestamp; `rustren validate --strict` reports Jolteon `--strict` oracle telemetry.
 - **`echo` trail effect**: adds motion smear echoes behind animated layers:
   - HTML: `echo-count="4" echo-step="0.1" echo-decay="0.5" echo-colors="#22D3EE,#818CF8"`

@@ -13,14 +13,10 @@ use super::cache::{
 };
 use super::layout::{LayoutBox, apply_anchor, build_pivot_transform_with_skew, resolve_xy};
 use super::lottie;
-#[cfg(feature = "exp-3d")]
-use super::mesh3d::{Mesh, render_mesh3d_to_pixmap};
 use super::svg_draw::render_usvg_group_animated;
 use super::temporal::hash_bytes_fnv1a;
 use crate::animation::eval_property;
 use crate::assets::AssetStore;
-#[cfg(feature = "exp-3d")]
-use crate::schema::Mesh3dPrimitive;
 use crate::scene3d::{Scene3dOptions, cache as scene3d_cache};
 use crate::schema::{AnimProperty, BlendModeSpec, FitSpec, Layer, LayerKind, TrackMatteMode};
 
@@ -1479,127 +1475,6 @@ pub(super) fn render_svg_layer(
                 pixmap.draw_pixmap(0, 0, svg_pixmap.as_ref(), &paint, xform, None);
                 Ok(())
             })?;
-        }
-        _ => unreachable!(),
-    }
-    Ok(())
-}
-
-#[cfg(feature = "exp-3d")]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_mesh3d_layer(
-    layer: &Layer,
-    time_sec: f32,
-    assets: &AssetStore,
-    pixmap: &mut Pixmap,
-    layout_override: Option<LayoutBox>,
-    parent_opacity: f32,
-    _parent_transform: Transform,
-) -> Result<()> {
-    match &layer.kind {
-        LayerKind::Mesh3d {
-            x,
-            y,
-            width,
-            height,
-            primitive,
-            src,
-            texture,
-            opacity,
-            scale,
-            rotate_x,
-            rotate_y,
-            rotate_z,
-            fov,
-            color,
-            light_dir,
-            wireframe,
-            cel_blend,
-            ink_outline,
-            ink_threshold,
-            ink_color,
-            bloom,
-            bloom_threshold,
-            bloom_strength,
-        } => {
-            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
-            let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
-                .clamp(0.0, 1.0)
-                * parent_opacity;
-            let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
-            let w = *width * s;
-            let h = *height * s;
-
-            let rot_x = eval_property(
-                &layer.animations,
-                AnimProperty::RotateX,
-                time_sec,
-                *rotate_x,
-            );
-            let rot_y = eval_property(
-                &layer.animations,
-                AnimProperty::RotateY,
-                time_sec,
-                *rotate_y,
-            );
-            let rot_z = eval_property(
-                &layer.animations,
-                AnimProperty::RotateZ,
-                time_sec,
-                *rotate_z,
-            );
-
-            if op <= 0.0 || w <= 0.0 || h <= 0.0 {
-                return Ok(());
-            }
-
-            let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
-
-            // Select mesh: a local `.glb`/`.gltf` when `src` is set, otherwise the
-            // procedural primitive. Imported models are cached in `AssetStore`
-            // so they parse once instead of on every frame.
-            let mesh: std::sync::Arc<Mesh> = match src {
-                Some(path) if !path.trim().is_empty() => assets
-                    .mesh3d
-                    .get(path)
-                    .cloned()
-                    .ok_or_else(|| anyhow!("Mesh3d model not preloaded: {path}"))?,
-                _ => std::sync::Arc::new(match primitive {
-                    Mesh3dPrimitive::Cube => Mesh::cube(),
-                    Mesh3dPrimitive::Sphere => Mesh::sphere(16, 32),
-                    Mesh3dPrimitive::Pyramid => Mesh::pyramid(),
-                    Mesh3dPrimitive::Torus => Mesh::torus(0.5, 0.2, 24, 16),
-                }),
-            };
-
-            // Texture is resolved lazily by path and cached in a `OnceLock`, so
-            // repeated frames reuse one decoded RGBA buffer.
-            let texture_path = texture.as_deref().filter(|t| !t.trim().is_empty());
-            let mesh_texture = match texture_path {
-                Some(path) => Some(crate::renderer::mesh3d::load_texture(path)?),
-                None => None,
-            };
-
-            let light_dir = light_dir.unwrap_or([0.5, -1.0, 0.5]);
-
-            render_mesh3d_to_pixmap(
-                &mut pixmap.as_mut(),
-                &mesh,
-                rx,
-                ry,
-                w,
-                h,
-                *fov,
-                color,
-                light_dir,
-                *wireframe,
-                op,
-                s,
-                rot_x,
-                rot_y,
-                rot_z,
-                mesh_texture.as_deref(),
-            );
         }
         _ => unreachable!(),
     }

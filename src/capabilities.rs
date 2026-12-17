@@ -63,8 +63,6 @@ pub struct ElementCapabilities {
     pub caption: bool,
     pub path: bool,
     pub scene3d: bool,
-    #[cfg(feature = "exp-3d")]
-    pub mesh3d: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -155,8 +153,6 @@ impl CapabilityRegistry {
                     caption: true,
                     path: true,
                     scene3d: true,
-                    #[cfg(feature = "exp-3d")]
-                    mesh3d: true,
                 },
                 styles: StyleCapabilities {
                     solid_color: true,

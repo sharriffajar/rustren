@@ -19,7 +19,7 @@ use super::fx::{
 };
 use super::layout::{LayoutBox, effective_end_sec};
 use super::temporal::hash_bytes_fnv1a;
-use super::{is_mesh3d_layer, render_layer_inner};
+use super::render_layer_inner;
 use crate::animation::eval_property;
 use crate::assets::AssetStore;
 use crate::schema::{AnimProperty, BlendModeSpec, Layer, LayerKind};
@@ -63,7 +63,7 @@ pub(super) fn render_layer_scoped(
         time_sec,
         layer.perspective,
     );
-    let has_3d = (rot_x.abs() > 1e-4 || rot_y.abs() > 1e-4) && !is_mesh3d_layer(layer);
+    let has_3d = rot_x.abs() > 1e-4 || rot_y.abs() > 1e-4;
     if has_3d && !layer.backface_visible {
         let n_z = rot_x.to_radians().cos() * rot_y.to_radians().cos();
         if n_z <= 1e-5 {

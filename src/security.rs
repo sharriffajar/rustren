@@ -410,15 +410,6 @@ fn validate_layers_assets(
             | LayerKind::Caption { src: Some(src), .. } => {
                 validate_asset_ref(src, allow_local_paths, false)?;
             }
-            #[cfg(feature = "exp-3d")]
-            LayerKind::Mesh3d { src, texture, .. } => {
-                if let Some(s) = src {
-                    validate_asset_ref(s, allow_local_paths, false)?;
-                }
-                if let Some(t) = texture {
-                    validate_asset_ref(t, allow_local_paths, false)?;
-                }
-            }
             LayerKind::Text {
                 outline, dynamic, ..
             } => {

@@ -189,8 +189,6 @@ fn empty_assets() -> AssetStore {
         audio_paths: Vec::new(),
         audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
-        #[cfg(feature = "exp-3d")]
-        mesh3d: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     }
 }

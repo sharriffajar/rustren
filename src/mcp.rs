@@ -37,7 +37,6 @@ const LAYER_TYPES: &[&str] = &[
     "path",
     "container",
     "scene3d",
-    "mesh3d",
 ];
 
 const FFMPEG_PRESETS: &[&str] = &[
@@ -173,17 +172,6 @@ fn hash_layer_assets(
             LayerKind::Scene3d { src, .. } => {
                 "scene3d".hash(hasher);
                 hash_asset_path_meta(hasher, base_dir, src);
-            }
-            #[cfg(feature = "exp-3d")]
-            LayerKind::Mesh3d { src, texture, .. } => {
-                if let Some(s) = src.as_deref() {
-                    "mesh3d".hash(hasher);
-                    hash_asset_path_meta(hasher, base_dir, s);
-                }
-                if let Some(tex) = texture.as_deref() {
-                    "mesh3d_tex".hash(hasher);
-                    hash_asset_path_meta(hasher, base_dir, tex);
-                }
             }
             LayerKind::Waveform {
                 audio_src: Some(src),

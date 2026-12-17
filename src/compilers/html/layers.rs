@@ -560,38 +560,7 @@ fn parse_layer_element(
             frame_scene: !matches!(get_attr_str(elem, "frame-scene").as_deref(), Some("false")),
             strict: !matches!(get_attr_str(elem, "strict").as_deref(), Some("false")),
         },
-        #[cfg(feature = "exp-3d")]
-        "mesh3d" => LayerKind::Mesh3d {
-            x, y,
-            width: get_attr_f32(elem, "width").unwrap_or(200.0),
-            height: get_attr_f32(elem, "height").unwrap_or(200.0),
-            primitive: match get_attr_str(elem, "primitive").as_deref() {
-                Some("sphere") => Mesh3dPrimitive::Sphere,
-                Some("pyramid") => Mesh3dPrimitive::Pyramid,
-                Some("torus") => Mesh3dPrimitive::Torus,
-                _ => Mesh3dPrimitive::Cube,
-            },
-            src: get_attr_str(elem, "src"),
-            texture: get_attr_str(elem, "texture"),
-            opacity, scale,
-            rotate_x: get_attr_f32(elem, "rotate-x").unwrap_or(0.0),
-            rotate_y: get_attr_f32(elem, "rotate-y").unwrap_or(0.0),
-            rotate_z: get_attr_f32(elem, "rotate-z").unwrap_or(0.0),
-            fov: get_attr_f32(elem, "fov").unwrap_or(45.0),
-            color: get_attr_str(elem, "color").unwrap_or_else(|| "#38BDF8".to_string()),
-            light_dir: attr_str(elem, &["light-dir", "light_dir"]).and_then(|s| {
-                let p: Vec<f32> = s.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|t| t.parse().ok()).collect();
-                (p.len() == 3).then(|| [p[0], p[1], p[2]])
-            }),
-            wireframe: get_attr_str(elem, "wireframe").is_some_and(|s| s.trim().eq_ignore_ascii_case("true")),
-            cel_blend: attr_f32(elem, &["cel-blend", "cel_blend"]).unwrap_or(0.0),
-            ink_outline: attr_bool(elem, &["ink-outline", "ink_outline"]),
-            ink_threshold: get_attr_f32(elem, "ink-threshold").unwrap_or(0.018),
-            ink_color: get_attr_str(elem, "ink-color").unwrap_or_else(|| "#080A14".to_string()),
-            bloom: attr_bool(elem, &["bloom"]),
-            bloom_threshold: get_attr_f32(elem, "bloom-threshold").unwrap_or(0.72),
-            bloom_strength: get_attr_f32(elem, "bloom-strength").unwrap_or(0.55),
-        },
+
         _ => return Ok(None),
     };
 

@@ -110,7 +110,6 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
     ("caption", &["x", "y", "src", "cues", "preset", "font_size", "line_height", "font_family", "font_weight", "text_align", "color", "highlight_color", "background", "padding", "radius", "outline", "max_width", "opacity", "scale"]),
     ("path", &["x", "y", "points", "morph_keyframes", "closed", "smooth", "color", "gradient", "border_color", "border_width", "opacity", "rotation", "scale"]),
     ("scene3d", &["x", "y", "width", "height", "src", "opacity", "scale", "transparent", "engine", "spp", "taa_frames", "tonemap", "exposure_ev", "env", "camera_az", "camera_el", "camera_fill", "frame_scene", "strict"]),
-    ("mesh3d", &["x", "y", "width", "height", "primitive", "src", "texture", "opacity", "scale", "rotation", "rotate_x", "rotate_y", "rotate_z", "fov", "color", "light_dir", "wireframe", "cel_blend", "ink_outline", "ink_threshold", "ink_color", "bloom", "bloom_threshold", "bloom_strength"]),
     ("include", &["src", "vars", "variables"]),
     ("container", &["x", "y", "width", "height", "layout", "background", "gradient", "border_color", "border_width", "radius", "opacity", "scale", "rotation", "clip", "clip_feather", "cascade_opacity", "timeline", "stagger_secs", "children"]),
 ];

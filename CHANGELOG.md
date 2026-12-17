@@ -7,6 +7,7 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ### Removed
 - **Headless Chromium / Three.js integration**: removed the `<three>` layer kind, MCP `snapshot_three` tool, `scripts/render_three.mjs` / `preview_three.mjs` runtime, `three-kit/`, `starter-mocap` assets, `three-3d` skill, `init --template three`, and Node/Chromium doctor checks. `scene3d` (Jolteon CPU) is now the sole 3D path.
+- **Legacy `mesh3d` / `exp-3d` CPU rasterizer**: removed the duplicate `mesh3d` layer, the `exp-3d` feature, and `glam`/`gltf` dependencies; `.glb` rendering is handled by `scene3d` through Jolteon.
 
 ### Added (Jolteon 3D)
 - **Native Jolteon CPU 3D (`scene3d` layer)**: vendored zero-dependency `jolteon-ir`, `jolteon-bvh`, and `jolteon-cpu` crates (MIT, see `THIRD_PARTY_LICENSES.md`) as core rustren dependencies; new `scene3d` layer renders `.glb` with OpenPBR, CSM shadows, TAA/FXAA, AgX tonemapping, transparent RGBA compositing, per-timestamp glTF TRS animation (STEP/LINEAR/CUBICSPLINE + node hierarchy), and smart BVH/IBL reuse when only the camera moves.
