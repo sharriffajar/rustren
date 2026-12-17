@@ -15,6 +15,9 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 ### Changed
 - **MCP `snapshot_three` test hygiene**: the real-Chromium assertion now skips cleanly when the local browser cannot launch (missing Chromium/sandbox), while mock-script assertions and non-environment failures still run.
 
+### Fixed
+- **GPU `mesh3d` per-frame updates**: the cached GPU layer renderer now reads object state from `spec.objects` each frame, so animated `rotate_x`/`rotate_y`/`rotate_z`, tint, and post changes apply instead of rendering the initial pose.
+
 ## [0.7.2] - 2026-12-16
 
 ### Added

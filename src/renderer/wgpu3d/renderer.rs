@@ -40,7 +40,6 @@ struct PostUniforms {
 }
 
 struct GpuObject {
-    spec: ObjectSpec,
     local_min: Vec3,
     local_max: Vec3,
     vb: wgpu::Buffer,
@@ -689,7 +688,6 @@ impl RustrenWgpuRenderer {
             });
 
             objects.push(GpuObject {
-                spec: obj.clone(),
                 local_min: loaded.local_min,
                 local_max: loaded.local_max,
                 vb,
@@ -1112,10 +1110,10 @@ impl RustrenWgpuRenderer {
         for &frame in sample_frames {
             let t = frame as f32 / self.spec.fps as f32;
             let (_cam_pos, vp) = self.camera_matrices(t);
-            for obj in &self.objects {
-                let model = compute_object_model(&obj.spec, t, 0);
+            for (obj, spec) in self.objects.iter().zip(&self.spec.objects) {
+                let model = compute_object_model(spec, t, 0);
                 let rep = evaluate_object_qa(
-                    &obj.spec.name,
+                    &spec.name,
                     frame,
                     t,
                     obj.local_min,
@@ -1177,11 +1175,11 @@ impl RustrenWgpuRenderer {
         }
 
         // Update object uniforms & instance buffers
-        for obj in &mut self.objects {
-            let inst_n = obj.spec.instances.max(1) as usize;
-            let tint = obj.spec.tint;
+        for (obj, spec) in self.objects.iter_mut().zip(&self.spec.objects) {
+            let inst_n = spec.instances.max(1) as usize;
+            let tint = spec.tint;
             for k in 0..inst_n {
-                let m = compute_object_model(&obj.spec, t, k);
+                let m = compute_object_model(spec, t, k);
                 obj.inst_data[k] = InstanceRaw {
                     model: m.to_cols_array_2d(),
                     tint,
@@ -1197,7 +1195,7 @@ impl RustrenWgpuRenderer {
                 vp: vp.to_cols_array_2d(),
                 cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 1.0],
                 params: [t, cel, 0.0, if obj.has_texture { 1.0 } else { 0.0 }],
-                extra: [0.0, 0.0, 0.0, if obj.spec.wireframe { 1.0 } else { 0.0 }],
+                extra: [0.0, 0.0, 0.0, if spec.wireframe { 1.0 } else { 0.0 }],
             };
             self.queue
                 .write_buffer(&obj.u_buf, 0, bytemuck::bytes_of(&ou));
@@ -1295,25 +1293,25 @@ impl RustrenWgpuRenderer {
                 rpass.draw_indexed(0..6, 0, 0..1);
             }
 
-            for obj in &self.objects {
+            for (obj, spec) in self.objects.iter().zip(&self.spec.objects) {
                 rpass.set_bind_group(0, &obj.u_bg, &[]);
                 rpass.set_bind_group(1, &obj.tex_bg, &[]);
                 rpass.set_vertex_buffer(0, obj.vb.slice(..));
                 rpass.set_vertex_buffer(1, obj.inst_buf.slice(..));
-                if obj.spec.wireframe {
+                if spec.wireframe {
                     if let Some(ref wire_ib) = obj.wireframe_ib {
                         rpass.set_pipeline(&self.wireframe_pipeline);
                         rpass.set_index_buffer(wire_ib.slice(..), wgpu::IndexFormat::Uint32);
                         rpass.draw_indexed(
                             0..obj.wireframe_index_count,
                             0,
-                            0..obj.spec.instances.max(1),
+                            0..spec.instances.max(1),
                         );
                     }
                 } else {
                     rpass.set_pipeline(&self.main_pipeline);
                     rpass.set_index_buffer(obj.ib.slice(..), wgpu::IndexFormat::Uint32);
-                    rpass.draw_indexed(0..obj.index_count, 0, 0..obj.spec.instances.max(1));
+                    rpass.draw_indexed(0..obj.index_count, 0, 0..spec.instances.max(1));
                 }
             }
         }

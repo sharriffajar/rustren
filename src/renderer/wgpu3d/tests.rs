@@ -267,6 +267,49 @@ fn test_gpu_mesh3d_layer_loads_embedded_texture() {
 }
 
 #[test]
+fn test_gpu_mesh3d_layer_updates_rotation_per_frame() {
+    if probe_adapter().is_err() {
+        return;
+    }
+    crate::renderer::clear_extra_render_caches();
+    let mesh = crate::renderer::mesh3d::Mesh::cube();
+    let params = |rotate_y: f32| crate::renderer::wgpu3d::layer::GpuMeshLayerParams {
+        src: "primitive:cube",
+        texture: None,
+        x: 0.0,
+        y: 0.0,
+        width: 160.0,
+        height: 160.0,
+        fov: 45.0,
+        color: "#38BDF8",
+        opacity: 1.0,
+        rotate_x: 15.0,
+        rotate_y,
+        rotate_z: 0.0,
+        cel_blend: 1.0,
+        ink_outline: true,
+        ink_threshold: 0.018,
+        ink_color: "#05070D",
+        bloom: false,
+        bloom_threshold: 0.72,
+        bloom_strength: 0.55,
+        wireframe: false,
+    };
+    let mut a = tiny_skia::Pixmap::new(160, 160).unwrap();
+    let mut b = tiny_skia::Pixmap::new(160, 160).unwrap();
+    assert!(crate::renderer::wgpu3d::layer::try_render_mesh3d(
+        &mut a, &mesh, &params(0.0)
+    ));
+    assert!(crate::renderer::wgpu3d::layer::try_render_mesh3d(
+        &mut b, &mesh, &params(75.0)
+    ));
+    assert!(
+        a.data() != b.data(),
+        "cached GPU layer renderer must apply updated per-frame rotation"
+    );
+}
+
+#[test]
 fn test_gpu_mesh3d_wireframe_layer() {
     if probe_adapter().is_err() {
         return;
