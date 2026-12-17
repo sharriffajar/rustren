@@ -127,6 +127,145 @@ fn test_mesh3d_layer_uses_gpu_path_for_glb() {
     assert!(opaque > 1000, "GPU mesh3d layer produced too few pixels: {opaque}");
 }
 
+fn build_textured_glb() -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+
+    let mut bin: Vec<u8> = Vec::new();
+    for p in [
+        [-1.0f32, -1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+    ] {
+        for c in p {
+            bin.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for uv in [[0.0f32, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]] {
+        for c in uv {
+            bin.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for idx in [0u16, 1, 2, 2, 3, 0] {
+        bin.extend_from_slice(&idx.to_le_bytes());
+    }
+    let png_offset = bin.len();
+    bin.extend_from_slice(&png);
+
+    let json = serde_json::json!({
+        "asset": { "version": "2.0", "generator": "rustren-test" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{
+            "primitives": [{
+                "attributes": { "POSITION": 0, "TEXCOORD_0": 1 },
+                "indices": 2,
+                "material": 0,
+                "mode": 4
+            }]
+        }],
+        "materials": [{
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "baseColorTexture": { "index": 0 }
+            }
+        }],
+        "textures": [{ "source": 0 }],
+        "images": [{ "bufferView": 3, "mimeType": "image/png" }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 48, "target": 34962 },
+            { "buffer": 0, "byteOffset": 48, "byteLength": 32, "target": 34962 },
+            { "buffer": 0, "byteOffset": 80, "byteLength": 12, "target": 34963 },
+            { "buffer": 0, "byteOffset": png_offset, "byteLength": png.len() }
+        ],
+        "accessors": [
+            {
+                "bufferView": 0, "componentType": 5126, "count": 4,
+                "type": "VEC3", "min": [-1.0, -1.0, 0.0], "max": [1.0, 1.0, 0.0]
+            },
+            { "bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2" },
+            { "bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR" }
+        ]
+    });
+    let json_bytes = serde_json::to_vec(&json).unwrap();
+    let mut out = Vec::new();
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
+    out.extend_from_slice(&(total_len as u32).to_le_bytes());
+    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+    out.extend_from_slice(&json_bytes);
+    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    out.extend_from_slice(&0x004E_4942u32.to_le_bytes());
+    out.extend_from_slice(&bin);
+    out
+}
+
+#[test]
+fn test_gpu_mesh3d_layer_loads_embedded_texture() {
+    if probe_adapter().is_err() {
+        return;
+    }
+    crate::renderer::clear_extra_render_caches();
+    let glb = build_textured_glb();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!(
+        "rustren_gpu3d_embedded_{}_{}.glb",
+        std::process::id(),
+        stamp
+    ));
+    std::fs::write(&tmp, &glb).unwrap();
+    let mut mesh = crate::renderer::mesh3d::Mesh::from_gltf_bytes(&glb).unwrap();
+    mesh.source_path = Some(tmp.clone());
+    let src = tmp.to_str().unwrap().to_string();
+
+    let mut pixmap = tiny_skia::Pixmap::new(160, 160).unwrap();
+    let params = crate::renderer::wgpu3d::layer::GpuMeshLayerParams {
+        src: &src,
+        texture: None,
+        x: 0.0,
+        y: 0.0,
+        width: 160.0,
+        height: 160.0,
+        fov: 45.0,
+        color: "#FFFFFF",
+        opacity: 1.0,
+        rotate_x: 0.0,
+        rotate_y: 0.0,
+        rotate_z: 0.0,
+        cel_blend: 0.0,
+        ink_outline: false,
+        ink_threshold: 0.018,
+        ink_color: "#080A14",
+        bloom: false,
+        bloom_threshold: 0.72,
+        bloom_strength: 0.55,
+        wireframe: false,
+    };
+    let handled = crate::renderer::wgpu3d::layer::try_render_mesh3d(&mut pixmap, &mesh, &params);
+    let _ = std::fs::remove_file(&tmp);
+    assert!(handled, "GPU embedded-texture layer should be handled");
+    let red_dominant = pixmap
+        .data()
+        .chunks_exact(4)
+        .filter(|p| p[3] > 200 && p[0] > p[1].saturating_add(40) && p[0] > p[2].saturating_add(40))
+        .count();
+    assert!(
+        red_dominant > 500,
+        "embedded red GLB texture should be visible, got {red_dominant} red pixels"
+    );
+}
+
 #[test]
 fn test_gpu_mesh3d_wireframe_layer() {
     if probe_adapter().is_err() {
