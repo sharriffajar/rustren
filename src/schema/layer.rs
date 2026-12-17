@@ -26,6 +26,7 @@ def_fns! {
     fn default_scene3d_camera_az() -> f32 = 32.0;
     fn default_scene3d_camera_el() -> f32 = 22.0;
     fn default_scene3d_camera_fill() -> f32 = 0.72;
+    fn default_scene3d_camera_fov() -> f32 = 40.0;
 }
 
 
@@ -659,6 +660,8 @@ pub enum LayerKind {
         camera_el: f32,
         #[serde(default = "default_scene3d_camera_fill")]
         camera_fill: f32,
+        #[serde(default = "default_scene3d_camera_fov")]
+        camera_fov: f32,
         #[serde(default = "default_true")]
         frame_scene: bool,
         #[serde(default = "default_true")]

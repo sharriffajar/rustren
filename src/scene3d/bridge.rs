@@ -32,6 +32,7 @@ pub struct Scene3dOptions {
     pub camera_az: f32,
     pub camera_el: f32,
     pub camera_fill: f32,
+    pub camera_fov: f32,
     /// Override an embedded glTF camera with automatic hero framing.
     pub frame_scene: bool,
     /// Run Jolteon's 9-invariant `--strict` render oracle and expose telemetry.
@@ -59,6 +60,7 @@ impl Default for Scene3dOptions {
             camera_az: 32.0,
             camera_el: 22.0,
             camera_fill: 0.72,
+            camera_fov: 40.0,
             frame_scene: true,
             strict: true,
             seed: 42,
@@ -107,6 +109,7 @@ impl Scene3dBridge {
         let mut scene = Scene::default();
         load_scene_path(&mut scene, path, &alias)?;
         scene.env = opts.env.clone();
+        scene.camera.fov_y_deg = opts.camera_fov.clamp(10.0, 150.0);
 
         let cfg = RenderConfig {
             width: opts.width.max(1),
@@ -156,16 +159,16 @@ impl Scene3dBridge {
         if !b.is_valid() {
             return;
         }
-        let size = (b.extent().len() * 2.6).max(3.0);
+        let size = (b.extent().len() * 6.0).max(8.0);
         let mesh = jolteon_cpu::fixtures::make_studio_cyclorama("studio_cyclorama", size);
         let mesh_idx = self.scene.add_mesh(mesh);
         let mat_idx = self.scene.add_material(jolteon_ir::Material::from_pbr(
             "cyclorama",
             jolteon_ir::OpenPbrParams {
-                base_color: [0.004, 0.005, 0.007],
+                base_color: [0.006, 0.008, 0.011],
                 base_metalness: 0.0,
-                specular_roughness: 0.90,
-                specular_weight: 0.04,
+                specular_roughness: 0.91,
+                specular_weight: 0.02,
                 ..Default::default()
             },
         ));
@@ -193,25 +196,25 @@ impl Scene3dBridge {
         }
         let c = b.center();
         let dist = (b.extent().len() * 2.6).max(3.5);
-        let key_pos = c + Vec3::new(0.64, -0.74, 0.46).normalize() * dist;
-        let rim_pos = c + Vec3::new(0.30, 0.82, 0.62).normalize() * dist;
+        let key_pos = c + Vec3::new(0.48, -0.58, 0.86).normalize() * dist;
+        let rim_pos = c + Vec3::new(0.64, 0.72, 0.48).normalize() * dist;
         self.scene.lights.push(Light::area_rect(
             "key_area_warm_5200k",
             key_pos,
             c,
-            dist * 0.24,
-            dist * 0.17,
+            dist * 0.16,
+            dist * 0.12,
             kelvin_to_rgb(5200.0),
-            dist * dist * 85.0,
+            dist * dist * 48.0,
         ));
         self.scene.lights.push(Light::area_rect(
             "rim_area_cool_8200k",
             rim_pos,
             c,
-            dist * 0.12,
-            dist * 0.55,
+            dist * 0.14,
+            dist * 0.58,
             kelvin_to_rgb(8200.0),
-            dist * dist * 260.0,
+            dist * dist * 105.0,
         ));
         self.geometry_dirty = true;
     }

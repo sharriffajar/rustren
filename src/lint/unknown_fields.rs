@@ -105,7 +105,7 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
     ("video", &["x", "y", "width", "height", "src", "fit", "trim_start_sec", "trim_end_sec", "playback_rate", "loop_video", "loop", "focal_x", "focal_y", "luma_key", "volume", "muted", "opacity", "rotation", "scale"]),
     ("lottie", &["x", "y", "width", "height", "src", "loop_animation", "speed", "progress", "color_overrides", "opacity", "rotation", "scale"]),
     ("caption", &["x", "y", "src", "cues", "preset", "font_size", "line_height", "font_family", "font_weight", "text_align", "color", "highlight_color", "background", "padding", "radius", "outline", "max_width", "opacity", "scale"]),
-    ("scene3d", &["x", "y", "width", "height", "src", "opacity", "scale", "transparent", "engine", "spp", "taa_frames", "tonemap", "exposure_ev", "env", "camera_az", "camera_el", "camera_fill", "frame_scene", "strict", "studio_cyclorama"]),
+    ("scene3d", &["x", "y", "width", "height", "src", "opacity", "scale", "transparent", "engine", "spp", "taa_frames", "tonemap", "exposure_ev", "env", "camera_az", "camera_el", "camera_fill", "camera_fov", "frame_scene", "strict", "studio_cyclorama"]),
     ("include", &["src", "vars", "variables"]),
     ("container", &["x", "y", "width", "height", "layout", "background", "gradient", "border_color", "border_width", "radius", "opacity", "scale", "rotation", "clip", "clip_feather", "cascade_opacity", "timeline", "stagger_secs", "children"]),
 ];

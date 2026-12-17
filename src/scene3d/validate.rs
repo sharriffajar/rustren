@@ -51,6 +51,7 @@ fn walk_layers(
                 camera_az,
                 camera_el,
                 camera_fill,
+                camera_fov,
                 frame_scene,
                 studio_cyclorama,
                 ..
@@ -103,6 +104,7 @@ fn walk_layers(
                     camera_az: *camera_az,
                     camera_el: *camera_el,
                     camera_fill: *camera_fill,
+                    camera_fov: *camera_fov,
                     frame_scene: *frame_scene,
                     strict: true,
                     seed: 42,

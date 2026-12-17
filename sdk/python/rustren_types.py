@@ -321,6 +321,7 @@ class Scene3dLayer(TypedDict, total=False):
     camera_az: float
     camera_el: float
     camera_fill: float
+    camera_fov: float
     frame_scene: bool
     strict: bool
 

@@ -523,6 +523,8 @@ export interface Scene3dLayer extends BaseLayer {
   camera_el?: number;
   /** default: 0.72 */
   camera_fill?: number;
+  /** default: 40.0 */
+  camera_fov?: number;
   /** default: true */
   frame_scene?: boolean;
   /** default: true */

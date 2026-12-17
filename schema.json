@@ -3280,6 +3280,10 @@
           "type": "number",
           "default": 0.72
         },
+        "camera_fov": {
+          "type": "number",
+          "default": 40.0
+        },
         "frame_scene": {
           "type": "boolean",
           "default": true

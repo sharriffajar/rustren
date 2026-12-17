@@ -186,50 +186,88 @@ pub fn make_plane(name: &str, size: f32) -> Mesh {
     m
 }
 
-/// Seamless photography studio cyclorama (flat floor at Z=0 curving smoothly up at +Y into a vertical backdrop).
+/// Seamless 360-degree circular photography studio cove/bowl
+/// (flat floor blending into a curved wall all the way around, so orbiting cameras
+/// never see a backdrop edge or horizon seam).
 pub fn make_studio_cyclorama(name: &str, size: f32) -> Mesh {
-    let half_x = size * 0.5;
-    let floor_y_start = -size * 0.45;
-    let curve_y_start = size * 0.22;
-    let radius = size * 0.18;
-    let wall_top_z = size * 0.48;
+    let segments: u32 = 128;
+    let outer_r = (size * 0.5).max(1.0);
+    let cove_r = outer_r * 0.30;
+    let floor_r = outer_r - cove_r;
+    let wall_top_z = (size * 0.42).max(cove_r + 0.5);
 
-    let mut profile: Vec<(f32, f32, f32, f32)> = Vec::new(); // (y, z, ny, nz)
-    profile.push((floor_y_start, 0.0, 0.0, 1.0));
-    profile.push((curve_y_start, 0.0, 0.0, 1.0));
-    let arc_steps = 12;
+    // Profile rings: (radius, z, radial_normal, z_normal), moving outward/upward.
+    let mut profile: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for k in 1..=4 {
+        let r = floor_r * (k as f32 / 4.0);
+        profile.push((r, 0.0, 0.0, 1.0));
+    }
+    let arc_steps = 16;
     for i in 1..=arc_steps {
-        let ang = (i as f32 / arc_steps as f32) * (PI * 0.5);
-        let y = curve_y_start + radius * ang.sin();
-        let z = radius * (1.0 - ang.cos());
-        let ny = -ang.sin();
-        let nz = ang.cos();
-        profile.push((y, z, ny, nz));
+        let a = (i as f32 / arc_steps as f32) * (PI * 0.5);
+        let r = floor_r + cove_r * a.sin();
+        let z = cove_r * (1.0 - a.cos());
+        profile.push((r, z, -a.sin(), a.cos()));
     }
-    profile.push((curve_y_start + radius, wall_top_z, -1.0, 0.0));
+    for k in 1..=4 {
+        let z = cove_r + (wall_top_z - cove_r) * (k as f32 / 4.0);
+        profile.push((outer_r, z, -1.0, 0.0));
+    }
 
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut uvs = Vec::new();
-    let mut indices = Vec::new();
-    let n_prof = profile.len();
-    for (i, &(y, z, ny, nz)) in profile.iter().enumerate() {
-        let v = i as f32 / (n_prof - 1) as f32;
-        positions.push(Vec3::new(-half_x, y, z));
-        normals.push(Vec3::new(0.0, ny, nz).normalize());
-        uvs.push(Vec2::new(0.0, v));
+    let mut positions = Vec::with_capacity(1 + profile.len() * segments as usize);
+    let mut normals = Vec::with_capacity(positions.capacity());
+    let mut uvs = Vec::with_capacity(positions.capacity());
+    // Center vertex of the flat floor.
+    positions.push(Vec3::ZERO);
+    normals.push(Vec3::Z);
+    uvs.push(Vec2::new(0.5, 0.5));
 
-        positions.push(Vec3::new(half_x, y, z));
-        normals.push(Vec3::new(0.0, ny, nz).normalize());
-        uvs.push(Vec2::new(1.0, v));
+    for (ri, &(r, z, nr, nz)) in profile.iter().enumerate() {
+        let v = ri as f32 / (profile.len() - 1) as f32;
+        for k in 0..segments {
+            let phi = (k as f32 / segments as f32) * TAU;
+            let (sp, cp) = phi.sin_cos();
+            let radial = Vec3::new(cp, sp, 0.0);
+            positions.push(radial * r + Vec3::Z * z);
+            normals.push((radial * nr + Vec3::Z * nz).normalize());
+            uvs.push(Vec2::new(k as f32 / segments as f32, v));
+        }
     }
-    for i in 0..(n_prof - 1) {
-        let b = (i * 2) as u32;
-        indices.push([b, b + 1, b + 3]);
-        indices.push([b, b + 3, b + 2]);
+
+    let mut indices = Vec::with_capacity((segments as usize) * (1 + 2 * profile.len()));
+    // Floor center fan to the first ring.
+    for k in 0..segments {
+        let a = 1 + k;
+        let b = 1 + (k + 1) % segments;
+        indices.push([0, a, b]);
     }
+    // Quads between consecutive profile rings, wrapping fully around 360 degrees.
+    for ri in 0..profile.len().saturating_sub(1) {
+        let inner = 1 + (ri as u32) * segments;
+        let outer = inner + segments;
+        for k in 0..segments {
+            let k1 = (k + 1) % segments;
+            let a = inner + k;
+            let b = inner + k1;
+            let c = outer + k;
+            let d = outer + k1;
+            indices.push([a, c, b]);
+            indices.push([b, c, d]);
+        }
+    }
+
     let tri_materials = vec![0; indices.len()];
-    let mut m = Mesh { name: name.into(), positions, normals, uvs, tangents: Vec::new(), indices, tri_materials, bounds: Default::default(), ..Default::default() };
+    let mut m = Mesh {
+        name: name.into(),
+        positions,
+        normals,
+        uvs,
+        tangents: Vec::new(),
+        indices,
+        tri_materials,
+        bounds: Default::default(),
+        ..Default::default()
+    };
     m.ensure_tangents();
     m.recompute_bounds();
     m
