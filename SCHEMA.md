@@ -1,117 +1,12 @@
 # Rustren Scene Schema (v1.2) — AI & Developer Guide
 
-`rustren` is a browserless 2.5D video render engine. Scenes can be authored in declarative **JSON** (`.json`) or declarative **HTML** (`.html`).
+`rustren` is a browserless 2.5D video render engine. Scenes are authored in one strict declarative **JSON** (`.json`) format.
 
 > Run `rustren capabilities` to inspect supported features and versions (`renderer_version: "1.2"`, `schema_version: "1.2"`, `min_schema_version: "1.0"`) before generating scenes.
 >
 > **Machine-readable & source references:** [schema.json](schema.json) (JSON Schema) · [src/schema.rs](src/schema.rs) (Rust structs) · [src/conformance_tests.rs](src/conformance_tests.rs) (parity & example guards) · [CHANGELOG.md](CHANGELOG.md) (release history).
 >
-> **Quick Navigation:** [Declarative HTML](#declarative-html-syntax-sprint-6) · [Root Structure](#root-structure) · [Common Props](#common-layer-properties) · [Layer Types](#layer-types) · [Animations](#animations) · [Recipes](#copy-paste-recipes) · [Cache Engine](#cache-engine-keys--how-to-write-cache-friendly-json) · [Track Mattes & Include](#track-mattes--component-reuse)
-
----
-
-## Declarative HTML Syntax (Sprint 6)
-In addition to JSON, `rustren` natively compiles declarative HTML files into the internal IR (`CompiledScene`):
-
-```html
-<scene width="1280" height="720" fps="30" duration="5.0" background="#0F172A">
-    <!-- Responsive composition profiles -->
-    <profiles>
-        <profile name="portrait" width="1080" height="1920" />
-        <profile name="square" width="720" height="720" />
-    </profiles>
-
-    <!-- Vector primitives -->
-    <circle cx="640" cy="360" r="160" color="#38BDF8" opacity="0.3">
-        <animate property="scale" from="0.5" to="1.5" start="0" end="2.0" easing="ease_out" />
-    </circle>
-
-    <!-- Flexbox Container -->
-    <container x="200" y="240" width="880" height="240" radius="16" background="#1E293B" layout="column" padding="24" gap="12">
-        <text font-size="40" color="#FFFFFF" font-weight="bold">
-            Declarative HTML Video
-            <animate property="opacity" from="0" to="1" start="0.2" end="0.8" easing="ease_out" />
-        </text>
-        <text font-size="20" color="#94A3B8">
-            Rendered natively by rustren without Chromium!
-        </text>
-    </container>
-</scene>
-```
-
-Supported tags: `<scene>`, `<profiles>`, `<profile>`, `<fonts>`, `<font>`, `<audio-tracks>`, `<audio>`, `<container>`, `<rect>`, `<text>`, `<image>`, `<svg>`, `<video>`, `<waveform>`, `<lottie>`, and `<animate>`.
-
----
-
-## One-Shot Rules
-1. **Do not invent fields outside this schema** (see [schema.json](schema.json) for the official JSON Schema).
-2. **Scene Timing**: Use `start_sec`, `end_sec`, or `duration_secs` (in seconds), and `timeline: "series"` on a container for automatic sequencing.
-3. **`x` / `y` Animations**:
-   - On root layers or `position: "absolute"` children inside a container: `from` and `to` are **absolute coordinates** (relative to the canvas for root layers, or relative to the container origin).
-   - On `position: "relative"` flex children inside a `container`: `from` and `to` are **offsets** added to the computed `taffy` flex position; prefer `opacity`, `scale`, or `stagger_secs` when flex positioning should stay fixed.
-4. **`width` / `height` Animations Inside a `container` (e.g. progress bar)**: Set `position: "absolute"`, `x: 0`, `y: 0` on that `rect` so its size is not overridden by `taffy` flex layout.
-5. **Grid & Radial Glow Backgrounds**: Use an `svg` layer with `<pattern>` and `<radialGradient>` at the bottom of `layers[]`.
-6. **Multi-line Text**: Always specify `max_width` on `type: "text"` so word-wrapping and `taffy` height estimation are accurate.
-7. **Cache**: Read the [Cache Engine](#cache-engine-keys--how-to-write-cache-friendly-json) table below. Place static background layers at the start of `layers[]`, and prefer animating `opacity` / `x` / `y` / `rotation` to get cache **HITs** (avoid animating SVG `width`, `path_progress`, or text `scale` unless needed).
-
-### 7. `keyframes[]`, `dynamic` Text, `stagger_secs`, `outline`/`gradient` & `fit`
-Use these primitives to keep AI-generated JSON compact and expressive:
-```json
-{
-  "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 4.0, "background": "#0F172A" },
-  "layers": [
-    {
-      "type": "rect",
-      "x": 640,
-      "y": 360,
-      "width": 600,
-      "height": 260,
-      "radius": 28,
-      "color": "#000000",
-      "anchor": "center",
-      "skew_x": -10,
-      "gradient": {
-        "type": "radial",
-        "stops": [
-          { "offset": 0.0, "color": "#2D4AF2" },
-          { "offset": 1.0, "color": "#0F172A" }
-        ]
-      },
-      "animations": [
-        {
-          "property": "opacity",
-          "keyframes": [
-            { "time": 0.0, "value": 0.0 },
-            { "time": 0.4, "value": 1.0, "easing": "ease_out" },
-            { "time": 3.5, "value": 1.0 },
-            { "time": 4.0, "value": 0.0, "easing": "ease_in" }
-          ]
-        }
-      ]
-    },
-    {
-      "type": "text",
-      "x": 640,
-      "y": 340,
-      "font_size": 56,
-      "font_weight": "bold",
-      "anchor": "center",
-      "gradient": { "from": "#22D3EE", "to": "#FFFFFF", "angle": 0 },
-      "outline": { "color": "#000000", "width": 3.0 },
-      "dynamic": { "mode": "typewriter", "text": "JSON in -> MP4 out", "start_sec": 0.2, "end_sec": 1.2 }
-    },
-    {
-      "type": "text",
-      "x": 1220,
-      "y": 680,
-      "font_size": 18,
-      "color": "#94A3B8",
-      "anchor": "bottom_right",
-      "dynamic": { "mode": "timecode", "format": "mm:ss.cc" }
-    }
-  ]
-}
-```
+> **Quick Navigation:** [Root Structure](#root-structure) · [Common Props](#common-layer-properties) · [Layer Types](#layer-types) · [Animations](#animations) · [Recipes](#copy-paste-recipes) · [Cache Engine](#cache-engine-keys--how-to-write-cache-friendly-json) · [Track Mattes & Include](#track-mattes--component-reuse)
 
 ---
 

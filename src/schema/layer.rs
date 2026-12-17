@@ -121,56 +121,6 @@ pub struct Layer {
 }
 
 impl Layer {
-    /// Construct a `Layer` with default common fields and the given `kind`.
-    pub(crate) fn with_kind(kind: LayerKind) -> Self {
-        Self {
-            name: None,
-            parent: None,
-            start_sec: 0.0,
-            end_sec: None,
-            duration_secs: None,
-            overlap_secs: 0.0,
-            position: PositionSpec::Relative,
-            flex_grow: None,
-            margin: None,
-            margin_top: None,
-            margin_right: None,
-            margin_bottom: None,
-            margin_left: None,
-            blend_mode: BlendModeSpec::Normal,
-            blur: 0.0,
-            motion_blur: 0.0,
-            shadow: None,
-            anchor: AnchorSpec::TopLeft,
-            scale_x: 1.0,
-            scale_y: 1.0,
-            pivot_x: 0.5,
-            pivot_y: 0.5,
-            skew_x: 0.0,
-            skew_y: 0.0,
-            rotate_x: 0.0,
-            rotate_y: 0.0,
-            perspective: 0.0,
-            backface_visible: true,
-            z_index: 0.0,
-            grain: 0.0,
-            grain_mode: GrainMode::Film,
-            vignette: 0.0,
-            halftone: 0.0,
-            wave_warp: None,
-            track_matte: TrackMatteMode::None,
-            matte_layer: None,
-            space: LayerSpace::Screen,
-            depth_slot: None,
-            depth_z: None,
-            uv_warp: None,
-            relight: None,
-            echo: None,
-            kind,
-            animations: Vec::new(),
-        }
-    }
-
     /// Effective normalized depth for 2.5D world-space planes.
     pub fn effective_depth_z(&self) -> f32 {
         self.depth_z

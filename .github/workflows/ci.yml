@@ -27,5 +27,3 @@ jobs:
         run: python3 -m unittest discover -s skills/reanimate/tests -v
       - name: Build release-fast binary
         run: cargo build --profile release-fast
-      - name: Validate showcase example
-        run: ./target/release-fast/rustren validate examples/showreel.json

@@ -36,7 +36,7 @@ try {
             New-Item -ItemType Directory -Path $SkillDir -Force | Out-Null
             Invoke-WebRequest -Uri "$RawBase/SKILL.md" -OutFile (Join-Path $SkillDir "SKILL.md") -UseBasicParsing
 
-            $CoreDocs = @("REFERENCE.md", "HTML.md")
+            $CoreDocs = @("REFERENCE.md")
             $GenreList = @(
                 "caption-clips", "dark-story", "editorial-data", "living-diorama",
                 "lyric-video", "product-showcase", "reanimate", "retro-print",

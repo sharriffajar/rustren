@@ -4,8 +4,7 @@
     "name": "rustren",
     "path": "SKILL.md",
     "docs": [
-      "REFERENCE.md",
-      "HTML.md"
+      "REFERENCE.md"
     ]
   },
   "genre_skills": [

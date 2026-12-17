@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::html::substitute_variables;
+use super::substitute_variables;
 use super::{Compiler, json_scalar_to_string};
 use crate::ir::CompiledScene;
 use crate::schema::Scene;

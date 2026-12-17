@@ -386,7 +386,7 @@ async fn validate_endpoint(
         Ok(s) => s,
         Err(resp) => return resp,
     };
-    let warnings: Vec<String> = crate::lint::collect_scene_warnings(&scene, false, false, None, None)
+    let warnings: Vec<String> = crate::lint::collect_scene_warnings(&scene, false, false, None)
         .into_iter()
         .map(|w| w.to_text())
         .collect();

@@ -353,13 +353,14 @@ mod tests {
     #[test]
     fn scene3d_layer_composites_transparent_rgba_over_background() {
         let glb = cube_path().display().to_string().replace('\\', "/");
-        let html = format!(
-            r##"<scene width="160" height="120" fps="30" duration="1.0" background="#112233">
-                <scene3d x="0" y="0" width="160" height="120" src="{glb}"
-                         engine="fast" spp="4" strict="false" transparent="true" />
-            </scene>"##
-        );
-        let scene = crate::compilers::html::parse_html_scene(&html).unwrap();
+        let scene_json = serde_json::json!({
+            "canvas": { "width": 160, "height": 120, "fps": 30, "duration_secs": 1.0, "background": "#112233" },
+            "layers": [{
+                "type": "scene3d", "x": 0.0, "y": 0.0, "width": 160.0, "height": 120.0,
+                "src": glb, "engine": "fast", "spp": 4, "strict": false, "transparent": true
+            }]
+        });
+        let scene: crate::schema::Scene = serde_json::from_value(scene_json).unwrap();
         let cache = std::env::temp_dir().join(format!(
             "rustren_scene3d_cache_{}",
             std::process::id()
@@ -385,13 +386,14 @@ mod tests {
     #[test]
     fn validate_exposes_scene3d_strict_oracle_telemetry() {
         let glb = cube_path().display().to_string().replace('\\', "/");
-        let html = format!(
-            r##"<scene width="320" height="240" fps="30" duration="1.0" background="#112233">
-                <scene3d x="20" y="20" width="280" height="200" src="{glb}"
-                         engine="fast" spp="4" strict="true" />
-            </scene>"##
-        );
-        let scene = crate::compilers::html::parse_html_scene(&html).unwrap();
+        let scene_json = serde_json::json!({
+            "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0, "background": "#112233" },
+            "layers": [{
+                "type": "scene3d", "x": 20.0, "y": 20.0, "width": 280.0, "height": 200.0,
+                "src": glb, "engine": "fast", "spp": 4, "strict": true
+            }]
+        });
+        let scene: crate::schema::Scene = serde_json::from_value(scene_json).unwrap();
         let audits = crate::scene3d::validate::validate_scene3d_layers(&scene, None);
         assert_eq!(audits.len(), 1);
         let a = &audits[0];

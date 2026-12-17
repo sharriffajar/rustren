@@ -96,31 +96,6 @@ pub struct Animation {
     pub yoyo: bool,
 }
 
-impl Animation {
-    pub(crate) fn simple(
-        property: AnimProperty,
-        from: f32,
-        to: f32,
-        start_sec: f32,
-        end_sec: f32,
-        easing: Easing,
-    ) -> Self {
-        Self {
-            property,
-            expr: None,
-            from: AnimValue::Number(from),
-            to: AnimValue::Number(to),
-            start_sec,
-            end_sec,
-            keyframes: Vec::new(),
-            easing,
-            bezier: None,
-            spring: None,
-            repeat: None,
-            yoyo: false,
-        }
-    }
-}
 
 /// Canonical snake_case names for every [`AnimProperty`] variant (verified against `schema.json`).
 #[cfg(test)]

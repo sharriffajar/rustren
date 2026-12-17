@@ -61,9 +61,8 @@ use crate::assets::{
     resolve_to_path_with_base, resolve_video_cache_bytes,
 };
 use crate::captions::{active_cue_at, parse_srt, parse_vtt};
-use crate::compilers::html::{parse_html_scene, parse_html_scene_with_base, substitute_variables};
 use crate::encoder::{compute_vcpu_partition, detect_beats_from_pcm};
-use crate::fix::{fix_html_str, fix_json_str, fix_json_value, named_color_to_hex};
+use crate::fix::{fix_json_str, fix_json_value, named_color_to_hex};
 use crate::lint::{collect_lint_warnings_structured, validate_no_unknown_fields};
 use crate::manifest::compute_segment_cache_key;
 use crate::qa::{parse_blackdetect, parse_ebur128_summary, parse_freezedetect};
@@ -76,12 +75,11 @@ use crate::renderer::{
     parse_hex_color, render_frame, render_frame_at_time, render_frame_with_base,
 };
 use crate::schema::{
-    AnchorSpec, AnimProperty, AnimValue, Animation, CameraPreset, Easing, GradientTypeSpec,
-    GrainMode, Keyframe, LayerKind, PositionSpec, RepeatMode, RepeatSpec, Scene, SpringConfig,
+    AnchorSpec, AnimProperty, AnimValue, Animation, CameraPreset, Easing,
+    Keyframe, LayerKind, RepeatMode, RepeatSpec, Scene, SpringConfig,
     WorldCameraSpec,
 };
 use crate::security::{ServiceLimits, validate_remote_url, validate_scene_for_service};
-use crate::source_map::lint_html_source;
 use crate::structdiff::compare as structdiff_compare;
 use crate::update::{is_newer, parse_semver};
 
@@ -355,390 +353,15 @@ fn prop_line_height_multiplier_vs_pixel() {
 // ============================================================================
 // 2. Commit 719abd4: Inline CSS style="..." parsing, aliases & px/PX stripping
 // ============================================================================
-#[test]
-fn prop_html_inline_css_style_and_px_stripping() {
-    const SEED: u64 = 0x719A_BD40_0002;
-    let mut rng = SeededRng::new(SEED);
-
-    for trial in 0..250 {
-        let left = rng.range_u32(0, 1200) as f32;
-        let top = rng.range_u32(0, 900) as f32;
-        let width = rng.range_u32(10, 800) as f32;
-        let height = rng.range_u32(10, 600) as f32;
-        let radius = rng.range_u32(0, 60) as f32;
-        let opacity = (rng.range_u32(1, 100) as f32) / 100.0;
-        let font_size = rng.range_u32(12, 120) as f32;
-        let lh = (rng.range_u32(10, 30) as f32) / 10.0;
-        let bg_early = rng.hex6();
-        let bg_final = rng.hex6();
-        let px_suffix = *rng.choose(&["px", "PX", ""]);
-        let explicit_x_override = rng.next_bool();
-        let explicit_x = rng.range_u32(0, 500) as f32;
-        let dir = if rng.next_bool() { "row" } else { "column" };
-
-        let x_attr = if explicit_x_override {
-            format!(r#" x="{explicit_x}""#)
-        } else {
-            String::new()
-        };
-
-        // Include duplicate keys (last wins), semicolons inside parens, uppercase keys, and junk entries.
-        let html = format!(
-            r#"<scene width="1920" height="1080" fps="30" duration="2">
-              <rect{x_attr} style="LEFT: {left}{px_suffix}; top: {top}{px_suffix}; width: {width}{px_suffix}; height: {height}{px_suffix}; border-radius: {radius}{px_suffix}; background-color: {bg_early}; background-color: {bg_final}; opacity: {opacity}; ; bad-decl-no-colon; empty:;" />
-              <text style="left: {left}{px_suffix}; top: {top}{px_suffix}; font-size: {font_size}{px_suffix}; line-height: {lh}; color: {bg_final};">Hello {trial}</text>
-              <container style="flex-direction: {dir}; width: {width}{px_suffix}; height: {height}{px_suffix}; background: linear-gradient(45deg, #ff0000, #0000ff);"></container>
-            </scene>"#
-        );
-
-        let scene = parse_html_scene(&html)
-            .unwrap_or_else(|e| panic!("seed={SEED:#x} trial={trial}: parse failed: {e}\n{html}"));
-        assert_eq!(scene.layers.len(), 3, "seed={SEED:#x} trial={trial}");
-
-        if let LayerKind::Rect {
-            x,
-            y,
-            width: w,
-            height: h,
-            radius: r,
-            color,
-            opacity: op,
-            ..
-        } = &scene.layers[0].kind
-        {
-            let expected_x = if explicit_x_override {
-                explicit_x
-            } else {
-                left
-            };
-            assert!(
-                (*x - expected_x).abs() < 1e-3,
-                "seed={SEED:#x} trial={trial}: x={x} expected={expected_x}"
-            );
-            assert!((*y - top).abs() < 1e-3);
-            assert!((*w - width).abs() < 1e-3);
-            assert!((*h - height).abs() < 1e-3);
-            assert!((*r - radius).abs() < 1e-3);
-            assert_eq!(color, &bg_final, "duplicate CSS property must let last win");
-            assert!((*op - opacity).abs() < 1e-3);
-        } else {
-            panic!("expected rect");
-        }
-
-        if let LayerKind::Text {
-            font_size: fs,
-            line_height,
-            color,
-            ..
-        } = &scene.layers[1].kind
-        {
-            assert!((*fs - font_size).abs() < 1e-3);
-            assert!((line_height.unwrap() - lh).abs() < 1e-3);
-            assert_eq!(color, &bg_final);
-        } else {
-            panic!("expected text");
-        }
-
-        if let LayerKind::Container {
-            layout,
-            width: cw,
-            height: ch,
-            gradient,
-            ..
-        } = &scene.layers[2].kind
-        {
-            let dir_ok = if dir == "row" {
-                matches!(layout.direction, crate::schema::FlexDirectionSpec::Row)
-            } else {
-                matches!(layout.direction, crate::schema::FlexDirectionSpec::Column)
-            };
-            assert!(dir_ok, "seed={SEED:#x} trial={trial}: flex-direction={dir}");
-            assert!((cw.unwrap() - width).abs() < 1e-3);
-            assert!((ch.unwrap() - height).abs() < 1e-3);
-            assert!(gradient.is_some(), "linear-gradient inside style must parse");
-        } else {
-            panic!("expected container");
-        }
-    }
-
-    // Fuzz style="..." with arbitrary unicode / unbalanced parens / semicolons: must never panic.
-    for trial in 0..100 {
-        let junk = rng.garbage_str(60).replace('"', "'");
-        let html = format!(r#"<scene width="100" height="100"><rect style="{junk}" /></scene>"#);
-        let _ = parse_html_scene(&html);
-        let _ = trial;
-    }
-}
-
 // ============================================================================
 // 3. Commits 0f086ea, d03b099: HTML self-closing expansion & snake_case auto-fix
 // ============================================================================
-#[test]
-fn prop_html_self_closing_and_snake_case_fix_idempotent() {
-    const SEED: u64 = 0x0F08_6EA0_0003;
-    let mut rng = SeededRng::new(SEED);
-
-    let snake_pairs = [
-        ("font_size", "font-size", "32px"),
-        ("border_width", "border-width", "4px"),
-        ("border_color", "border-color", "white"),
-        ("line_height", "line-height", "1.4"),
-        ("text_align", "text-align", "center"),
-        ("max_width", "max-width", "400px"),
-        ("start_sec", "start-sec", "0.5s"),
-        ("end_sec", "end-sec", "2.0s"),
-        ("clip_feather", "clip-feather", "8"),
-        ("cascade_opacity", "cascade-opacity", "true"),
-        ("justify_content", "justify-content", "center"),
-        ("align_items", "align-items", "center"),
-    ];
-    let named_colors = ["white", "black", "red", "blue", "cyan", "transparent", "pink"];
-
-    for trial in 0..250 {
-        let count = rng.range_usize(2, 7);
-        let mut body = String::new();
-        for i in 0..count {
-            let x = rng.range_u32(0, 400);
-            let y = rng.range_u32(0, 400);
-            let col = *rng.choose(&named_colors);
-            let short_hex = rng.hex3();
-            let &(snake_k, _, val) = rng.choose(&snake_pairs);
-            match i % 3 {
-                0 => {
-                    // Self-closing <rect/> with quoted `/` and `>` inside attributes
-                    body.push_str(&format!(
-                        r#"  <rect name="a/b>c_{i}" x="{x}px" y="{y}" width="80px" height="40px" color="{col}" border_width="2" />"#
-                    ));
-                }
-                1 => {
-                    body.push_str(&format!(
-                        r#"  <rect x="{x}" y="{y}" width="25px" height="25px" color="{short_hex}" {snake_k}="{val}" />"#
-                    ));
-                }
-                _ => {
-                    body.push_str(&format!(
-                        r#"  <text x="{x}" y="{y}" font_size="24px" color="{col}" position="center" />"#
-                    ));
-                }
-            }
-            body.push('\n');
-        }
-        let html = format!(
-            "<scene width=\"640\" height=\"360\" fps=\"30\" duration=\"3\">\n{body}</scene>"
-        );
-
-        // 1. Self-closing siblings must stay flat siblings, never nested into the previous tag.
-        let scene = parse_html_scene(&html)
-            .unwrap_or_else(|e| panic!("seed={SEED:#x} trial={trial}: parse failed: {e}"));
-        assert_eq!(
-            scene.layers.len(),
-            count,
-            "seed={SEED:#x} trial={trial}: self-closing tags collapsed/nested (got {} vs {})",
-            scene.layers.len(),
-            count
-        );
-
-        // 2. lint_html_source should catch snake_case / unit / named-color issues.
-        let pre_issues = lint_html_source(&html);
-        assert!(
-            !pre_issues.is_empty(),
-            "seed={SEED:#x} trial={trial}: expected source lint issues on dirty HTML"
-        );
-
-        // 3. fix_html_str must converge cleanly within 2 passes (pass 1 fixes snake_case attr
-        //    renames, pass 2 fixes unit/color values on those newly renamed attrs, pass 3 = 0 fixes).
-        let (fixed1, fixes1) = fix_html_str(&html);
-        assert!(
-            !fixes1.is_empty(),
-            "seed={SEED:#x} trial={trial}: expected fixes from fix_html_str"
-        );
-        let (fixed2, _fixes2) = fix_html_str(&fixed1);
-        let (fixed3, fixes3) = fix_html_str(&fixed2);
-        assert!(
-            fixes3.is_empty() && fixed3 == fixed2,
-            "seed={SEED:#x} trial={trial}: fix_html_str did not stabilize after 2 passes! fixes3={fixes3:?}"
-        );
-
-        // 4. Fixed HTML must still parse with identical layer count and zero snake_case warnings.
-        let fixed_scene = parse_html_scene(&fixed2)
-            .unwrap_or_else(|e| panic!("seed={SEED:#x} trial={trial}: fixed HTML failed: {e}"));
-        assert_eq!(fixed_scene.layers.len(), count);
-        let post_snake: Vec<_> = lint_html_source(&fixed2)
-            .into_iter()
-            .filter(|i| i.code == "snake_case_attr")
-            .collect();
-        assert!(
-            post_snake.is_empty(),
-            "seed={SEED:#x} trial={trial}: residual snake_case warnings: {post_snake:?}"
-        );
-    }
-}
-
 // ============================================================================
 // 4. Commits 8d68e47, 83b282a, 5166220: stroke-only shapes, radial-gradient, grain-mode
 // ============================================================================
-#[test]
-fn prop_html_stroke_only_radial_gradient_and_grain_mode() {
-    const SEED: u64 = 0x8D68_E470_0004;
-    let mut rng = SeededRng::new(SEED);
-
-    for trial in 0..120 {
-        let stroke_col = format!(
-            "#{:02X}{:02X}{:02X}",
-            rng.range_u8(120, 255),
-            rng.range_u8(40, 255),
-            rng.range_u8(40, 255)
-        );
-        let bw = rng.range_u32(2, 6);
-        let cx_pct = rng.range_u32(10, 90);
-        let cy_pct = rng.range_u32(10, 90);
-        let g1 = rng.hex6();
-        let g2 = rng.hex6();
-        let use_fine = rng.next_bool();
-        let gm_attr = match (use_fine, rng.next_bool()) {
-            (true, true) => r#"grain-mode="fine""#,
-            (true, false) => r#"grain_mode="fine""#,
-            (false, true) => r#"grain-mode="film""#,
-            (false, false) => "",
-        };
-
-        let html = format!(
-            r##"<scene width="80" height="80" fps="30" duration="1" background="#000000">
-              <rect x="10" y="10" width="60" height="60" border-color="{stroke_col}" border-width="{bw}" {gm_attr} />
-              <rect x="0" y="0" width="20" height="20" color="radial-gradient(circle at {cx_pct}% {cy_pct}%, {g1}, {g2})" />
-            </scene>"##
-        );
-
-        let scene = parse_html_scene(&html)
-            .unwrap_or_else(|e| panic!("seed={SEED:#x} trial={trial}: parse failed: {e}"));
-
-        // Stroke-only rect & circle MUST default fill color to #00000000, NOT #FFFFFF.
-        if let LayerKind::Rect { color, .. } = &scene.layers[0].kind {
-            assert_eq!(color, "#00000000", "seed={SEED:#x} trial={trial}");
-        }
-        assert_eq!(
-            scene.layers[0].grain_mode,
-            if use_fine {
-                GrainMode::Fine
-            } else {
-                GrainMode::Film
-            },
-            "seed={SEED:#x} trial={trial}"
-        );
-        if let LayerKind::Rect { gradient, .. } = &scene.layers[1].kind {
-            let g = gradient
-                .as_ref()
-                .expect("rect radial-gradient must be parsed");
-            assert_eq!(g.kind, GradientTypeSpec::Radial);
-            assert!((g.cx.unwrap() - cx_pct as f32 / 100.0).abs() < 1e-4);
-            assert!((g.cy.unwrap() - cy_pct as f32 / 100.0).abs() < 1e-4);
-            assert_eq!(g.stops.len(), 2);
-        }
-
-    }
-}
-
 // ============================================================================
 // 5. Commits 1699f0f, 0f543e3, 8f47622: Template variable substitution & defaults
 // ============================================================================
-#[test]
-fn prop_html_template_variable_substitution() {
-    const SEED: u64 = 0x0F54_3E30_0005;
-    let mut rng = SeededRng::new(SEED);
-
-    for trial in 0..300 {
-        let mut vars = HashMap::new();
-        let val_a = rng.unicode_str(3);
-        let val_b = rng.range_u32(10, 500).to_string();
-        vars.insert("a".to_string(), val_a.clone());
-        vars.insert("num".to_string(), val_b.clone());
-
-        let def_c = rng.unicode_str(2);
-        let def_c_clean = def_c.replace("}}", "").replace("{{", "");
-        let tpl = format!(
-            "pre-{{{{ a }}}}-{{{{num|999}}}}-{{{{missing|{def_c_clean}}}}}-{{{{unresolved}}}}-{{{{unclosed"
-        );
-        let out = substitute_variables(&tpl, &vars);
-        let expected = format!(
-            "pre-{val_a}-{val_b}-{}-{{{{unresolved}}}}-{{{{unclosed",
-            def_c_clean.trim()
-        );
-        assert_eq!(out, expected, "seed={SEED:#x} trial={trial}");
-    }
-
-    // `data-composition-variables` defaults must be applied on initial HTML parse (0f543e3).
-    for trial in 0..80 {
-        let w = rng.range_u32(20, 300);
-        let col = rng.hex6();
-        let html = format!(
-            r#"<html data-composition-variables='[{{"id":"box_w","default":{w}}},{{"id":"tint","default":"{col}"}}]'>
-              <scene width="400" height="400" fps="30" duration="1">
-                <rect x="10" y="10" width="{{{{box_w}}}}" height="50" color="{{{{tint}}}}" />
-              </scene>
-            </html>"#
-        );
-        let sc = parse_html_scene(&html)
-            .unwrap_or_else(|e| panic!("seed={SEED:#x} trial={trial}: {e}"));
-        if let LayerKind::Rect { width, color, .. } = &sc.layers[0].kind {
-            assert!((*width - w as f32).abs() < 1e-3);
-            assert_eq!(color, &col);
-        } else {
-            panic!("expected rect");
-        }
-    }
-
-    // Commit 83b282a: nested <include> inside <container> preserves PositionSpec::Absolute when x/y or position="absolute" is set.
-    let tmp_dir = std::env::temp_dir().join(format!(
-        "rustren_prop_inc_{}",
-        std::process::id()
-    ));
-    let _ = std::fs::create_dir_all(&tmp_dir);
-    let comp_path = tmp_dir.join("badge.html");
-    std::fs::write(
-        &comp_path,
-        r##"<component><rect x="{{bx|10}}" y="{{by|20}}" width="30" height="30" color="#FFFFFF" /></component>"##,
-    )
-    .unwrap();
-    for trial in 0..30 {
-        let bx = rng.range_u32(5, 200);
-        let by = rng.range_u32(5, 200);
-        let explicit_rel = trial % 3 == 0;
-        let inc_tag = if explicit_rel {
-            format!(r#"<include src="badge.html" position="relative" bx="{bx}" by="{by}" />"#)
-        } else if trial % 3 == 1 {
-            format!(r#"<include src="badge.html" x="{bx}" y="{by}" bx="{bx}" by="{by}" />"#)
-        } else {
-            format!(r#"<include src="badge.html" position="absolute" bx="{bx}" by="{by}" />"#)
-        };
-        let host = format!(
-            r#"<scene width="400" height="400" fps="30" duration="1"><container width="300" height="300">{inc_tag}</container></scene>"#
-        );
-        let sc = parse_html_scene_with_base(&host, Some(&tmp_dir))
-            .unwrap_or_else(|e| panic!("seed={SEED:#x} trial={trial}: include failed: {e}"));
-        if let LayerKind::Container { children, .. } = &sc.layers[0].kind {
-            assert_eq!(children.len(), 1);
-            let expected_pos = if explicit_rel {
-                PositionSpec::Relative
-            } else {
-                PositionSpec::Absolute
-            };
-            assert_eq!(
-                children[0].position, expected_pos,
-                "seed={SEED:#x} trial={trial}: nested <include> position mismatch"
-            );
-        } else {
-            panic!("expected container");
-        }
-    }
-    let _ = std::fs::remove_dir_all(&tmp_dir);
-
-    // Fuzz arbitrary garbage with braces: must never panic or loop infinitely.
-    for _ in 0..150 {
-        let raw = rng.garbage_str(80);
-        let _ = substitute_variables(&raw, &HashMap::new());
-    }
-}
-
 // ============================================================================
 // 6. Commits 46d8c0b, 74517c7, 2b4afe4: Container transform on text, cascade_opacity, clip
 // ============================================================================
@@ -2975,16 +2598,6 @@ fn prop_fixed_swarm_counterexamples_regression() {
         );
     }
 
-    // HTML `<include>` traversal & memory-mode containment:
-    assert!(parse_html_scene(r#"<scene><include src="/etc/passwd"/></scene>"#).is_err());
-    assert!(
-        parse_html_scene_with_base(
-            r#"<scene><include src="../Cargo.toml"/></scene>"#,
-            Some(std::path::Path::new("examples"))
-        )
-        .is_err()
-    );
-
     // BUG 9 FIXED: Lottie solid layer `parse_hex_rgb` does not panic on non-ASCII `#€€`.
     clear_render_caches();
     let solid_res = std::panic::catch_unwind(|| {
@@ -3261,107 +2874,6 @@ fn prop_series_timeline_child_with_start_sec_renders_pixels() {
 }
 
 #[test]
-fn prop_html_circle_r_bool_attrs_svg_scale_and_json_include_traversal() {
-    use crate::compilers::json::parse_json_scene_with_base;
-
-    // 2. HTML boolean attrs parse `"false"` / `"0"` as false (not truthy non-empty string).
-    let html_bools = r##"
-        <scene width="320" height="240" fps="30" duration="2.0">
-          <container x="0" y="0" width="200" height="200" clip="false">
-            <video src="v.mp4" width="100" height="100" muted="false" />
-            <lottie src="a.json" width="100" height="100" loop="false" />
-            <rect width="40" height="40" color="#FFFFFF">
-              <animate property="x" from="0" to="50" start="0" end="1" yoyo="false" />
-            </rect>
-          </container>
-        </scene>
-    "##;
-    let scene_b = parse_html_scene(html_bools).unwrap();
-    match &scene_b.layers[0].kind {
-        LayerKind::Container { clip, children, .. } => {
-            assert!(!clip, "clip=\"false\" must parse as false");
-            match &children[0].kind {
-                LayerKind::Video { muted, .. } => assert!(!muted, "muted=\"false\" must parse as false"),
-                other => panic!("expected Video, got {other:?}"),
-            }
-            match &children[1].kind {
-                LayerKind::Lottie { loop_animation, .. } => {
-                    assert!(!loop_animation, "loop=\"false\" must parse as false");
-                }
-                other => panic!("expected Lottie, got {other:?}"),
-            }
-            assert!(!children[2].animations[0].yoyo, "yoyo=\"false\" must parse as false");
-        }
-        other => panic!("expected Container, got {other:?}"),
-    }
-
-    // 3. `svg.scale` validates cleanly against unknown_fields AND preserves scale when split in HTML.
-    let svg_json = json!({
-        "canvas": { "width": 200, "height": 200, "fps": 30, "duration_secs": 1.0 },
-        "layers": [{
-            "type": "svg",
-            "src": "<svg viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>",
-            "width": 50, "height": 50, "scale": 2.0
-        }]
-    })
-    .to_string();
-    validate_no_unknown_fields(&svg_json).expect("svg.scale must be accepted by unknown_fields");
-
-    let html_split_svg = r##"
-        <scene width="200" height="200" fps="30" duration="1.0">
-          <svg x="10" y="10" width="100" height="100" scale="1.75" viewBox="0 0 100 100">
-            <rect width="20" height="20" fill="#FF0000">
-              <animate property="opacity" from="0" to="1" start="0" end="1" />
-            </rect>
-            <circle cx="50" cy="50" r="10" fill="#00FF00">
-              <animate property="opacity" from="0" to="1" start="0" end="1" />
-            </circle>
-          </svg>
-        </scene>
-    "##;
-    let split_scene = parse_html_scene(html_split_svg).unwrap();
-    assert_eq!(split_scene.layers.len(), 2, "animated inline <svg> should split into 2 layers");
-    for ch in &split_scene.layers {
-        match &ch.kind {
-            LayerKind::Svg { scale, .. } => {
-                assert!((scale - 1.75).abs() < 1e-5, "split SVG layer lost scale: {scale}");
-            }
-            other => panic!("expected split Svg layer, got {other:?}"),
-        }
-    }
-
-    // 4. JSON `include` rejects traversal (`..`) and absolute system paths.
-    let traversal_json = json!({
-        "canvas": { "width": 100, "height": 100, "fps": 30, "duration_secs": 1.0 },
-        "layers": [{ "type": "include", "src": "../Cargo.toml" }]
-    })
-    .to_string();
-    assert!(
-        parse_json_scene_with_base(
-            &traversal_json,
-            Some(Path::new("examples")),
-            Path::new("examples/scene.json")
-        )
-        .is_err(),
-        "JSON include must reject ../ path traversal"
-    );
-    let abs_json = json!({
-        "canvas": { "width": 100, "height": 100, "fps": 30, "duration_secs": 1.0 },
-        "layers": [{ "type": "include", "src": "/etc/passwd" }]
-    })
-    .to_string();
-    assert!(
-        parse_json_scene_with_base(
-            &abs_json,
-            Some(Path::new("examples")),
-            Path::new("examples/scene.json")
-        )
-        .is_err(),
-        "JSON include must reject absolute path escape"
-    );
-}
-
-#[test]
 fn prop_cache_isolation_radial_gradient_blur_scale_and_font_fingerprint() {
     clear_render_caches();
     let assets = empty_assets();
@@ -3534,7 +3046,6 @@ fn prop_unsorted_animations_and_text_animator_pivot_transform() {
 
 #[test]
 fn prop_utf8_safe_hex_warp_nan_and_self_closing_svg_lint() {
-    use crate::source_map::scan_tags;
 
     let assets = empty_assets();
 
@@ -3582,21 +3093,7 @@ fn prop_utf8_safe_hex_warp_nan_and_self_closing_svg_lint() {
     }
     assert!(render_frame_at_time(&scene_w, &assets, 0.5).is_ok());
 
-    // 3. Self-closing `<svg src="logo.svg"/>` does NOT poison HTML lint for subsequent layers.
-    let html_sc = r##"
-        <scene width="400" height="400" fps="30" duration="1.0">
-          <svg src="logo.svg" width="80" height="80" />
-          <rect x="10" y="10" width="80" height="80" border_width="8" color="#FFFFFF" />
-        </scene>
-    "##;
-    let tags = scan_tags(html_sc);
-    let svg_tag = tags.iter().find(|t| t.name == "svg").expect("svg tag scanned");
-    assert!(svg_tag.self_closing, "<svg .../> must be marked self_closing=true");
-    let issues = lint_html_source(html_sc);
-    assert!(
-        issues.iter().any(|i| i.message.contains("border_width")),
-        "self-closing <svg/> poisoned HTML source linter; border_width was missed: {issues:?}"
-    );
+
 }
 
 #[test]

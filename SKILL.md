@@ -1,6 +1,6 @@
 ---
 name: rustren
-description: Render MP4 videos from declarative HTML or JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> draft -> render loop.
+description: Render MP4 videos from declarative JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> draft -> render loop.
 metadata:
   skill_version: "2.3.0"
   rustren_version: "0.7.2"
@@ -10,11 +10,11 @@ metadata:
 
 # rustren — AI Agent Skill
 
-`rustren` turns a text scene file (HTML or JSON) into an MP4 with zero browser/Chromium overhead.
+`rustren` turns a text scene file (JSON) into an MP4 with zero browser/Chromium overhead.
 
 - **References (read only when needed, do NOT read upfront):** [HTML.md](HTML.md) (HTML DSL attributes), [SCHEMA.md](SCHEMA.md) (JSON reference), [schema.json](schema.json) (JSON Schema), [REFERENCE.md](REFERENCE.md) (public 44-asset catalog, `validate` warning fixes, cache-aware authoring, MCP/HTTP API), [examples/](examples/).
-- **Format choice:** Use **HTML** ([HTML.md](HTML.md)) for concise UI cards, explainers, captions, modular rigs, and Lottie scenes. Use **JSON** ([SCHEMA.md](SCHEMA.md)) for 100% feature parity (2.5D world `camera`, `uv_warp`, `relight`, `depth_slot`). For **loops, data charts, grids, or parametric scenes**, write a small Python/TS script using [sdk/python/rustren_sdk.py](sdk/python/rustren_sdk.py) (`SceneBuilder`, `SafeZone`, zero deps) or [sdk/typescript/rustren_sdk.ts](sdk/typescript/rustren_sdk.ts) to emit `scene.json` instead of hand-copying layers.
-- **Project layout:** Keep each video self-contained under `out/<project>/` (easy to `.gitignore` `out/`): `scene.html` (or `scene.json`), `assets/` (SVG/PNG/Lottie/audio), `preview/` (sheets, snapshots, `--draft`), and `out.mp4` (final render). Never scatter temporary files in the repo root.
+- **Format:** Use strict **JSON** ([SCHEMA.md](SCHEMA.md), [schema.json](schema.json)); HTML input has been removed. For **loops, data charts, grids, or parametric scenes**, write a small Python/TS script using [sdk/python/rustren_sdk.py](sdk/python/rustren_sdk.py) (`SceneBuilder`, `SafeZone`, zero deps) or [sdk/typescript/rustren_sdk.ts](sdk/typescript/rustren_sdk.ts) to emit `scene.json` instead of hand-copying layers.
+- **Project layout:** Keep each video self-contained under `out/<project>/` (easy to `.gitignore` `out/`): `scene.json`, `assets/` (SVG/PNG/Lottie/audio), `preview/` (sheets, snapshots, `--draft`), and `out.mp4` (final render). Never scatter temporary files in the repo root.
 
 ## 1. Mandatory 3-Phase Iteration Gate
 
@@ -22,12 +22,12 @@ Never burn time on full renders, polish, or reading huge docs before checking a 
 
 1. **Phase 1 — Style & Layout (no MP4 render, no `grain`):**
    - Start from a working example (`rustren examples --tag basics`) or write a clean scene directly.
-   - Run `rustren gate scene.html --allow-warnings` (fast smoke test) → `rustren snapshot scene.html --t 0.5,3,6 --sheet -o sheet.png`.
-   - Open `sheet.png` to verify pacing and overall style. For beats with diagrams, charts, or dense labels, also inspect a **full-res single-frame snapshot** (`rustren snapshot scene.html --t <sec> -o frame.png`) to catch fine line/text overlaps that contact-sheet thumbnails hide.
+   - Run `rustren gate scene.json --allow-warnings` (fast smoke test) → `rustren snapshot scene.json --t 0.5,3,6 --sheet -o sheet.png`.
+   - Open `sheet.png` to verify pacing and overall style. For beats with diagrams, charts, or dense labels, also inspect a **full-res single-frame snapshot** (`rustren snapshot scene.json --t <sec> -o frame.png`) to catch fine line/text overlaps that contact-sheet thumbnails hide.
 2. **Phase 2 — Motion Draft (`--draft`):**
-   - Run `rustren render scene.html -o preview.mp4 --draft` (480p / ≤12fps / CRF 28 / ultrafast, grain auto-stripped) to check motion and pacing in seconds.
+   - Run `rustren render scene.json -o preview.mp4 --draft` (480p / ≤12fps / CRF 28 / ultrafast, grain auto-stripped) to check motion and pacing in seconds.
 3. **Phase 3 — Final Render (only after approval):**
-   - Run plain `rustren render scene.html -o out.mp4` (web-ready default: CRF 22, `preset=fast`, `+faststart`) or `--final` (`CRF 18`, `preset=medium`) only when requested.
+   - Run plain `rustren render scene.json -o out.mp4` (web-ready default: CRF 22, `preset=fast`, `+faststart`) or `--final` (`CRF 18`, `preset=medium`) only when requested.
    - **`grain` is Phase 3 opt-in only:** Do NOT add `grain` during testing/style preview, and do NOT add `grain` to clean/flat animations that do not need film texture. Never use `grain_mode: "fine"` on >30s videos.
 4. **Anti-Metric-Chasing & Hard Stop:**
    - `gate`, `qa`, and `luma` checks are **smoke tests for fatal defects only** (blank/black frames, frozen frames, schema errors). Passing numeric checks does **NOT** mean the animation looks good.
@@ -37,16 +37,16 @@ Never burn time on full renders, polish, or reading huge docs before checking a 
 
 ```bash
 # Phase 1: Style & Layout (no MP4, no grain)
-rustren gate scene.html --allow-warnings
-rustren snapshot scene.html --t 0.5,3,6 --sheet -o sheet.png
+rustren gate scene.json --allow-warnings
+rustren snapshot scene.json --t 0.5,3,6 --sheet -o sheet.png
 # If geometry/overlap looks off:
-rustren layout scene.html --t 3 --diagnose
+rustren layout scene.json --t 3 --diagnose
 
 # Phase 2: Fast Motion Draft
-rustren render scene.html -o preview.mp4 --draft
+rustren render scene.json -o preview.mp4 --draft
 
 # Phase 3: Final Render + Smoke QA
-rustren render scene.html -o out.mp4
+rustren render scene.json -o out.mp4
 rustren qa out.mp4 --json
 ```
 
@@ -70,7 +70,7 @@ rustren qa out.mp4 --json
 
 > **Update notices:** If MCP (`initialize`, `get_scene_summary`, `validate_scene`, `check_update`) or CLI reports `update_available`, briefly let the user know they can upgrade with `rustren update`. Never self-update without explicit user approval.
 
-## 4. Minimal Scene (HTML)
+## 4. Minimal Scene
 
 Root tag is `<scene>` (not `<html>`). Standard `kebab-case` attributes and inline CSS `style="..."` (auto-stripping `px`) are both supported:
 
@@ -89,7 +89,7 @@ Root tag is `<scene>` (not `<html>`). Standard `kebab-case` attributes and inlin
 
 ## 5. Top DSL Gotchas (Prevent 90% of Errors)
 
-1. **Do not invent fields.** Check [HTML.md](HTML.md) / [SCHEMA.md](SCHEMA.md) or `rustren capabilities` only if `validate` rejects a field.
+1. **Do not invent fields.** Check [SCHEMA.md](SCHEMA.md) or `rustren capabilities` only if `validate` rejects a field.
 2. **Absolute `x`/`y` keyframes:** Keyframes are absolute canvas/container coordinates, not offsets (`84 -> 78`, never `6 -> 0`).
 3. **Flex container children:** Any child inside a `layout="row|column"` container that uses explicit `x`/`y` MUST set `position="absolute"`.
 4. **`line_height` is a multiplier** (e.g., `1.35`), NOT pixels. Text inside a container needs `max-width` (`max_width` in JSON).

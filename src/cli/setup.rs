@@ -12,8 +12,6 @@ pub enum InitTemplate {
     #[default]
     #[value(name = "2d")]
     TwoD,
-    /// Declarative HTML motion scene
-    Html,
 }
 
 #[derive(Debug, Serialize)]
@@ -228,16 +226,6 @@ const STARTER_2D_JSON: &str = r##"{
 }
 "##;
 
-const STARTER_HTML: &str = r##"<scene width="1280" height="720" fps="30" duration="3.0" background="#0B1020">
-  <rect x="140" y="110" width="1000" height="500" radius="24" color="#131C31" border-color="#24324E" border-width="2" />
-  <circle cx="260" cy="360" r="48" color="#F97316">
-    <animate property="scale" from="0.4" to="1.0" start="0.0" end="0.6" easing="ease_out_back" />
-  </circle>
-  <text x="340" y="285" font-size="68" font-weight="bold" color="#F8FAFC">HELLO RUSTREN</text>
-  <text x="340" y="385" font-size="32" color="#94A3B8">Declarative HTML motion scene</text>
-</scene>
-"##;
-
 fn write_scaffold_file(path: &Path, content: &str, force: bool) -> Result<()> {
     if path.exists() && !force {
         bail!(
@@ -256,11 +244,6 @@ pub(crate) fn cmd_init(dir: PathBuf, template: InitTemplate, force: bool) -> Res
         InitTemplate::TwoD => {
             let p = dir.join("scene.json");
             write_scaffold_file(&p, STARTER_2D_JSON, force)?;
-            p
-        }
-        InitTemplate::Html => {
-            let p = dir.join("scene.html");
-            write_scaffold_file(&p, STARTER_HTML, force)?;
             p
         }
     };

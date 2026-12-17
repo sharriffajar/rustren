@@ -21,7 +21,7 @@ Browserless 2.5D video render engine in Rust — built to be **fast** and **pred
 | **AI Agent / MCP** | Claude Code, Cursor, Antigravity (pair with LottieFiles Creator MCP) | `rustren mcp` + [SKILL.md](SKILL.md) |
 | **HTTP Render API** | Serverless / programmatic cloud MP4 & `/snapshot` rendering | `rustren serve` / [`llms.txt`](https://nvm.web.id/rustren/llms.txt) |
 
-> **Pipeline:** `JSON / HTML` → **Compiler (IR)** → **Schema Validate** → **Preview (`snapshot` / `layout`)** → **Renderer** → `MP4`
+> **Pipeline:** `JSON` → **Compiler (IR)** → **Schema Validate** → **Preview (`snapshot` / `layout`)** → **Renderer** → `MP4`
 
 ### 30-Second Zero-Clone Start (No Rust / Cargo Required)
 ```bash
@@ -36,10 +36,10 @@ rustren render my-video/scene.json -o out.mp4
 rustren update                  # self-update prebuilt binary + 3D runtime + skills (no Cargo!)
 ```
 
-`rustren` compiles declarative **JSON** or **HTML** scenes into MP4 videos or PNG frame snapshots without spawning a headless browser, DOM, or Chromium engine. Pre-encode raster frames are deterministic and inspectable at every stage. See [SCHEMA.md](SCHEMA.md) for the full scene reference and [SKILL.md](SKILL.md) for the AI agent playbook.
+`rustren` compiles declarative **JSON** scenes into MP4 videos or PNG frame snapshots without spawning a headless browser, DOM, or Chromium engine. Pre-encode raster frames are deterministic and inspectable at every stage. See [SCHEMA.md](SCHEMA.md) for the full scene reference and [SKILL.md](SKILL.md) for the AI agent playbook.
 
 ## Teaser — Rustren Showreel (60s, 30fps, 16 Scenes)
-**100% Rust, no browser. `JSON / HTML in → MP4 out.`**
+**100% Rust, no browser. `JSON in → MP4 out.`**
 
 - **Source JSON:** [examples/showreel.json](examples/showreel.json) (`93` root layers, `16` scenes including 2.5D spatial cards, isometric bento, card flips, surface shaders, and finale)
 - **Output MP4:** [assets/showreel.mp4](assets/showreel.mp4) (`1280×720 @ 30fps`, `60.0s` / `1,800` frames, `--final` / `--crf 18 --preset medium`)
@@ -135,12 +135,9 @@ rustren diff before.json after.json --structural
 | **Raw `ffmpeg` filter_complex** | Zero browser overhead, but fragile for complex Flexbox layouts, rich typography, 2.5D transforms, and AI-authored iterative editing. |
 
 ### Non-Goals
-`rustren` is a declarative video compiler, not a web browser: HTML input is a **declarative tag subset** that lowers to the same IR as JSON (no JavaScript execution, no external CSS stylesheets, no DOM runtime, and no browser CSS/layout parity).
-
-## Multi-Format Input (JSON & HTML)
-`rustren` compiles both declarative formats to one shared Intermediate Representation (IR) — JSON is the canonical form, and conformance tests guard HTML parity:
+## Input Format (JSON)
+`rustren` compiles one strict declarative JSON scene format to its Intermediate Representation (IR):
 - **JSON (`.json`)**: Compact declarative scene schema for AI generation and programmatic pipelines.
-- **HTML (`.html`, `.htm`)**: Declarative tag subset (`<scene>`, `<container>`, `<rect>`, `<text>`, `<animate>`, `<profiles>`).
 
 ```bash
 # Render from JSON or declarative HTML:
@@ -292,7 +289,7 @@ author → measure → repair loop without shelling out. Available in every buil
 |---|---|
 | `get_scene_summary`, `get_layer_details` | Inspect canvas & full per-layer JSON without mutating disk |
 | `add_layer`, `remove_layer`, `update_layer`, `add_animation`, `update_animation`, `reorder_layers`, `update_canvas`, `patch_scene` | Transactional scene editing (including RFC 6902 JSON Patch); fully validated before atomic write — original scene stays untouched on any error |
-| `validate_scene` | Unified validation pipeline (unknown fields, capabilities, lint, assets, HTML source, optional determinism) |
+| `validate_scene` | Unified validation pipeline (unknown fields, capabilities, lint, assets optional determinism) |
 | `snapshot_scene` | Render `t`/`times` to PNG (or contact `sheet`) and return inline MCP `image/png` content directly for vision inspection |
 | `inspect_layout` | Computed boxes + measured text, optional `diagnose` (instant `<10ms` fast path on static layers) |
 | `diff_scenes` | Visual regression against another scene at `t` |
@@ -342,12 +339,9 @@ even without Python.
 ## Examples
 Browse [examples/](examples) for full scenes you can validate or render directly, including:
 - [examples/showreel.json](examples/showreel.json) — 60-second, 16-scene v1.1 showreel (2.5D perspective, surface shaders, `dynamic` typewriter & timecode, `skew_x`, `anchor`, `stagger_secs`)
-- [examples/showreel.html](examples/showreel.html) — declarative HTML showreel scene
-- [examples/cuboid_carousel.html](examples/cuboid_carousel.html) — 200-frame 1080p declarative HTML card carousel
 
 ## Documentation & Testing
 - Full schema reference: [SCHEMA.md](SCHEMA.md) & [schema.json](schema.json)
-- HTML DSL attribute reference: [HTML.md](HTML.md)
 - AI agent skill (workflow, rules): [SKILL.md](SKILL.md) & [REFERENCE.md](REFERENCE.md)
 - Run unit & conformance tests:
 ```bash

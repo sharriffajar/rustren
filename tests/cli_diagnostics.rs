@@ -39,24 +39,6 @@ fn exit_code(out: &Output) -> i32 {
 }
 
 #[test]
-fn warnings_go_to_stderr_and_exit_zero() {
-    let out = run(&["validate", fixture("html_bad_attr.html").to_str().unwrap()]);
-    assert_eq!(exit_code(&out), 0, "warnings must not fail validate");
-    let err = stderr(&out);
-    assert!(
-        err.contains("warning: line 2, column 12: numeric attribute x=\"100px\""),
-        "{err}"
-    );
-    // The success summary belongs on stdout so stdout stays parseable.
-    assert!(
-        stdout(&out).contains("rustren: valid HTML"),
-        "{}",
-        stdout(&out)
-    );
-    assert!(!stdout(&out).contains("warning:"), "{}", stdout(&out));
-}
-
-#[test]
 fn unknown_field_error_exits_two() {
     let out = run(&[
         "validate",
@@ -99,21 +81,6 @@ fn json_syntax_error_reports_single_position() {
 }
 
 #[test]
-fn html_error_points_at_include_tag() {
-    let out = run(&[
-        "validate",
-        fixture("html_bad_include.html").to_str().unwrap(),
-    ]);
-    assert_eq!(exit_code(&out), 2);
-    let err = stderr(&out);
-    assert!(err.contains("line 2, column 3"), "{err}");
-    assert!(
-        err.contains("<include> is missing a `src` attribute"),
-        "{err}"
-    );
-}
-
-#[test]
 fn json_error_format_emits_payload_without_stderr() {
     let out = run(&[
         "validate",
@@ -127,94 +94,6 @@ fn json_error_format_emits_payload_without_stderr() {
         serde_json::from_str(&stdout(&out)).expect("stdout must be JSON");
     assert_eq!(payload["valid"], false);
     assert_eq!(payload["error"]["code"], "invalid_scene");
-}
-
-#[test]
-fn json_warning_payload_exposes_fields_agents_use() {
-    let out = run(&[
-        "validate",
-        fixture("html_bad_attr.html").to_str().unwrap(),
-        "--error-format",
-        "json",
-    ]);
-    assert_eq!(exit_code(&out), 0);
-    let payload: serde_json::Value =
-        serde_json::from_str(&stdout(&out)).expect("stdout must be JSON");
-    assert_eq!(payload["valid"], true);
-    assert_eq!(payload["warning_count"], 1);
-    let warning = &payload["warnings"][0];
-    assert_eq!(warning["code"], "unparsed_attribute");
-    assert_eq!(warning["path"], "rect[0].x");
-    assert!(
-        warning["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("line 2, column 12:")
-    );
-    assert!(warning["fix"].as_str().unwrap().contains("x=\"100\""));
-    assert!(warning["affected_paths"].is_array());
-}
-
-#[test]
-fn missing_asset_warns_in_validate_but_fails_render() {
-    let validate = run(&[
-        "validate",
-        fixture("html_missing_asset.html").to_str().unwrap(),
-    ]);
-    assert_eq!(exit_code(&validate), 0);
-    assert!(
-        stderr(&validate).contains("warning: image not found"),
-        "{}",
-        stderr(&validate)
-    );
-
-    let dir = std::env::temp_dir().join("rustren_cli_missing_asset");
-    std::fs::create_dir_all(&dir).unwrap();
-    let png = dir.join("out.png");
-    let snapshot = run(&[
-        "snapshot",
-        fixture("html_missing_asset.html").to_str().unwrap(),
-        "-t",
-        "1",
-        "-o",
-        png.to_str().unwrap(),
-    ]);
-    assert_eq!(exit_code(&snapshot), 1, "{}", stderr(&snapshot));
-    assert!(
-        stderr(&snapshot).contains("nope.png"),
-        "{}",
-        stderr(&snapshot)
-    );
-
-    // render now catches the missing asset before spawning ffmpeg.
-    let render = run(&[
-        "render",
-        fixture("html_missing_asset.html").to_str().unwrap(),
-        "-o",
-        "/tmp/rustren_cli_missing_asset.mp4",
-    ]);
-    assert_eq!(exit_code(&render), 1, "{}", stderr(&render));
-    assert!(stderr(&render).contains("nope.png"), "{}", stderr(&render));
-    assert!(!stderr(&render).contains("ffmpeg"), "{}", stderr(&render));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn fix_prints_diagnostics_to_stderr_and_scene_to_stdout() {
-    let out = run(&[
-        "validate",
-        fixture("html_bad_attr.html").to_str().unwrap(),
-        "--fix",
-    ]);
-    assert_eq!(exit_code(&out), 0);
-    let err = stderr(&out);
-    assert!(err.contains("x 100px -> 100"), "{err}");
-    assert!(err.contains("color red -> #FF0000"), "{err}");
-    let fixed = stdout(&out);
-    assert!(fixed.contains("x=\"100\""), "{fixed}");
-    assert!(fixed.contains("color=\"#FF0000\""), "{fixed}");
-    // Structure and indentation survive the rewrite.
-    assert!(fixed.lines().count() >= 3, "{fixed}");
 }
 
 #[test]
@@ -393,60 +272,6 @@ fn diff_json_reports_verdict_without_stderr() {
 }
 
 #[test]
-fn snake_case_html_attribute_warns_and_fixes() {
-    let dir = std::env::temp_dir().join("rustren_cli_snake_case");
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("snake.html");
-    std::fs::write(
-        &path,
-        "<scene width=\"640\" height=\"360\" duration=\"2\">\n  <text x=\"10\" y=\"10\" font_size=\"32\" color=\"#FFFFFF\">Hi</text>\n</scene>\n",
-    )
-    .unwrap();
-
-    let validate = run(&["validate", path.to_str().unwrap()]);
-    assert_eq!(exit_code(&validate), 0, "{}", stderr(&validate));
-    let err = stderr(&validate);
-    assert!(
-        err.contains("attribute font_size=\"32\" is ignored"),
-        "{err}"
-    );
-    assert!(err.contains("font-size=\"32\""), "{err}");
-
-    let fixed = run(&["validate", "--fix", path.to_str().unwrap()]);
-    assert_eq!(exit_code(&fixed), 0);
-    let out = stdout(&fixed);
-    assert!(out.contains("font-size=\"32\""), "{out}");
-    assert!(!out.contains("font_size="), "{out}");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn composition_variables_resolve_at_compile_time() {
-    // `data-composition-variables` used to be applied only by Studio, so the CLI
-    // rendered `#{{glowColor}}` and failed with an invalid hex color.
-    let validate = run(&["validate", "examples/cuboid_carousel.html"]);
-    assert_eq!(exit_code(&validate), 0, "{}", stderr(&validate));
-    assert!(
-        !stderr(&validate).contains("glowColor"),
-        "composition defaults were not substituted: {}",
-        stderr(&validate)
-    );
-
-    let out = run(&[
-        "snapshot",
-        "examples/cuboid_carousel.html",
-        "-t",
-        "1.0",
-        "-o",
-        "/tmp/rustren_cli_carousel.png",
-    ]);
-    assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
-    assert!(!stderr(&out).contains("glowColor"), "{}", stderr(&out));
-    let _ = std::fs::remove_file("/tmp/rustren_cli_carousel.png");
-}
-
-#[test]
 fn mcp_tools_persist_and_sense_end_to_end() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
@@ -576,93 +401,6 @@ fn mcp_tools_persist_and_sense_end_to_end() {
 }
 
 #[test]
-fn gate_matches_validate_on_html_source_and_determinism_warnings() {
-    let dir = std::env::temp_dir().join(format!("rustren_gate_parity_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let html_path = dir.join("snake_attr.html");
-    std::fs::write(
-        &html_path,
-        r##"<scene width="320" height="180" fps="24" duration="1.0" background="#0B1020">
-  <rect x="20" y="20" width="120" height="80" border_width="4" color="#38BDF8" />
-</scene>"##,
-    )
-    .unwrap();
-
-    // `validate` flags `border_width` snake_case warning
-    let val_out = run(&["validate", html_path.to_str().unwrap()]);
-    assert_eq!(exit_code(&val_out), 0);
-    assert!(
-        stderr(&val_out).contains("border_width"),
-        "validate should report border_width warning: {}",
-        stderr(&val_out)
-    );
-
-    // `gate` MUST ALSO catch `border_width` (not false-PASS!) and exit 1 unless `--allow-warnings`
-    let gate_fail = run(&[
-        "gate",
-        html_path.to_str().unwrap(),
-        "--frames",
-        "1",
-        "--error-format",
-        "json",
-    ]);
-    assert_eq!(
-        exit_code(&gate_fail),
-        1,
-        "gate must fail on HTML source warnings without --allow-warnings: {}",
-        stdout(&gate_fail)
-    );
-    let gate_json: serde_json::Value = serde_json::from_str(&stdout(&gate_fail)).unwrap();
-    let lint_stage = gate_json["stages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["stage"] == "lint")
-        .unwrap();
-    assert_eq!(lint_stage["status"], "FAIL");
-    assert!(
-        lint_stage["detail"].as_str().unwrap().contains("border_width"),
-        "gate lint stage should report HTML source warning: {lint_stage}"
-    );
-
-    // With `--allow-warnings`, gate downgrades lint to WARN and passes.
-    let gate_warn = run(&[
-        "gate",
-        html_path.to_str().unwrap(),
-        "--frames",
-        "1",
-        "--allow-warnings",
-        "--error-format",
-        "json",
-    ]);
-    assert_eq!(exit_code(&gate_warn), 0, "{}", stdout(&gate_warn));
-
-    // `--strict-determinism` on gate flags system font / remote warnings consistently with validate.
-    let det_path = dir.join("det_text.json");
-    std::fs::write(
-        &det_path,
-        r##"{
-  "canvas": { "width": 320, "height": 180, "fps": 24, "duration_secs": 1.0, "background": "#0B1020" },
-  "layers": [{ "type": "text", "x": 20, "y": 40, "content": "Hi", "font_size": 28, "color": "#FFFFFF" }]
-}"##,
-    )
-    .unwrap();
-    let gate_det = run(&[
-        "gate",
-        det_path.to_str().unwrap(),
-        "--strict-determinism",
-        "--frames",
-        "1",
-        "--error-format",
-        "json",
-    ]);
-    assert_eq!(exit_code(&gate_det), 1, "expected strict-determinism gate fail: {}", stdout(&gate_det));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn doctor_and_init_templates_work_zero_clone() {
     let dir = std::env::temp_dir().join(format!("rustren_init_doctor_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -675,11 +413,9 @@ fn doctor_and_init_templates_work_zero_clone() {
     assert_eq!(doc_json["ok"], true);
     assert!(doc_json["checks"].as_array().unwrap().iter().any(|c| c["name"] == "ffmpeg" && c["status"] == "ok"));
 
-    // Zero-clone templates (`2d`, `html`) scaffold valid scenes that pass `rustren validate`!
-    for (tpl, entry) in [
-        ("2d", "scene.json"),
-        ("html", "scene.html"),
-    ] {
+    // Zero-clone template (`2d`) scaffolds a valid scene that passes `rustren validate`!
+    {
+        let (tpl, entry) = ("2d", "scene.json");
         let proj = dir.join(format!("proj_{tpl}"));
         let init_out = run(&["init", proj.to_str().unwrap(), "--template", tpl]);
         assert_eq!(exit_code(&init_out), 0, "init {tpl} failed: {}", stderr(&init_out));

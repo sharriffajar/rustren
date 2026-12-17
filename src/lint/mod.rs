@@ -84,15 +84,11 @@ pub fn validate_scene_file(
     }
     crate::capabilities::validate_scene_capabilities(scene)?;
     let format = compiler.format_name();
-    let html_raw = (format == "html")
-        .then(|| std::fs::read_to_string(input))
-        .transpose()?;
     let warnings = collect_scene_warnings(
         scene,
         strict_determinism,
         check_assets,
         input.parent(),
-        html_raw.as_deref(),
     );
     Ok(SceneValidationReport {
         scene: scene.clone(),
@@ -107,7 +103,6 @@ pub fn collect_scene_warnings(
     strict_determinism: bool,
     check_assets: bool,
     base_dir: Option<&Path>,
-    html_source: Option<&str>,
 ) -> Vec<LintWarning> {
     let mut out = collect_lint_warnings_structured(scene);
     if strict_determinism {
@@ -115,13 +110,6 @@ pub fn collect_scene_warnings(
     }
     if check_assets {
         out.extend(check_local_assets(scene, base_dir));
-    }
-    if let Some(raw) = html_source {
-        out.extend(
-            crate::source_map::lint_html_source(raw)
-                .into_iter()
-                .map(|i| LintWarning::new(i.code, i.path, i.message, i.fix)),
-        );
     }
     out
 }

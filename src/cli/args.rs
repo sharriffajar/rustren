@@ -285,7 +285,7 @@ pub(crate) enum Commands {
     },
     /// One-command gate: validate, lint, capability check and frame probes, plus optional video QA
     Gate {
-        /// Scene JSON/HTML file to check
+        /// Scene JSON file to check
         input: PathBuf,
         /// Downgrade lint warnings from FAIL to WARN
         #[arg(long, default_value_t = false)]
@@ -312,7 +312,7 @@ pub(crate) enum Commands {
     /// Launch browser-based live studio UI with interactive timeline, scrubber and preview
     #[cfg(feature = "server")]
     Studio {
-        /// Optional path to scene file (JSON or HTML) to open in studio
+        /// Optional path to scene JSON file to open in studio
         input: Option<PathBuf>,
         /// Listen host
         #[arg(long, default_value = "127.0.0.1")]
@@ -327,7 +327,7 @@ pub(crate) enum Commands {
     /// Alias for Studio: preview a scene file in browser with live scrubber
     #[cfg(feature = "server")]
     Preview {
-        /// Path to scene file (JSON or HTML) to preview
+        /// Path to scene JSON file to preview
         input: PathBuf,
         /// Listen host
         #[arg(long, default_value = "127.0.0.1")]
@@ -378,7 +378,7 @@ pub(crate) enum Commands {
         /// Target directory to create (defaults to current directory)
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// Starter template (`2d` or `html`)
+        /// Starter template (`2d`)
         #[arg(long, value_enum, default_value_t = super::setup::InitTemplate::TwoD)]
         template: super::setup::InitTemplate,
         /// Overwrite existing files in the target directory

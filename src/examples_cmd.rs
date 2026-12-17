@@ -21,73 +21,11 @@ pub struct Example {
 }
 
 pub const EXAMPLES: &[Example] = &[
-    Example {
-        name: "minimal-html",
-        description: "Smallest valid HTML scene: one rect, one text layer, nothing else.",
-        format: "html",
-        tags: &["basics", "text"],
-        source: r##"<scene width="1280" height="720" fps="30" duration="3.0" background="#0F172A">
-  <rect x="0" y="0" width="1280" height="720" color="#0F172A" />
-  <text x="120" y="300" text="Hello from rustren" font-size="64" font-weight="bold" color="#FFFFFF" />
-</scene>
-"##,
-    },
-    Example {
-        name: "container-flex",
-        description: "Container with column flex layout, padding, gap and wrapping text.",
-        format: "html",
-        tags: &["layout", "container", "text"],
-        source: r##"<scene width="1280" height="720" fps="30" duration="4.0" background="#0B1220">
-  <container x="200" y="240" width="880" height="240" layout="column"
-             padding="24" gap="12" radius="16" background="#1E293B">
-    <text font-size="40" font-weight="bold" color="#FFFFFF" max-width="832">Container layout</text>
-    <text font-size="20" color="#94A3B8" max-width="832">Children stack with gap and padding. Text needs max-width to wrap correctly.</text>
-  </container>
-</scene>
-"##,
-    },
-    Example {
-        name: "animate-fade",
-        description: "Layer-scoped animation: fade and slide in, then hold.",
-        format: "html",
-        tags: &["animation", "timeline"],
-        source: r##"<scene width="1280" height="720" fps="30" duration="3.0" background="#0F172A">
-  <rect x="0" y="0" width="1280" height="720" color="#0F172A" />
-  <text x="120" y="320" text="Animated title" font-size="72" font-weight="bold" color="#FFFFFF">
-    <animate property="opacity" from="0" to="1" start="0.2" end="1.0" easing="ease_out" />
-    <animate property="y" from="360" to="320" start="0.2" end="1.0" easing="ease_out" />
-  </text>
-</scene>
-"##,
-    },
-    Example {
-        name: "effects-particles",
-        description: "Deterministic particle burst plus grain, vignette and halftone on a card.",
-        format: "html",
-        tags: &["effects", "particles", "grain"],
-        source: r##"<scene width="1280" height="720" fps="30" duration="4.0" background="#070A12">
-  <rect x="0" y="0" width="1280" height="720" gradient="linear-gradient(180deg, #070a12 0%, #0f172a 60%, #070a12 100%)" vignette="0.4" />
-  <rect x="340" y="220" width="600" height="280" radius="18" color="#1E293B" grain="0.12" halftone="5" />
-  <particles x="260" y="180" width="760" height="360" count="60" seed="2026" shape="confetti"
-             speed="2.1" gravity="160" spread="150" angle="-90" size="13" start="0.6" />
-</scene>
-"##,
-    },
-    Example {
-        name: "vertical-captions",
-        description: "9:16 safe layout with a caption pill and a lower third.",
-        format: "html",
-        tags: &["9:16", "captions", "text"],
-        source: r##"<scene width="1080" height="1920" fps="30" duration="5.0" background="#0B0F19">
-  <rect x="0" y="0" width="1080" height="1920" color="#0B0F19" />
-  <container x="90" y="1360" width="900" layout="column" gap="10"
-             padding="28" radius="20" background="#111827" opacity="0.92">
-    <text font-size="34" font-weight="bold" color="#38BDF8" max-width="844">Speaker name</text>
-    <text font-size="46" color="#FFFFFF" max-width="844">Caption line that stays inside the safe area.</text>
-  </container>
-</scene>
-"##,
-    },
+
+
+
+
+
     Example {
         name: "minimal-json",
         description: "The same idea in JSON-schema form: canvas plus rect and text layers.",
@@ -149,17 +87,12 @@ mod tests {
     #[test]
     fn every_example_compiles_and_validates() {
         for example in EXAMPLES {
-            let scene = match example.format {
-                "html" => crate::compilers::html::parse_html_scene(example.source)
-                    .unwrap_or_else(|e| panic!("{} does not compile: {e:#}", example.name)),
-                "json" => crate::compilers::json::parse_json_scene_with_base(
-                    example.source,
-                    None,
-                    std::path::Path::new("example.json"),
-                )
-                .unwrap_or_else(|e| panic!("{} does not compile: {e:#}", example.name)),
-                other => panic!("{} has unknown format {other}", example.name),
-            };
+            let scene = crate::compilers::json::parse_json_scene_with_base(
+                example.source,
+                None,
+                std::path::Path::new("example.json"),
+            )
+            .unwrap_or_else(|e| panic!("{} does not compile: {e:#}", example.name));
             crate::capabilities::validate_scene_capabilities(&scene)
                 .unwrap_or_else(|e| panic!("{} fails capabilities: {e:#}", example.name));
             assert!(!scene.layers.is_empty(), "{} has no layers", example.name);

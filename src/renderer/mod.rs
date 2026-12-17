@@ -44,8 +44,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tiny_skia::{Color, FilterQuality, Pixmap, PixmapPaint, Transform};
 
-#[cfg(test)]
-use self::cache::GLOBAL_BLUR_CACHE;
 use self::cache::{
     FRAME_DEDUP_HITS, FRAME_DEDUP_MISSES, GLOBAL_FRAME_DEDUP_CACHE, MAX_FRAME_DEDUP_CACHE_ENTRIES,
     ScratchPixmap, take_pooled_pixmap, take_pooled_yuv_buffer, take_scratch_rgba,

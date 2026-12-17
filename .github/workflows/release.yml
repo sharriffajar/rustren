@@ -130,7 +130,7 @@ jobs:
         run: |
           mkdir -p runtime-stage
           cp -r skills runtime-stage/skills
-          cp SKILL.md REFERENCE.md HTML.md runtime-stage/
+          cp SKILL.md REFERENCE.md runtime-stage/
           tar -czf release-assets/rustren-runtime.tar.gz -C runtime-stage .
 
       - name: Generate SHA256SUMS.txt

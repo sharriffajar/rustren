@@ -125,37 +125,17 @@ fn parse_scene_from_str(
     name_or_path: &str,
     vars: Option<&Map<String, Value>>,
 ) -> Result<(Scene, String, Vec<Value>, Value)> {
-    let detected_vars: Vec<Value> = scraper::Html::parse_document(raw_content)
-        .select(&scraper::Selector::parse("html[data-composition-variables]").unwrap())
-        .next()
-        .and_then(|el| el.value().attr("data-composition-variables"))
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_default();
-
-    let mut sub_vars = HashMap::new();
-    for dv in &detected_vars {
-        if let (Some(id), Some(def)) = (dv.get("id").and_then(|v| v.as_str()), dv.get("default")) {
-            let val = vars.and_then(|m| m.get(id)).unwrap_or(def);
-            sub_vars.insert(id.to_string(), compilers::json_scalar_to_string(val));
-        }
-    }
-    if let Some(v_map) = vars {
+    let detected_vars: Vec<Value> = Vec::new();
+    let content = if let Some(v_map) = vars {
+        let mut sub_vars = HashMap::new();
         for (k, val) in v_map {
             sub_vars.insert(k.clone(), compilers::json_scalar_to_string(val));
         }
-    }
-    let content = if sub_vars.is_empty() {
+        compilers::substitute_variables(raw_content, &sub_vars)
+    } else {
         raw_content.to_string()
-    } else {
-        compilers::html::substitute_variables(raw_content, &sub_vars)
     };
-
-    let is_html = name_or_path.ends_with(".html") || name_or_path.ends_with(".htm");
-    let scene = if is_html {
-        compilers::html::parse_html_scene(&content)?
-    } else {
-        serde_json::from_str::<Scene>(&content)?
-    };
+    let scene: Scene = serde_json::from_str(&content)?;
     let scene_val = json!({
         "canvas": {
             "width": scene.canvas.width,

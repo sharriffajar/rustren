@@ -67,19 +67,13 @@ pub(crate) fn cmd_validate(
     require_input(&input, &error_format);
 
     if do_fix {
-        let compiler = match compilers::detect(&input) {
-            Ok(c) => c,
-            Err(e) => fail(&error_format, "unsupported_format", &format!("{e:#}"), 2),
-        };
+        if let Err(e) = compilers::detect(&input) {
+            fail(&error_format, "unsupported_format", &format!("{e:#}"), 2);
+        }
         let raw = fs::read_to_string(&input)
             .with_context(|| format!("Failed to read input: {}", input.display()))?;
-        let (fixed, applied) = if compiler.format_name() == "html" {
-            fix::fix_html_str(&raw)
-        } else {
-            let Some(res) = fix::fix_json_str(&raw) else {
-                fail(&error_format, "invalid_scene", "cannot --fix: input is not valid JSON", 2);
-            };
-            res
+        let Some((fixed, applied)) = fix::fix_json_str(&raw) else {
+            fail(&error_format, "invalid_scene", "cannot --fix: input is not valid JSON", 2);
         };
         if in_place {
             fs::write(&input, &fixed)
@@ -111,18 +105,11 @@ pub(crate) fn cmd_validate(
         check_json_unknown_fields(&input, &error_format);
     }
     let (scene, format) = compile_and_validate(&input, composition.as_deref(), &error_format);
-    let html_raw = (format == "html")
-        .then(|| {
-            fs::read_to_string(&input)
-                .with_context(|| format!("Failed to read input: {}", input.display()))
-        })
-        .transpose()?;
     let mut warnings = lint::collect_scene_warnings(
         &scene,
         strict_determinism,
         check_assets,
         input.parent(),
-        html_raw.as_deref(),
     );
     let scene3d_audits = crate::scene3d::validate::validate_scene3d_layers(&scene, input.parent());
     for audit in &scene3d_audits {
@@ -208,13 +195,7 @@ pub(crate) fn cmd_gate(
     require_input(&input, &error_format);
     check_json_unknown_fields(&input, &error_format);
     let started = Instant::now();
-    let (scene, format) = compile_and_validate(&input, composition.as_deref(), &error_format);
-    let html_raw = (format == "html")
-        .then(|| {
-            fs::read_to_string(&input)
-                .with_context(|| format!("Failed to read input: {}", input.display()))
-        })
-        .transpose()?;
+    let (scene, _format) = compile_and_validate(&input, composition.as_deref(), &error_format);
 
     let mut stages = vec![GateStage::new(
         "schema",
@@ -230,7 +211,6 @@ pub(crate) fn cmd_gate(
         strict_determinism,
         true,
         input.parent(),
-        html_raw.as_deref(),
     )
     .into_iter()
     .map(|w| w.to_text())

@@ -55,10 +55,10 @@ if [ "${RUSTREN_NO_SKILLS:-0}" != "1" ]; then
   RAW_BASE="https://raw.githubusercontent.com/${REPO}/main"
   SKILL_URL="${RAW_BASE}/SKILL.md"
   if mkdir -p "$SKILL_DIR" 2>/dev/null && curl -fsSL "$SKILL_URL" -o "${SKILL_DIR}/SKILL.md" 2>/dev/null; then
-    for DOC in REFERENCE.md HTML.md; do
+    for DOC in REFERENCE.md; do
       curl -fsSL "${RAW_BASE}/${DOC}" -o "${SKILL_DIR}/${DOC}" 2>/dev/null || true
     done
-    echo "Installed agent skill to ${SKILL_DIR}/SKILL.md (+ REFERENCE.md, HTML.md)"
+    echo "Installed agent skill to ${SKILL_DIR}/SKILL.md (+ REFERENCE.md)"
 
     MANIFEST_FILE="${TMP_DIR}/skills-manifest.json"
     GENRES=""

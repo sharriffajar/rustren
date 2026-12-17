@@ -11,7 +11,7 @@ Fetch `https://nvm.web.id/rustren/studio/assets/catalog/catalog.json` to discove
 - **20 CC0 1.0 Audio Assets** (`16 SFX + 4 Music Beds`, MP3) — add to `audio[]` synced to transition timestamps for instant broadcast polish.
 
 ### Modular Rig Kit & Curated Lottie Authoring Rules
-- **Modular Rigs (`include` components + `Container`)**: Avoid stuffing an entire character or diagram into one static `<svg>`. Split moving parts (head, eyes, arms, wave nodes) into nested unclipped `<container>`s with `pivot_x`/`pivot_y` and `expr` (`sin`/`cos`) — unclipped containers propagate `parent_transform` directly without clipping or bilinear blur. JSON components use `{"type": "include", "src": "part.json"}` (optional `vars`); HTML uses `<include src="part.html">`. See reusable templates in `examples/components/rig_*.html`.
+- **Modular Rigs (`include` components + `Container`)**: Avoid stuffing an entire character or diagram into one static `<svg>`. Split moving parts (head, eyes, arms, wave nodes) into nested unclipped `<container>`s with `pivot_x`/`pivot_y` and `expr` (`sin`/`cos`) — unclipped containers propagate `parent_transform` directly without clipping or bilinear blur. JSON components use `{"type": "include", "src": "part.json"}` (optional `vars`); HTML uses `<include src="part.html">`.
 - **Curated Lottie Policy (Read-Only)**: Never hand-author or edit raw Bodymovin Lottie JSON. Reference curated `.json` assets (or export via **LottieFiles Creator MCP** `https://creator.mcp.lottiefiles.com/mcp`) and customize them via `progress` (animatable `0.0..1.0` to scrub/sync to beats) and `color_overrides` (`{ "sid_or_nm_or_#rrggbb": "#38BDF8" }`).
 - **Radial Gradients & Series Transitions**: Use `radial-gradient(circle at X% Y%, ...)` (or `cx`/`cy`/`fx`/`fy`/`r`) on `Rect`/`Container`, and `<container timeline="series" transition="fade|pan-up|pan-left|iris" transition-duration="0.6">` for one-line inter-scene transitions.
 
@@ -64,18 +64,16 @@ Copyright: only animate images the user owns or is licensed to use. Ask the user
 
 - Sequence scenes with a parent `container timeline="series"` and give each child a `duration`; no manual start math.
 - Reuse components with `include` (supports `{{var}}` and `{{var|default}}`, max depth 8):
-  - HTML: `<include src="card.html" bg="#1E293B" label="Metric A" />`
   - JSON: `{ "type": "include", "src": "card.json", "vars": { "bg": "#1E293B", "label": "Metric A" } }`
 - Particles & experimental 3D:
   - `scene3d` is the native Jolteon CPU 3D layer (zero external renderer deps; works on Android/Termux/CI without Vulkan): `{"type":"scene3d","src":"model.glb","x":0,"y":0,"width":1280,"height":720,"transparent":true,"engine":"fast","spp":16,"tonemap":"agx_punchy","env":"studio_3point","camera_az":32,"camera_el":22,"camera_fill":0.72,"strict":true}`. glTF TRS animations are evaluated per timestamp; `rustren validate --strict` reports Jolteon `--strict` oracle telemetry.
 - **`echo` trail effect**: adds motion smear echoes behind animated layers:
-  - HTML: `echo-count="4" echo-step="0.1" echo-decay="0.5" echo-colors="#22D3EE,#818CF8"`
   - JSON: `"echo": { "count": 4, "step_sec": 0.1, "decay": 0.5, "tint_colors": ["#22D3EE", "#818CF8"] }`
 - **Per-side margins/padding/gaps**: use `margin_top`, `margin_right`, `margin_bottom`, `margin_left` on layers; `padding_top`, `padding_right`, `padding_bottom`, `padding_left`, `row_gap`, `column_gap`, `flex_wrap` on containers.
 - **Extra blend modes**: `blend_mode` supports `color_dodge`, `color_burn`, `hard_light`, `soft_light`, `exclusion` (plus `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `difference`).
 - Staggered lists: `stagger` (HTML) / `stagger_secs` (JSON) on the container.
 - Rich text: `spans` with per-span color, `letter_spacing`, color emoji, typewriter and glow effects.
-- See surviving examples in [examples/](examples/) (`showreel.json`, `showreel.html`, `cuboid_carousel.html`, `components/`).
+
 
 ## 9. Debugging playbook
 
@@ -95,7 +93,7 @@ Copyright: only animate images the user owns or is licensed to use. Ask the user
 How to verify it worked:
 
 ```bash
-rustren render scene.html -o out.mp4 --profile
+rustren render scene.json -o out.mp4 --profile
 ```
 
 `--profile` prints hit/miss counts per cache and the slowest root layers (cumulative CPU time). Typical reading:
@@ -137,7 +135,7 @@ rustren validate scene.json --error-format json
 # Auto-fix safe authoring mistakes (px units, named colors, position->anchor)
 rustren validate scene.json --fix            # print fixed JSON to stdout
 rustren validate scene.json --fix --in-place # rewrite the file
-rustren validate scene.html --fix --in-place # same for HTML scenes (attributes only)
+rustren validate scene.json --fix --in-place
 
 # JSON-scope unknown fields fail with exit code 2 (and an {valid:false,error:{...}} payload)
 # render/snapshot/layout and pixel `diff` enforce the same unknown-field gate, so a green
