@@ -527,7 +527,7 @@ fn mcp_tools_persist_and_sense_end_to_end() {
     assert_eq!(responses.len(), requests.len(), "{responses:#?}");
 
     let tools = responses[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 19);
     for idx in [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15] {
         assert!(responses[idx].get("error").is_none(), "req[{idx}] failed: {:?}", responses[idx]);
     }
@@ -689,11 +689,10 @@ fn doctor_and_init_templates_work_zero_clone() {
     assert_eq!(doc_json["ok"], true);
     assert!(doc_json["checks"].as_array().unwrap().iter().any(|c| c["name"] == "ffmpeg" && c["status"] == "ok"));
 
-    // All 3 zero-clone templates (`2d`, `html`, `three`) scaffold valid scenes that pass `rustren validate`!
+    // Zero-clone templates (`2d`, `html`) scaffold valid scenes that pass `rustren validate`!
     for (tpl, entry) in [
         ("2d", "scene.json"),
         ("html", "scene.html"),
-        ("three", "scene.json"),
     ] {
         let proj = dir.join(format!("proj_{tpl}"));
         let init_out = run(&["init", proj.to_str().unwrap(), "--template", tpl]);

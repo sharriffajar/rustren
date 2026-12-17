@@ -399,37 +399,6 @@ impl Drop for AssetStore {
 }
 
 impl AssetStore {
-    /// Look up a `<three>` pre-rendered video asset, handling both root layers and
-    /// `<three>` layers nested inside `local`/`series` containers where `scene_duration`
-    /// is narrowed to the container's local duration while the asset was stored against
-    /// `canvas.duration_secs`.
-    pub fn get_three_video(
-        &self,
-        src: &str,
-        layer: &Layer,
-        scene_duration: f32,
-        width: Option<f32>,
-        height: Option<f32>,
-        alpha: bool,
-    ) -> Option<&VideoAsset> {
-        let key = three_video_store_key(src, layer, scene_duration, width, height, alpha);
-        if let Some(v) = self.videos.get(&key) {
-            return Some(v);
-        }
-        let w_tag = width
-            .map(|v| format!("{}", ((v.round().max(16.0) as u32 + 1) & !1).max(2)))
-            .unwrap_or_else(|| "auto".to_string());
-        let h_tag = height
-            .map(|v| format!("{}", ((v.round().max(16.0) as u32 + 1) & !1).max(2)))
-            .unwrap_or_else(|| "auto".to_string());
-        let prefix = format!("three://{src}#w={w_tag}&h={h_tag}&dur=");
-        let suffix = format!("&alpha={}", u8::from(alpha));
-        self.videos
-            .iter()
-            .find(|(k, _)| k.starts_with(&prefix) && k.ends_with(&suffix))
-            .map(|(_, v)| v)
-            .or_else(|| self.videos.get(src))
-    }
 
     /// Shot-windowed memory eviction: drops decoded `RgbaImage` assets whose
     /// latest active `end_sec` across the entire scene has already passed
@@ -633,14 +602,12 @@ impl AssetStore {
     }
 
     /// Load assets for layout inspection (`layout` / MCP `inspect_layout`).
-    /// Skips pre-rendering `<three>` stages to full video (verifying the HTML file
-    /// exists instead) so layout checks on 3D scenes complete in milliseconds.
     pub fn load_for_layout_with_base(
         scene: &Scene,
         cache_dir: &Path,
         base_dir: Option<&Path>,
     ) -> Result<Self> {
-        Self::load_for_scene_impl(scene, cache_dir, base_dir, None, true)
+        Self::load_for_scene_with_budget(scene, cache_dir, base_dir, None)
     }
 
     /// Load every asset referenced by `scene` with an optional per-video frame cache byte budget.
@@ -650,7 +617,7 @@ impl AssetStore {
         base_dir: Option<&Path>,
         max_video_cache_bytes: Option<usize>,
     ) -> Result<Self> {
-        Self::load_for_scene_impl(scene, cache_dir, base_dir, max_video_cache_bytes, false)
+        Self::load_for_scene_impl(scene, cache_dir, base_dir, max_video_cache_bytes)
     }
 
     fn load_for_scene_impl(
@@ -658,7 +625,6 @@ impl AssetStore {
         cache_dir: &Path,
         base_dir: Option<&Path>,
         max_video_cache_bytes: Option<usize>,
-        skip_three_render: bool,
     ) -> Result<Self> {
         let video_cache_bytes = resolve_video_cache_bytes(max_video_cache_bytes);
         fs::create_dir_all(cache_dir).context("Failed to create asset cache directory")?;
@@ -683,7 +649,6 @@ impl AssetStore {
             cache_dir,
             base_dir,
             video_cache_bytes,
-            skip_three_render,
             &mut images,
             &mut svgs,
             &mut lotties,
@@ -810,7 +775,6 @@ fn collect_layer_assets(
     cache_dir: &Path,
     base_dir: Option<&Path>,
     video_cache_bytes: usize,
-    skip_three_render: bool,
     images: &mut HashMap<String, image::RgbaImage>,
     svgs: &mut HashMap<String, Vec<u8>>,
     lotties: &mut HashMap<String, serde_json::Value>,
@@ -826,7 +790,6 @@ fn collect_layer_assets(
                 cache_dir,
                 base_dir,
                 video_cache_bytes,
-                skip_three_render,
                 images,
                 svgs,
                 lotties,
@@ -886,48 +849,6 @@ fn collect_layer_assets(
                     videos.insert(src.clone(), asset);
                 }
             }
-            LayerKind::Three {
-                src,
-                width,
-                height,
-                alpha,
-                workers,
-                ..
-            } => {
-                if skip_three_render {
-                    let trimmed = src.trim();
-                    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-                        return Err(anyhow!(
-                            "Three.js <three> layer requires a local HTML file, got remote URL: {src}"
-                        ));
-                    }
-                    let _ = resolve_to_path_with_base(trimmed, cache_dir, base_dir)?;
-                } else {
-                    let key = three_video_store_key(
-                        src,
-                        layer,
-                        canvas.duration_secs,
-                        *width,
-                        *height,
-                        *alpha,
-                    );
-                    if let std::collections::hash_map::Entry::Vacant(entry) = videos.entry(key) {
-                        let asset = load_three_asset(
-                            src,
-                            layer,
-                            canvas,
-                            *width,
-                            *height,
-                            *alpha,
-                            *workers,
-                            cache_dir,
-                            base_dir,
-                            video_cache_bytes,
-                        )?;
-                        entry.insert(asset);
-                    }
-                }
-            }
             LayerKind::Waveform {
                 audio_src: Some(src),
                 audio_offset_sec,
@@ -969,7 +890,6 @@ fn collect_layer_assets(
                     cache_dir,
                     base_dir,
                     video_cache_bytes,
-                    skip_three_render,
                     images,
                     svgs,
                     lotties,
@@ -1012,8 +932,7 @@ fn pix_fmt_has_alpha(pix_fmt: &str) -> bool {
         || f == "pal8"
 }
 
-/// Standard user-level companion runtime directory for prebuilt zero-clone installs
-/// (`scripts/render_three.mjs`, `scripts/preview_three.mjs`, `three-kit/`, `assets/starter-mocap/`).
+/// Standard user-level companion runtime directory for prebuilt zero-clone installs.
 pub fn rustren_share_dir() -> Option<PathBuf> {
     if let Ok(custom) = std::env::var("RUSTREN_SHARE_DIR") {
         let t = custom.trim();
@@ -1040,554 +959,7 @@ pub fn rustren_share_dir() -> Option<PathBuf> {
     None
 }
 
-/// Maximum number of parent directories to probe when locating repo-root
-/// `scripts/`, `three-kit/`, or `node_modules/` from a nested project folder
-/// (e.g. `out/my-project/`).
-const MAX_ANCESTOR_LEVELS: usize = 8;
-
 /// Yield `start` followed by up to `max_levels - 1` ancestors.
-fn ancestor_dirs(start: &Path, max_levels: usize) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut dir = Some(start.to_path_buf());
-    for _ in 0..max_levels {
-        let Some(current) = dir else { break };
-        out.push(current.clone());
-        dir = current.parent().map(Path::to_path_buf);
-    }
-    out
-}
-
-fn locate_three_script(
-    script_name: &str,
-    env_var: &str,
-    html_path: &Path,
-    base_dir: Option<&Path>,
-) -> Option<PathBuf> {
-    if let Ok(env_p) = std::env::var(env_var) {
-        let p = PathBuf::from(env_p.trim());
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    let rel_script = format!("scripts/{script_name}");
-    let mut candidates = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(&rel_script));
-        for dir in ancestor_dirs(&cwd, MAX_ANCESTOR_LEVELS) {
-            candidates.push(dir.join(&rel_script));
-        }
-    }
-    if let Some(dir) = base_dir {
-        candidates.push(dir.join(&rel_script));
-        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
-            candidates.push(ancestor.join(&rel_script));
-        }
-    }
-    if let Some(share) = rustren_share_dir() {
-        candidates.push(share.join(&rel_script));
-        candidates.push(share.join(script_name));
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join(&rel_script));
-        candidates.push(dir.join("share").join(&rel_script));
-        if let Some(parent) = dir.parent() {
-            candidates.push(parent.join(&rel_script));
-            candidates.push(parent.join("share").join("rustren").join(&rel_script));
-            if let Some(gp) = parent.parent() {
-                candidates.push(gp.join(&rel_script));
-            }
-        }
-    }
-    if let Some(dir) = html_path.parent() {
-        candidates.push(dir.join(script_name));
-        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
-            candidates.push(ancestor.join(&rel_script));
-        }
-    }
-    if let Some(dir) = base_dir {
-        candidates.push(dir.join(script_name));
-        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
-            candidates.push(ancestor.join(&rel_script));
-        }
-    }
-    candidates.into_iter().find(|p| p.exists())
-}
-
-fn locate_render_three_script(html_path: &Path, base_dir: Option<&Path>) -> Option<PathBuf> {
-    locate_three_script("render_three.mjs", "RUSTREN_THREE_SCRIPT", html_path, base_dir)
-}
-
-/// Locate `scripts/preview_three.mjs` for fast Three.js keyframe snapshots (CLI & MCP).
-pub fn locate_preview_three_script(html_path: &Path, base_dir: Option<&Path>) -> Option<PathBuf> {
-    locate_three_script(
-        "preview_three.mjs",
-        "RUSTREN_THREE_PREVIEW_SCRIPT",
-        html_path,
-        base_dir,
-    )
-}
-
-/// Collect shared `node_modules` roots so Three.js stages work from any folder without duplication.
-pub fn collect_three_node_paths(
-    html_path: &Path,
-    script: &Path,
-    base_dir: Option<&Path>,
-) -> Vec<PathBuf> {
-    let mut node_paths: Vec<PathBuf> = Vec::new();
-    let mut push_unique = |p: PathBuf| {
-        if p.exists() && !node_paths.contains(&p) {
-            node_paths.push(p);
-        }
-    };
-    if let Some(dir) = html_path.parent() {
-        push_unique(dir.join("node_modules"));
-        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
-            push_unique(ancestor.join("node_modules"));
-        }
-    }
-    if let Some(dir) = base_dir {
-        push_unique(dir.join("node_modules"));
-        for ancestor in ancestor_dirs(dir, MAX_ANCESTOR_LEVELS) {
-            push_unique(ancestor.join("node_modules"));
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        for rel in ["node_modules", "out/three-test/node_modules"] {
-            push_unique(cwd.join(rel));
-        }
-        for ancestor in ancestor_dirs(&cwd, MAX_ANCESTOR_LEVELS) {
-            push_unique(ancestor.join("node_modules"));
-        }
-    }
-    if let Some(share) = rustren_share_dir() {
-        push_unique(share.join("node_modules"));
-    }
-    if let Some(script_dir) = script.parent() {
-        for ancestor in ancestor_dirs(script_dir, MAX_ANCESTOR_LEVELS) {
-            push_unique(ancestor.join("node_modules"));
-        }
-    }
-    if let Some(script_parent) = script.parent().and_then(|p| p.parent()) {
-        push_unique(script_parent.join("out/three-test/node_modules"));
-    }
-    if let Ok(existing) = std::env::var("NODE_PATH") {
-        for part in std::env::split_paths(&existing) {
-            push_unique(part);
-        }
-    }
-    node_paths
-}
-
-/// Composite lookup key for `<three>` entries inside `AssetStore.videos`.
-/// Distinguishes multiple `<three>` layers referencing the same `stage.html`
-/// with different dimensions, duration, or alpha mode without requiring callers
-/// to thread canvas dimensions through offscreen container renders.
-pub fn three_video_store_key(
-    src: &str,
-    layer: &Layer,
-    scene_duration: f32,
-    width: Option<f32>,
-    height: Option<f32>,
-    alpha: bool,
-) -> String {
-    let w_tag = width
-        .map(|v| format!("{}", ((v.round().max(16.0) as u32 + 1) & !1).max(2)))
-        .unwrap_or_else(|| "auto".to_string());
-    let h_tag = height
-        .map(|v| format!("{}", ((v.round().max(16.0) as u32 + 1) & !1).max(2)))
-        .unwrap_or_else(|| "auto".to_string());
-    let dur = layer
-        .duration_secs
-        .or_else(|| layer.end_sec.map(|e| (e - layer.start_sec).max(0.1)))
-        .unwrap_or_else(|| (scene_duration - layer.start_sec).max(0.1));
-    format!(
-        "three://{src}#w={w_tag}&h={h_tag}&dur={dur:.3}&alpha={}",
-        u8::from(alpha)
-    )
-}
-
-fn is_three_sidecar_ext(ext: &str) -> bool {
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "js" | "mjs"
-            | "cjs"
-            | "css"
-            | "json"
-            | "glb"
-            | "gltf"
-            | "bin"
-            | "vrm"
-            | "png"
-            | "jpg"
-            | "jpeg"
-            | "webp"
-            | "svg"
-            | "hdr"
-            | "exr"
-            | "ktx2"
-            | "glsl"
-            | "wgsl"
-            | "vert"
-            | "frag"
-            | "wasm"
-            | "ttf"
-            | "otf"
-            | "woff"
-            | "woff2"
-    )
-}
-
-fn collect_three_sidecars(
-    root: &Path,
-    html_canon: Option<&Path>,
-    dir: &Path,
-    depth: usize,
-    out: &mut Vec<(String, PathBuf)>,
-) {
-    const MAX_DEPTH: usize = 4;
-    const MAX_FILES: usize = 512;
-    if depth > MAX_DEPTH || out.len() >= MAX_FILES {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if out.len() >= MAX_FILES {
-            break;
-        }
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if name_str.starts_with('.')
-            || name_str == "node_modules"
-            || name_str == "target"
-            || name_str.starts_with("_three_seg_")
-            || name_str.starts_with("_three_concat_")
-        {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(sym_meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if sym_meta.file_type().is_symlink() {
-            // Never recurse into symlinked directories (e.g. shared node_modules);
-            // allow hashing symlinked regular asset files cleanly.
-            if !fs::metadata(&path).is_ok_and(|m| m.is_file()) {
-                continue;
-            }
-        } else if sym_meta.is_dir() {
-            collect_three_sidecars(root, html_canon, &path, depth + 1, out);
-            continue;
-        } else if !sym_meta.is_file() {
-            continue;
-        }
-
-        if let Some(hc) = html_canon
-            && fs::canonicalize(&path).ok().as_deref() == Some(hc)
-        {
-            continue;
-        }
-        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        if !is_three_sidecar_ext(ext) {
-            continue;
-        }
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        out.push((rel, path));
-    }
-}
-
-/// Content-addressed SHA-256 hash for `<three>` cache invalidation.
-/// Covers `stage.html`, render parameters, `render_three.mjs` bytes, optional
-/// render flags, and all local 3D/ESM/asset sidecars in `stage.html`'s directory
-/// (while ignoring sibling `.html` files like `scene.html` and rendered media).
-#[allow(clippy::too_many_arguments)]
-pub fn compute_three_cache_hash(
-    html_path: &Path,
-    script_path: Option<&Path>,
-    w: u32,
-    h: u32,
-    fps: u32,
-    dur_tag: &str,
-    alpha: bool,
-    extra_flags: &[(&str, &str)],
-) -> Result<String> {
-    const MAX_FULL_HASH_BYTES: u64 = 20 * 1024 * 1024;
-    let html_bytes = fs::read(html_path)
-        .with_context(|| format!("Failed to read Three.js stage HTML: {}", html_path.display()))?;
-
-    let mut hasher = Sha256::new();
-    hasher.update(b"rustren-three-v2\0");
-    hasher.update(html_bytes.len().to_le_bytes());
-    hasher.update(&html_bytes);
-    hasher.update(w.to_le_bytes());
-    hasher.update(h.to_le_bytes());
-    hasher.update(fps.to_le_bytes());
-    hasher.update(dur_tag.as_bytes());
-    hasher.update([u8::from(alpha)]);
-
-    if let Some(sp) = script_path
-        && let Ok(script_bytes) = fs::read(sp)
-    {
-        hasher.update(b"\0script\0");
-        hasher.update(script_bytes.len().to_le_bytes());
-        hasher.update(&script_bytes);
-
-        // If stage.html imports shared `three-kit/`, also hash shared toolkit files
-        // so upgrades to director.mjs or blocks automatically invalidate cache.
-        if html_bytes.windows(10).any(|w| w == b"three-kit/")
-            && let Some(kit_dir) = sp.parent().and_then(|p| p.parent()).map(|r| r.join("three-kit"))
-            && kit_dir.is_dir()
-        {
-            let mut kit_files = Vec::new();
-            collect_three_sidecars(&kit_dir, None, &kit_dir, 0, &mut kit_files);
-            kit_files.sort_by(|a, b| a.0.cmp(&b.0));
-            for (rel, path) in kit_files {
-                if let Ok(bytes) = fs::read(&path) {
-                    hasher.update(b"\0kit\0");
-                    hasher.update(rel.as_bytes());
-                    hasher.update(b"\0");
-                    hasher.update(bytes.len().to_le_bytes());
-                    hasher.update(&bytes);
-                }
-            }
-        }
-    }
-
-    for (k, v) in extra_flags {
-        hasher.update(b"\0flag\0");
-        hasher.update(k.as_bytes());
-        hasher.update(b"=");
-        hasher.update(v.as_bytes());
-    }
-
-    if let Some(stage_dir) = html_path.parent() {
-        let html_canon = fs::canonicalize(html_path).ok();
-        let mut sidecars = Vec::new();
-        collect_three_sidecars(stage_dir, html_canon.as_deref(), stage_dir, 0, &mut sidecars);
-        sidecars.sort_by(|a, b| a.0.cmp(&b.0));
-        for (rel, path) in sidecars {
-            let Ok(meta) = fs::metadata(&path) else {
-                continue;
-            };
-            hasher.update(b"\0dep\0");
-            hasher.update(rel.as_bytes());
-            hasher.update(b"\0");
-            hasher.update(meta.len().to_le_bytes());
-            if meta.len() <= MAX_FULL_HASH_BYTES {
-                if let Ok(bytes) = fs::read(&path) {
-                    hasher.update(&bytes);
-                }
-            } else {
-                use std::io::{Read, Seek, SeekFrom};
-                if let Ok(mut f) = fs::File::open(&path) {
-                    let mut buf = vec![0u8; 65536];
-                    if let Ok(n) = f.read(&mut buf) {
-                        hasher.update(&buf[..n]);
-                    }
-                    if f.seek(SeekFrom::End(-65536)).is_ok()
-                        && let Ok(n) = f.read(&mut buf)
-                    {
-                        hasher.update(&buf[..n]);
-                    }
-                }
-                if let Ok(mtime) = meta.modified()
-                    && let Ok(d) = mtime.duration_since(std::time::UNIX_EPOCH)
-                {
-                    hasher.update(d.as_nanos().to_le_bytes());
-                }
-            }
-        }
-    }
-
-    let digest = hasher.finalize();
-    Ok(digest.iter().take(8).map(|b| format!("{b:02x}")).collect())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn load_three_asset(
-    src: &str,
-    layer: &Layer,
-    canvas: &crate::schema::Canvas,
-    width: Option<f32>,
-    height: Option<f32>,
-    alpha: bool,
-    workers: Option<u32>,
-    cache_dir: &Path,
-    base_dir: Option<&Path>,
-    video_cache_bytes: usize,
-) -> Result<VideoAsset> {
-    let trimmed = src.trim();
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        return Err(anyhow!(
-            "Three.js <three> layer requires a local HTML file, got remote URL: {src}"
-        ));
-    }
-    let html_path = resolve_to_path_with_base(trimmed, cache_dir, base_dir)?;
-    let script_opt = locate_render_three_script(&html_path, base_dir);
-
-    let w = ((width.map(|v| v.round().max(16.0) as u32).unwrap_or(canvas.width) + 1) & !1).max(2);
-    let h = ((height.map(|v| v.round().max(16.0) as u32).unwrap_or(canvas.height) + 1) & !1).max(2);
-    let fps = canvas.fps.max(1);
-    let dur = layer
-        .duration_secs
-        .or_else(|| layer.end_sec.map(|e| (e - layer.start_sec).max(0.1)))
-        .unwrap_or_else(|| (canvas.duration_secs - layer.start_sec).max(0.1));
-    let dur_tag = format!("{dur:.3}");
-
-    let env_backend = std::env::var("RUSTREN_THREE_BACKEND")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let env_chrome = std::env::var("RUSTREN_THREE_CHROME")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let env_timeout = std::env::var("RUSTREN_THREE_TIMEOUT_MS")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let env_crf = std::env::var("RUSTREN_THREE_CRF")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let env_png = std::env::var("RUSTREN_THREE_PNG")
-        .ok()
-        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
-    let env_allow_net = std::env::var("RUSTREN_THREE_ALLOW_NETWORK")
-        .ok()
-        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
-
-    let mut extra_flags: Vec<(&str, &str)> = Vec::new();
-    if let Some(ref b) = env_backend {
-        extra_flags.push(("backend", b.as_str()));
-    }
-    if let Some(ref c) = env_crf {
-        extra_flags.push(("crf", c.as_str()));
-    }
-    if env_png {
-        extra_flags.push(("png", "1"));
-    }
-
-    let hex = compute_three_cache_hash(
-        &html_path,
-        script_opt.as_deref(),
-        w,
-        h,
-        fps,
-        &dur_tag,
-        alpha,
-        &extra_flags,
-    )?;
-    let ext = if alpha { "webm" } else { "mp4" };
-
-    fs::create_dir_all(cache_dir)?;
-    let cached_path = cache_dir.join(format!("three_{hex}.{ext}"));
-    if !cached_path.exists() || fs::metadata(&cached_path).map(|m| m.len()).unwrap_or(0) == 0 {
-        let script = script_opt.ok_or_else(|| {
-            anyhow!(
-                "Could not locate scripts/render_three.mjs for <three src=\"{src}\">. \
-                 Set RUSTREN_THREE_SCRIPT or run from a directory containing scripts/render_three.mjs."
-            )
-        })?;
-        let tmp_path = cache_dir.join(format!(".tmp_three_{}_{}.{ext}", std::process::id(), hex));
-        let worker_count = workers.unwrap_or(2).clamp(1, 8);
-        let node_paths = collect_three_node_paths(&html_path, &script, base_dir);
-
-        let mut cmd = Command::new("node");
-        cmd.arg(&script)
-            .arg("--html")
-            .arg(&html_path)
-            .arg("--out")
-            .arg(&tmp_path)
-            .args([
-                "--width",
-                &w.to_string(),
-                "--height",
-                &h.to_string(),
-                "--fps",
-                &fps.to_string(),
-                "--duration",
-                &dur_tag,
-                "--workers",
-                &worker_count.to_string(),
-            ]);
-        if alpha {
-            cmd.arg("--alpha");
-        }
-        if env_png {
-            cmd.arg("--png");
-        }
-        if env_allow_net {
-            cmd.arg("--allow-network");
-        }
-        if let Some(ref backend) = env_backend {
-            cmd.args(["--backend", backend]);
-        }
-        if let Some(ref chrome) = env_chrome {
-            cmd.args(["--chrome", chrome]);
-        }
-        if let Some(ref timeout) = env_timeout {
-            cmd.args(["--ready-timeout", timeout]);
-        }
-        if let Some(ref crf) = env_crf {
-            cmd.args(["--crf", crf]);
-        }
-        for nm in &node_paths {
-            cmd.arg("--node-modules").arg(nm);
-        }
-        if !node_paths.is_empty() {
-            let joined = std::env::join_paths(&node_paths).unwrap_or_default();
-            cmd.env("NODE_PATH", joined);
-        }
-
-        let out = cmd
-            .output()
-            .with_context(|| format!("Failed to invoke node {}", script.display()))?;
-        if !out.status.success() {
-            let _ = fs::remove_file(&tmp_path);
-            let stderr_s = String::from_utf8_lossy(&out.stderr);
-            let stdout_s = String::from_utf8_lossy(&out.stdout);
-            let stdout_tail = if stdout_s.trim().is_empty() {
-                String::new()
-            } else {
-                let tail: String = stdout_s
-                    .lines()
-                    .rev()
-                    .take(12)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                format!("\n--- stdout tail ---\n{tail}")
-            };
-            return Err(anyhow!(
-                "Three.js stage render failed for {}:\n{}{}",
-                html_path.display(),
-                stderr_s,
-                stdout_tail
-            ));
-        }
-        fs::rename(&tmp_path, &cached_path).with_context(|| {
-            format!(
-                "Failed to commit cached Three.js render to {}",
-                cached_path.display()
-            )
-        })?;
-    }
-
-    load_video_asset(&cached_path, video_cache_bytes)
-}
-
 fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset> {
     let probe = Command::new("ffprobe")
         .args([
@@ -1807,57 +1179,4 @@ pub fn resolve_to_path_with_base(
     }
 }
 
-#[cfg(test)]
-mod three_script_lookup_tests {
-    use super::*;
 
-    fn unique_temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "rustren_assets_{tag}_{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn locate_three_script_walks_up_ancestors_from_nested_project() {
-        let root = unique_temp_dir("ancestor");
-        let nested = root.join("out").join("my-project");
-        fs::create_dir_all(&nested).unwrap();
-        let scripts = root.join("scripts");
-        fs::create_dir_all(&scripts).unwrap();
-        let script_name = format!("ancestor_probe_{}.mjs", std::process::id());
-        let script_path = scripts.join(&script_name);
-        fs::write(&script_path, "// probe\n").unwrap();
-        let html_path = nested.join("stage.html");
-        fs::write(&html_path, "<html></html>").unwrap();
-        let env_var = format!("RUSTREN_TEST_ANCESTOR_{}", std::process::id());
-
-        let found = locate_three_script(&script_name, &env_var, &html_path, Some(&nested));
-        assert_eq!(found, Some(script_path));
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn collect_three_node_paths_walks_up_ancestors_from_nested_project() {
-        let root = unique_temp_dir("node_paths");
-        let nested = root.join("out").join("my-project");
-        fs::create_dir_all(&nested).unwrap();
-        let shared_modules = root.join("node_modules");
-        fs::create_dir_all(&shared_modules).unwrap();
-        let html_path = nested.join("stage.html");
-        fs::write(&html_path, "<html></html>").unwrap();
-        let fake_script = nested.join("scripts").join("preview_three.mjs");
-        fs::create_dir_all(fake_script.parent().unwrap()).unwrap();
-        fs::write(&fake_script, "// fake\n").unwrap();
-
-        let paths = collect_three_node_paths(&html_path, &fake_script, Some(&nested));
-        assert!(
-            paths.contains(&shared_modules),
-            "expected ancestor node_modules {shared_modules:?} in {paths:?}"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-}

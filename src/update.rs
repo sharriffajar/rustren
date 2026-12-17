@@ -677,7 +677,7 @@ fn perform_update_with_paths(
         }
         replace_binary_atomically(&new_bin, target_exe)?;
 
-        // Also update companion runtime (render_three.mjs, preview_three.mjs, three-kit, starter-mocap, skills)
+        // Also update companion runtime/skills bundle
         let mut runtime_updated = false;
         let mut skills_updated = 0usize;
         if let (Some(dest_share), Some(rt_asset)) = (
@@ -874,9 +874,9 @@ mod tests {
 
         let src_rt_dir = dir.join("src_rt");
         fs::create_dir_all(src_rt_dir.join("scripts")).unwrap();
-        fs::create_dir_all(src_rt_dir.join("three-kit")).unwrap();
-        fs::write(src_rt_dir.join("scripts/render_three.mjs"), b"// mock render_three").unwrap();
-        fs::write(src_rt_dir.join("three-kit/director.mjs"), b"// mock director").unwrap();
+        fs::create_dir_all(src_rt_dir.join("docs")).unwrap();
+        fs::write(src_rt_dir.join("scripts/runtime.txt"), b"// mock runtime").unwrap();
+        fs::write(src_rt_dir.join("docs/guide.txt"), b"// mock doc").unwrap();
         let rt_tar = dir.join("rustren-runtime.tar.gz");
         assert!(
             Command::new("tar")
@@ -884,7 +884,7 @@ mod tests {
                 .arg(&rt_tar)
                 .args(["-C"])
                 .arg(&src_rt_dir)
-                .args(["scripts", "three-kit"])
+                .args(["scripts", "docs"])
                 .status()
                 .unwrap()
                 .success()
@@ -972,8 +972,8 @@ mod tests {
         assert!(report.updated && report.checksum_verified && report.runtime_updated);
         assert_eq!(report.latest_version, "9.9.9");
         assert_eq!(fs::read(&target_exe).unwrap(), new_bin_bytes);
-        assert!(share_dir.join("scripts/render_three.mjs").is_file());
-        assert!(share_dir.join("three-kit/director.mjs").is_file());
+        assert!(share_dir.join("scripts/runtime.txt").is_file());
+        assert!(share_dir.join("docs/guide.txt").is_file());
 
         let _ = fs::remove_dir_all(&dir);
     }

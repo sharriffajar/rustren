@@ -49,15 +49,6 @@ install -m 755 "${TMP_DIR}/rustren" "${INSTALL_DIR}/rustren"
 
 echo "Installed rustren to ${INSTALL_DIR}/rustren"
 
-# Install companion 3D runtime (render_three.mjs, preview_three.mjs, three-kit, starter-mocap) if published in release
-SHARE_DIR="${RUSTREN_SHARE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/rustren}"
-RUNTIME_URL="https://github.com/${REPO}/releases/latest/download/rustren-runtime.tar.gz"
-if curl -fsSL "$RUNTIME_URL" -o "${TMP_DIR}/rustren-runtime.tar.gz" 2>/dev/null; then
-  mkdir -p "$SHARE_DIR"
-  tar -xzf "${TMP_DIR}/rustren-runtime.tar.gz" -C "$SHARE_DIR"
-  echo "Installed companion runtime to ${SHARE_DIR}"
-fi
-
 # Install agent skills for Claude Code / AI coding agents (disable with RUSTREN_NO_SKILLS=1)
 if [ "${RUSTREN_NO_SKILLS:-0}" != "1" ]; then
   SKILL_DIR="${HOME}/.claude/skills/rustren"
@@ -76,7 +67,7 @@ if [ "${RUSTREN_NO_SKILLS:-0}" != "1" ]; then
       GENRES="$(sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"skills\/\([^/"]*\)\/SKILL\.md".*/\1/p' "$MANIFEST_FILE" | tr '\n' ' ')"
     fi
     if [ -z "${GENRES:-}" ]; then
-      GENRES="caption-clips dark-story editorial-data living-diorama lyric-video product-showcase reanimate retro-print simple-motion sketch-explainer stick-figure three-3d"
+      GENRES="caption-clips dark-story editorial-data living-diorama lyric-video product-showcase reanimate retro-print simple-motion sketch-explainer stick-figure"
     fi
 
     INSTALLED_GENRES=""

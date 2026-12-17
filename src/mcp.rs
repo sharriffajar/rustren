@@ -30,7 +30,6 @@ const LAYER_TYPES: &[&str] = &[
     "image",
     "svg",
     "video",
-    "three",
     "waveform",
     "lottie",
     "particles",
@@ -84,7 +83,6 @@ pub fn run_mcp_server(scene_path: &Path) -> Result<()> {
             out.flush()?;
         }
     }
-    shutdown_warm_three_daemon();
     Ok(())
 }
 
@@ -151,7 +149,6 @@ fn hash_layer_assets(
     hasher: &mut DefaultHasher,
     base_dir: Option<&Path>,
     layers: &[Layer],
-    has_three: &mut bool,
 ) {
     for l in layers {
         if let Some(uv) = &l.uv_warp
@@ -171,20 +168,6 @@ fn hash_layer_assets(
             }
             LayerKind::Video { src, .. } => {
                 "vid".hash(hasher);
-                hash_asset_path_meta(hasher, base_dir, src);
-            }
-            LayerKind::Three {
-                src,
-                width,
-                height,
-                alpha,
-                ..
-            } => {
-                *has_three = true;
-                "three".hash(hasher);
-                width.map(f32::to_bits).hash(hasher);
-                height.map(f32::to_bits).hash(hasher);
-                alpha.hash(hasher);
                 hash_asset_path_meta(hasher, base_dir, src);
             }
             LayerKind::Scene3d { src, .. } => {
@@ -218,7 +201,7 @@ fn hash_layer_assets(
                 hash_asset_path_meta(hasher, base_dir, src);
             }
             LayerKind::Container { children, .. } => {
-                hash_layer_assets(hasher, base_dir, children, has_three);
+                hash_layer_assets(hasher, base_dir, children);
             }
             _ => {}
         }
@@ -243,14 +226,7 @@ pub(crate) fn mcp_asset_cache_fingerprint(
         "audio".hash(&mut hasher);
         hash_asset_path_meta(&mut hasher, base_dir, &a.src);
     }
-    let mut has_three = false;
-    hash_layer_assets(&mut hasher, base_dir, &scene.layers, &mut has_three);
-    if has_three {
-        scene.canvas.width.hash(&mut hasher);
-        scene.canvas.height.hash(&mut hasher);
-        scene.canvas.fps.hash(&mut hasher);
-        scene.canvas.duration_secs.to_bits().hash(&mut hasher);
-    }
+    hash_layer_assets(&mut hasher, base_dir, &scene.layers);
     hasher.finish()
 }
 
@@ -478,23 +454,6 @@ pub(crate) fn tool_definitions() -> Value {
                 "composition": { "type": "string", "minLength": 1 },
                 "include_image": { "type": "boolean", "description": "Return inline base64 PNG MCP image content (default: true)." },
                 "max_inline_bytes": { "type": "integer", "minimum": 1024, "description": "Safety cap in bytes for inline base64 PNG payloads (default: 4194304)." }
-            }),
-            &[]
-        ),
-        tool_def(
-            "snapshot_three",
-            "Fast keyframe PNG contact-sheet capture directly from a Three.js stage HTML via scripts/preview_three.mjs (skips full MP4 pre-render; returns inline MCP image/png content). Auto-detects the first `three` layer's `src` when omitted.",
-            json!({
-                "src": { "type": "string", "minLength": 1, "description": "Path to Three.js stage HTML (optional; defaults to first `three` layer in scene)." },
-                "t": { "type": "number", "minimum": 0.0 },
-                "times": { "type": "array", "minItems": 1, "items": { "type": "number", "minimum": 0.0 } },
-                "width": { "type": "integer", "minimum": 64, "maximum": 3840 },
-                "height": { "type": "integer", "minimum": 64, "maximum": 3840 },
-                "cols": { "type": "integer", "minimum": 1, "maximum": 16 },
-                "output": { "type": "string", "minLength": 1 },
-                "reload": { "type": "boolean", "description": "Reload stage HTML if reusing a warm preview daemon (default: true)." },
-                "include_image": { "type": "boolean", "description": "Return inline base64 PNG MCP image content (default: true)." },
-                "max_inline_bytes": { "type": "integer", "minimum": 1024 }
             }),
             &[]
         ),
@@ -835,448 +794,6 @@ fn snapshot_scene_tool(scene_path: &Path, args: &Value) -> Result<Value> {
     Ok(json!({ "content": content }))
 }
 
-fn find_first_three_src(layers: &[crate::schema::Layer]) -> Option<String> {
-    for l in layers {
-        match &l.kind {
-            crate::schema::LayerKind::Three { src, .. } => return Some(src.clone()),
-            crate::schema::LayerKind::Container { children, .. } => {
-                if let Some(found) = find_first_three_src(children) {
-                    return Some(found);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Resolve `snapshot_three` output paths against the scene directory so a warm
-/// daemon's working directory can never misplace the PNG. Absolute paths are
-/// returned unchanged.
-fn resolve_three_snapshot_output(scene_path: &Path, output: &str) -> PathBuf {
-    let out = PathBuf::from(output);
-    if out.is_absolute() {
-        return out;
-    }
-    let base = match scene_path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-        _ => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-    };
-    base.join(out)
-}
-
-struct WarmThreeDaemon {
-    html_path: PathBuf,
-    state_path: PathBuf,
-    port: u16,
-    token: String,
-    child: std::process::Child,
-}
-
-impl WarmThreeDaemon {
-    fn is_alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
-    }
-
-    fn stop(mut self) {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(std::time::Duration::from_secs(2))
-            .build();
-        let _ = agent
-            .post(&format!("http://127.0.0.1:{}/stop", self.port))
-            .set("x-preview-token", &self.token)
-            .send_string("{}");
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_file(&self.state_path);
-    }
-}
-
-static MCP_THREE_DAEMON: OnceLock<Mutex<Option<WarmThreeDaemon>>> = OnceLock::new();
-
-pub(crate) fn shutdown_warm_three_daemon() {
-    if let Some(lock) = MCP_THREE_DAEMON.get()
-        && let Ok(mut guard) = lock.lock()
-        && let Some(daemon) = guard.take()
-    {
-        daemon.stop();
-    }
-}
-
-fn post_warm_three_snap(
-    port: u16,
-    token: &str,
-    html_path: &Path,
-    output: &Path,
-    times: &[f32],
-    width: u32,
-    height: u32,
-    cols: u32,
-    reload: bool,
-) -> Result<()> {
-    let abs_out = if output.is_absolute() {
-        output.to_path_buf()
-    } else {
-        std::env::current_dir()?.join(output)
-    };
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(3))
-        .timeout(std::time::Duration::from_secs(60))
-        .build();
-    let payload = json!({
-        "html": html_path,
-        "times": times,
-        "cols": cols,
-        "reload": reload,
-        "width": width,
-        "height": height,
-        "outPath": abs_out,
-    });
-    let resp = agent
-        .post(&format!("http://127.0.0.1:{port}/snap"))
-        .set("Content-Type", "application/json")
-        .set("x-preview-token", token)
-        .send_string(&payload.to_string())
-        .context("warm preview daemon /snap request failed")?;
-    let body: Value = serde_json::from_reader(resp.into_reader())
-        .context("invalid JSON response from warm preview daemon")?;
-    if body.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-        bail!(
-            "warm preview daemon error: {}",
-            body.get("error").and_then(|v| v.as_str()).unwrap_or("unknown")
-        );
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn try_warm_three_snapshot(
-    script: &Path,
-    html_path: &Path,
-    node_paths: &[PathBuf],
-    output: &Path,
-    times: &[f32],
-    width: u32,
-    height: u32,
-    cols: u32,
-    reload: bool,
-) -> Result<()> {
-    let canon_html = std::fs::canonicalize(html_path).unwrap_or_else(|_| html_path.to_path_buf());
-    let lock = MCP_THREE_DAEMON.get_or_init(|| Mutex::new(None));
-    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-
-    if let Some(daemon) = guard.as_mut() {
-        if daemon.html_path == canon_html
-            && daemon.is_alive()
-            && post_warm_three_snap(
-                daemon.port,
-                &daemon.token,
-                &canon_html,
-                output,
-                times,
-                width,
-                height,
-                cols,
-                reload,
-            )
-            .is_ok()
-        {
-            return Ok(());
-        }
-        if let Some(old) = guard.take() {
-            old.stop();
-        }
-    }
-
-    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let state_path = std::env::temp_dir().join(format!(
-        "rustren_mcp_three_daemon_{}_{}.json",
-        std::process::id(),
-        seq
-    ));
-    let _ = std::fs::remove_file(&state_path);
-
-    let mut cmd = std::process::Command::new("node");
-    cmd.arg(script)
-        .arg("serve")
-        .arg("--html")
-        .arg(&canon_html)
-        .args([
-            "--width",
-            &width.to_string(),
-            "--height",
-            &height.to_string(),
-            "--idle-timeout",
-            "180000",
-        ])
-        .arg("--state")
-        .arg(&state_path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    for nm in node_paths {
-        cmd.arg("--node-modules").arg(nm);
-    }
-    if !node_paths.is_empty()
-        && let Ok(joined) = std::env::join_paths(node_paths)
-    {
-        cmd.env("NODE_PATH", joined);
-    }
-
-    let mut child = cmd.spawn().context("Failed to spawn warm preview_three daemon")?;
-    let ready_line = {
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("warm preview daemon stdout unavailable"))?;
-        let mut reader = std::io::BufReader::new(stdout);
-        let mut line = String::new();
-        reader.read_line(&mut line)?;
-        line
-    };
-    if !ready_line.starts_with("PREVIEW_READY ") {
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = std::fs::remove_file(&state_path);
-        bail!("warm preview daemon did not report PREVIEW_READY");
-    }
-    let state_raw = std::fs::read_to_string(&state_path)
-        .context("warm preview daemon did not write state file")?;
-    let state_json: Value = serde_json::from_str(&state_raw)?;
-    let port = state_json["port"]
-        .as_u64()
-        .ok_or_else(|| anyhow::anyhow!("missing port in daemon state"))? as u16;
-    let token = state_json["token"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("missing token in daemon state"))?
-        .to_string();
-
-    // Freshly loaded page already reflects disk state, so skip redundant reload on the first snap.
-    let res = post_warm_three_snap(
-        port,
-        &token,
-        &canon_html,
-        output,
-        times,
-        width,
-        height,
-        cols,
-        false,
-    );
-    let daemon = WarmThreeDaemon {
-        html_path: canon_html,
-        state_path,
-        port,
-        token,
-        child,
-    };
-    if res.is_ok() {
-        *guard = Some(daemon);
-        Ok(())
-    } else {
-        daemon.stop();
-        res
-    }
-}
-
-fn snapshot_three_tool(scene_path: &Path, args: &Value) -> Result<Value> {
-    snapshot_three_tool_with_script(scene_path, args, None)
-}
-
-fn snapshot_three_tool_with_script(
-    scene_path: &Path,
-    args: &Value,
-    script_override: Option<&Path>,
-) -> Result<Value> {
-    let (scene, _) = load_scene_with_format(scene_path, None)?;
-    let src = match arg_str(args, "src") {
-        Some(s) => s.to_string(),
-        None => find_first_three_src(&scene.layers).ok_or_else(|| {
-            anyhow::anyhow!("snapshot_three: no `src` provided and scene has no `three` layer")
-        })?,
-    };
-    let trimmed = src.trim();
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        bail!("snapshot_three requires a local HTML file, got remote URL: {src}");
-    }
-    let html_path = crate::assets::resolve_to_path_with_base(
-        trimmed,
-        Path::new(".rustren_cache"),
-        scene_path.parent(),
-    )?;
-    let script = match script_override {
-        Some(p) => p.to_path_buf(),
-        None => crate::assets::locate_preview_three_script(&html_path, scene_path.parent())
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Could not locate scripts/preview_three.mjs for snapshot_three (set RUSTREN_THREE_PREVIEW_SCRIPT or run from repo root)"
-                )
-            })?,
-    };
-
-    let times: Vec<f32> = args
-        .get("times")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_f64())
-                .map(|v| v as f32)
-                .filter(|t| t.is_finite())
-                .collect()
-        })
-        .unwrap_or_else(|| vec![arg_f32(args, "t").unwrap_or(0.0)]);
-    if times.is_empty() || times.iter().any(|t| !t.is_finite()) {
-        bail!("snapshot_three: provide finite `t` or a non-empty `times` array");
-    }
-
-    // Default fast preview resolution preserving canvas aspect ratio (capped at 480px short side)
-    let cw = scene.canvas.width.max(16) as f64;
-    let ch = scene.canvas.height.max(16) as f64;
-    let short = cw.min(ch);
-    let scale = (480.0 / short).min(1.0);
-    let default_w = (((cw * scale).round() as u32 + 1) & !1).max(64);
-    let default_h = (((ch * scale).round() as u32 + 1) & !1).max(64);
-    let width = args
-        .get("width")
-        .and_then(|v| v.as_u64())
-        .map(|v| v.clamp(64, 3840) as u32)
-        .unwrap_or(default_w);
-    let height = args
-        .get("height")
-        .and_then(|v| v.as_u64())
-        .map(|v| v.clamp(64, 3840) as u32)
-        .unwrap_or(default_h);
-    let cols = args
-        .get("cols")
-        .and_then(|v| v.as_u64())
-        .map(|v| v.clamp(1, 16) as u32)
-        .unwrap_or_else(|| (times.len() as u32).clamp(1, 4));
-    let output = resolve_three_snapshot_output(
-        scene_path,
-        arg_str(args, "output").unwrap_or("three_snapshot.png"),
-    );
-    let reload = arg_bool(args, "reload").unwrap_or(true);
-    let include_image = arg_bool(args, "include_image").unwrap_or(true);
-    let max_inline_bytes = args
-        .get("max_inline_bytes")
-        .and_then(|v| v.as_u64())
-        .map(|v| v as usize)
-        .unwrap_or(DEFAULT_MAX_INLINE_IMAGE_BYTES);
-
-    let times_csv = times
-        .iter()
-        .map(|t| format!("{t:.4}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let node_paths = crate::assets::collect_three_node_paths(&html_path, &script, scene_path.parent());
-
-    let use_warm_daemon = script_override.is_none()
-        && std::env::var("RUSTREN_THREE_WARM_DAEMON").as_deref() != Ok("0");
-    let warm_ok = use_warm_daemon
-        && try_warm_three_snapshot(
-            &script,
-            &html_path,
-            &node_paths,
-            &output,
-            &times,
-            width,
-            height,
-            cols,
-            reload,
-        )
-        .is_ok();
-
-    if !warm_ok {
-        let mut cmd = std::process::Command::new("node");
-        cmd.arg(&script)
-            .arg("snap")
-            .arg("--html")
-            .arg(&html_path)
-            .arg("--out")
-            .arg(&output)
-            .arg("--times")
-            .arg(&times_csv)
-            .args([
-                "--width",
-                &width.to_string(),
-                "--height",
-                &height.to_string(),
-                "--cols",
-                &cols.to_string(),
-            ]);
-        if reload {
-            cmd.arg("--reload");
-        }
-        for nm in &node_paths {
-            cmd.arg("--node-modules").arg(nm);
-        }
-        if !node_paths.is_empty()
-            && let Ok(joined) = std::env::join_paths(&node_paths)
-        {
-            cmd.env("NODE_PATH", joined);
-        }
-
-        let out = cmd
-            .output()
-            .with_context(|| format!("Failed to invoke node {}", script.display()))?;
-        if !out.status.success() {
-            let stderr_s = String::from_utf8_lossy(&out.stderr);
-            let stdout_s = String::from_utf8_lossy(&out.stdout);
-            bail!(
-                "snapshot_three failed ({}): {}{}",
-                out.status,
-                stderr_s.trim(),
-                if stdout_s.trim().is_empty() {
-                    String::new()
-                } else {
-                    format!("\nstdout: {}", stdout_s.trim())
-                }
-            );
-        }
-    }
-
-    let png_bytes = std::fs::read(&output)
-        .with_context(|| format!("snapshot_three did not produce PNG at {}", output.display()))?;
-    let mut image_blocks: Vec<Value> = Vec::new();
-    let mut inline_bytes = 0usize;
-    let mut omitted_reason: Option<String> = None;
-    if include_image {
-        if png_bytes.len() <= max_inline_bytes {
-            inline_bytes = png_bytes.len();
-            image_blocks.push(json!({
-                "type": "image",
-                "data": encode_base64(&png_bytes),
-                "mimeType": "image/png"
-            }));
-        } else {
-            omitted_reason = Some(format!(
-                "PNG size ({} bytes) exceeds max_inline_bytes ({max_inline_bytes}); inspect file at {}",
-                png_bytes.len(),
-                output.display()
-            ));
-        }
-    }
-
-    let mut meta = json!({
-        "ok": true,
-        "src": src,
-        "output": output,
-        "width": width,
-        "height": height,
-        "times": times,
-        "count": times.len(),
-        "cols": cols,
-        "image_included": !image_blocks.is_empty(),
-        "inline_bytes": inline_bytes,
-    });
-    if let Some(reason) = omitted_reason {
-        meta["image_omitted_reason"] = json!(reason);
-    }
-    let mut content = vec![json!({ "type": "text", "text": meta.to_string() })];
-    content.extend(image_blocks);
-    Ok(json!({ "content": content }))
-}
-
 fn inspect_layout_tool(scene_path: &Path, args: &Value) -> Result<Value> {
     let t = arg_f32(args, "t").unwrap_or(0.0);
     let (scene, _) = load_scene_with_format(scene_path, arg_str(args, "composition"))?;
@@ -1400,7 +917,6 @@ pub fn handle_mcp_request(req: &Value, scene_path: &Path) -> Option<Value> {
             match tool_name {
                 "validate_scene" => validate_scene_tool(scene_path, &args),
                 "snapshot_scene" => snapshot_scene_tool(scene_path, &args),
-                "snapshot_three" => snapshot_three_tool(scene_path, &args),
                 "inspect_layout" => inspect_layout_tool(scene_path, &args),
                 "diff_scenes" => diff_scenes_tool(scene_path, &args),
                 "render_preview" => render_preview_tool(scene_path, &args),
@@ -1443,28 +959,6 @@ mod tests {
         path
     }
 
-    #[test]
-    fn test_resolve_three_snapshot_output_relative_to_scene_parent() {
-        let dir = std::env::temp_dir().join(format!("rustren_mcp_out_{}", std::process::id()));
-        let scene = dir.join("scene.json");
-        assert_eq!(
-            resolve_three_snapshot_output(&scene, "three_snap.png"),
-            dir.join("three_snap.png")
-        );
-
-        let absolute = dir.join("nested").join("absolute_snap.png");
-        assert_eq!(
-            resolve_three_snapshot_output(&scene, absolute.to_str().unwrap()),
-            absolute
-        );
-
-        let cwd = std::env::current_dir().unwrap();
-        assert_eq!(
-            resolve_three_snapshot_output(Path::new("scene.json"), "three_snap.png"),
-            cwd.join("three_snap.png")
-        );
-    }
-
     const MINIMAL_SCENE: &str = r##"{
   "canvas": { "width": 640, "height": 360, "fps": 30, "duration_secs": 2.0, "background": "#000000" },
   "layers": []
@@ -1486,7 +980,7 @@ mod tests {
 
         let list_resp = handle_mcp_request(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), dummy).unwrap();
         let tools = list_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 19);
         for name in [
             "get_scene_summary",
             "get_layer_details",
@@ -1500,7 +994,6 @@ mod tests {
             "patch_scene",
             "validate_scene",
             "snapshot_scene",
-            "snapshot_three",
             "inspect_layout",
             "diff_scenes",
             "render_preview",
@@ -1719,137 +1212,6 @@ mod tests {
         let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(on_disk["layers"][0]["animations"].as_array().unwrap().len(), 1);
         let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn test_mcp_three_fast_inspect_layout_and_snapshot_three_inline_png() {
-        let dir = std::env::temp_dir().join(format!("rustren_mcp_three_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let stage_path = dir.join("stage.html");
-        let scene_path = dir.join("scene.json");
-        let out_png = dir.join("three_snap.png");
-
-        std::fs::write(
-            &stage_path,
-            r#"<!doctype html><html><body style="margin:0;overflow:hidden;background:#0B1020">
-            <canvas id="c" width="320" height="180" style="width:100vw;height:100vh;display:block"></canvas>
-            <script>
-              const c = document.getElementById('c');
-              const ctx = c.getContext('2d');
-              window.renderFrame = (t) => {
-                c.width = window.innerWidth; c.height = window.innerHeight;
-                ctx.fillStyle = '#0F172A'; ctx.fillRect(0, 0, c.width, c.height);
-                ctx.fillStyle = '#F97316';
-                ctx.beginPath();
-                ctx.arc(c.width * (0.25 + 0.5 * Math.min(1, t)), c.height * 0.5, 36, 0, Math.PI * 2);
-                ctx.fill();
-              };
-              window.renderFrame(0);
-              window.__SCENE_READY__ = true;
-            </script></body></html>"#,
-        )
-        .unwrap();
-
-        std::fs::write(
-            &scene_path,
-            r##"{
-  "canvas": { "width": 1280, "height": 720, "fps": 24, "duration_secs": 3.0, "background": "#0B1020" },
-  "layers": [
-    { "name": "bg3d", "type": "three", "src": "stage.html", "x": 0, "y": 0 },
-    { "name": "label", "type": "text", "x": 80, "y": 80, "content": "3D Fast Path", "font_size": 48, "color": "#FFFFFF" }
-  ]
-}"##,
-        )
-        .unwrap();
-
-        // 1. inspect_layout MUST NOT render a 3D video — must complete fast and report full 1280x720 box!
-        let t0 = std::time::Instant::now();
-        let lay_resp = call(&scene_path, "inspect_layout", json!({ "t": 0.5, "diagnose": true }));
-        let elapsed_ms = t0.elapsed().as_millis();
-        assert!(lay_resp.get("error").is_none(), "{lay_resp}");
-        assert!(elapsed_ms < 2000, "inspect_layout on <three> was too slow ({elapsed_ms}ms)");
-        let lay_payload: Value =
-            serde_json::from_str(lay_resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-        let three_box = &lay_payload["layout"][0];
-        assert_eq!(three_box["type"], "three");
-        assert_eq!(three_box["w"], 1280.0);
-        assert_eq!(three_box["h"], 720.0);
-
-        // 2. snapshot_three auto-discovers `stage.html`, passes exact CLI args, and returns inline base64 PNG!
-        // Always verified with a zero-dependency Node mock script (CI-safe without Chrome/puppeteer).
-        let mock_script = dir.join("mock_preview_three.mjs");
-        std::fs::write(
-            &mock_script,
-            r#"import fs from 'fs';
-const args = process.argv.slice(2);
-const outIdx = args.indexOf('--out');
-const htmlIdx = args.indexOf('--html');
-if (args[0] !== 'snap' || outIdx < 0 || htmlIdx < 0 || !fs.existsSync(args[htmlIdx + 1])) {
-  console.error('invalid args:', args);
-  process.exit(2);
-}
-// Minimal valid 1x1 PNG
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRX0AAAAASUVORK5CYII=', 'base64');
-fs.writeFileSync(args[outIdx + 1], png);
-"#,
-        )
-        .unwrap();
-        let mock_out = dir.join("mock_three_snap.png");
-        let mock_res = snapshot_three_tool_with_script(
-            &scene_path,
-            &json!({ "times": [0.0, 1.0], "width": 320, "height": 180, "cols": 2, "output": mock_out }),
-            Some(&mock_script),
-        )
-        .unwrap();
-        let mock_content = mock_res["content"].as_array().unwrap();
-        assert_eq!(mock_content.len(), 2, "expected [text, image] from snapshot_three");
-        assert_eq!(mock_content[1]["type"], "image");
-        assert_eq!(mock_content[1]["mimeType"], "image/png");
-        let mock_bytes = std::fs::read(&mock_out).unwrap();
-        assert!(mock_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-        assert_eq!(mock_content[1]["data"].as_str().unwrap(), encode_base64(&mock_bytes));
-
-        // 3. When local puppeteer-core is installed, ALSO exercise real scripts/preview_three.mjs + Chromium!
-        // Browser availability is environment-dependent (missing Chromium, unusable sandbox);
-        // skip only on launch/environment errors so real script regressions still fail the test.
-        if Path::new("node_modules/puppeteer-core").exists() {
-            let snap_resp = call(
-                &scene_path,
-                "snapshot_three",
-                json!({ "times": [0.0, 1.0], "width": 320, "height": 180, "cols": 2, "output": out_png }),
-            );
-            let env_launch_failure = snap_resp
-                .get("error")
-                .and_then(|e| e.get("message"))
-                .and_then(Value::as_str)
-                .is_some_and(|msg| {
-                    [
-                        "Failed to launch the browser process",
-                        "Could not find Chrome",
-                        "No usable sandbox",
-                        "error while loading shared libraries",
-                    ]
-                    .iter()
-                    .any(|needle| msg.contains(needle))
-                });
-            if env_launch_failure {
-                eprintln!(
-                    "skipping real Chromium snapshot_three assertion: browser unavailable in this environment"
-                );
-            } else {
-                assert!(snap_resp.get("error").is_none(), "{snap_resp}");
-                let content = snap_resp["result"]["content"].as_array().unwrap();
-                assert_eq!(content.len(), 2, "expected [text, image] from snapshot_three");
-                assert_eq!(content[1]["type"], "image");
-                assert_eq!(content[1]["mimeType"], "image/png");
-                let disk_bytes = std::fs::read(&out_png).unwrap();
-                assert!(disk_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-                assert_eq!(content[1]["data"].as_str().unwrap(), encode_base64(&disk_bytes));
-            }
-        }
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

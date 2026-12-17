@@ -14,8 +14,6 @@ pub enum InitTemplate {
     TwoD,
     /// Declarative HTML motion scene
     Html,
-    /// Hybrid Three.js 3D stage (`stage.html`) + `scene.json` overlay
-    Three,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,21 +45,6 @@ fn probe_command_version(bin: &str, arg: &str) -> Option<String> {
                 .map(|_| "")
         });
     Some(first.unwrap_or("found").to_string())
-}
-
-fn detect_chromium() -> Option<String> {
-    for bin in [
-        "chromium-browser",
-        "chromium",
-        "google-chrome",
-        "google-chrome-stable",
-        "chrome",
-    ] {
-        if let Some(v) = probe_command_version(bin, "--version") {
-            return Some(format!("{bin} ({v})"));
-        }
-    }
-    None
 }
 
 pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
@@ -105,61 +88,6 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
             status: "warn",
             detail: "not found in PATH (needed for video layers & `rustren qa`)".into(),
             fix: Some("Install ffmpeg package (includes ffprobe)".into()),
-        }),
-    }
-
-    // Companion 3D runtime (optional — only needed for `<three>` / `snapshot_three`)
-    let dummy_html = Path::new("stage.html");
-    let preview_script = crate::assets::locate_preview_three_script(dummy_html, None);
-    let share_dir = crate::assets::rustren_share_dir();
-    match preview_script {
-        Some(p) => checks.push(DoctorCheck {
-            name: "three_runtime",
-            status: "ok",
-            detail: format!("found ({})", p.display()),
-            fix: None,
-        }),
-        None => checks.push(DoctorCheck {
-            name: "three_runtime",
-            status: "warn",
-            detail: format!(
-                "scripts/preview_three.mjs not found (optional; needed only for `<three>` 3D scenes; expected in {})",
-                share_dir
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "~/.local/share/rustren".into())
-            ),
-            fix: Some("Run `rustren update` to install the companion 3D runtime".into()),
-        }),
-    }
-
-    match probe_command_version("node", "--version") {
-        Some(v) => checks.push(DoctorCheck {
-            name: "node",
-            status: "ok",
-            detail: format!("{v} (optional; enables `<three>` 3D stages)"),
-            fix: None,
-        }),
-        None => checks.push(DoctorCheck {
-            name: "node",
-            status: "warn",
-            detail: "not found (optional; only needed for `<three>` 3D stages)".into(),
-            fix: Some("Install Node.js 20+ if you plan to render Three.js `<three>` stages".into()),
-        }),
-    }
-
-    match detect_chromium() {
-        Some(v) => checks.push(DoctorCheck {
-            name: "chromium",
-            status: "ok",
-            detail: format!("{v} (optional; enables `<three>` WebGL stages)"),
-            fix: None,
-        }),
-        None => checks.push(DoctorCheck {
-            name: "chromium",
-            status: "warn",
-            detail: "not found (optional; only needed for `<three>` WebGL stages)".into(),
-            fix: Some("Install Chromium/Chrome if you plan to render `<three>` 3D stages".into()),
         }),
     }
 
@@ -308,99 +236,6 @@ const STARTER_HTML: &str = r##"<scene width="1280" height="720" fps="30" duratio
 </scene>
 "##;
 
-const STARTER_THREE_JSON: &str = r##"{
-  "schema_version": "1.2",
-  "canvas": {
-    "width": 1280,
-    "height": 720,
-    "fps": 24,
-    "duration_secs": 3.0,
-    "background": "#080D1A"
-  },
-  "layers": [
-    {
-      "name": "bg3d",
-      "type": "three",
-      "src": "stage.html",
-      "x": 0,
-      "y": 0,
-      "workers": 2
-    },
-    {
-      "name": "headline",
-      "type": "text",
-      "x": 64,
-      "y": 600,
-      "content": "RUSTREN HYBRID 3D",
-      "font_size": 44,
-      "font_weight": "bold",
-      "color": "#F8FAFC"
-    }
-  ]
-}
-"##;
-
-const STARTER_THREE_STAGE: &str = r##"<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "/node_modules/three/build/three.module.js",
-      "three/addons/": "/node_modules/three/examples/jsm/"
-    }
-  }
-  </script>
-  <style>html,body{margin:0;overflow:hidden;background:#080D1A}canvas{display:block;width:100vw;height:100vh}</style>
-</head>
-<body>
-<script type="module">
-  import * as THREE from 'three';
-  import { createFastFxaaRenderer } from '/three-kit/blocks/fxaa_renderer.mjs';
-
-  const W = window.innerWidth || 1280;
-  const H = window.innerHeight || 720;
-  const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'high-performance' });
-  renderer.setSize(W, H, false);
-  renderer.setPixelRatio(1);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  document.body.appendChild(renderer.domElement);
-
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#080D1A');
-  const camera = new THREE.PerspectiveCamera(42, W / H, 0.1, 100);
-  camera.position.set(0, 0.4, 5.2);
-  camera.lookAt(0, 0, 0);
-
-  const key = new THREE.DirectionalLight(0xffedd5, 2.2);
-  key.position.set(4, 5, 5);
-  scene.add(key);
-  const rim = new THREE.DirectionalLight(0x22d3ee, 1.8);
-  rim.position.set(-4, 2, -4);
-  scene.add(rim);
-  scene.add(new THREE.AmbientLight(0x334155, 0.7));
-
-  const hero = new THREE.Mesh(
-    new THREE.TorusKnotGeometry(1.0, 0.34, 128, 24),
-    new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.45, roughness: 0.28 })
-  );
-  scene.add(hero);
-
-  const fxaa = createFastFxaaRenderer(renderer, { width: W, height: H });
-  window.renderFrame = (t) => {
-    const sec = Number(t) || 0;
-    hero.rotation.y = sec * 1.4;
-    hero.rotation.x = sec * 0.6;
-    fxaa.render(scene, camera);
-  };
-  window.renderFrame(0);
-  window.__SCENE_READY__ = true;
-</script>
-</body>
-</html>
-"##;
-
 fn write_scaffold_file(path: &Path, content: &str, force: bool) -> Result<()> {
     if path.exists() && !force {
         bail!(
@@ -425,13 +260,6 @@ pub(crate) fn cmd_init(dir: PathBuf, template: InitTemplate, force: bool) -> Res
             let p = dir.join("scene.html");
             write_scaffold_file(&p, STARTER_HTML, force)?;
             p
-        }
-        InitTemplate::Three => {
-            let stage = dir.join("stage.html");
-            let scene = dir.join("scene.json");
-            write_scaffold_file(&stage, STARTER_THREE_STAGE, force)?;
-            write_scaffold_file(&scene, STARTER_THREE_JSON, force)?;
-            scene
         }
     };
 

@@ -74,12 +74,6 @@
       "path": "skills/stick-figure/SKILL.md",
       "category": "character",
       "description": "Native browserless stick-figure cartoon explainers and multi-shot silent visual stories."
-    },
-    {
-      "name": "three-3d",
-      "path": "skills/three-3d/SKILL.md",
-      "category": "hybrid-3d",
-      "description": "Hybrid 2.5D/3D video workflow pairing zero-React Three.js stages with rustren compositing."
     }
   ]
 }

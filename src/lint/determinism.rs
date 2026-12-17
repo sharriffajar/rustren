@@ -67,7 +67,6 @@ fn collect_layer_determinism(
             LayerKind::Text { .. } => *has_text = true,
             LayerKind::Image { src, .. }
             | LayerKind::Video { src, .. }
-            | LayerKind::Three { src, .. }
             | LayerKind::Svg { src, .. }
                 if is_remote(src) =>
             {
@@ -135,7 +134,6 @@ fn check_layer_assets(
             LayerKind::Image { src, .. } => Some((src.as_str(), "image")),
             LayerKind::Svg { src, .. } => Some((src.as_str(), "svg")),
             LayerKind::Video { src, .. } => Some((src.as_str(), "video")),
-            LayerKind::Three { src, .. } => Some((src.as_str(), "three")),
             LayerKind::Lottie { src, .. } => Some((src.as_str(), "lottie")),
             LayerKind::Caption { src: Some(src), .. } => Some((src.as_str(), "caption")),
             LayerKind::Waveform { audio_src: Some(src), .. } => Some((src.as_str(), "waveform audio")),

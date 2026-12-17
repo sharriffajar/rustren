@@ -315,21 +315,6 @@ class VideoLayer(TypedDict, total=False):
     muted: bool
     rotation: float
 
-class ThreeLayer(TypedDict, total=False):
-    """ThreeLayer. Required: src."""
-    type: Literal["three"]
-    x: float
-    y: float
-    width: float
-    height: float
-    src: str
-    fit: Literal["fill", "cover", "contain"]
-    focal_x: float
-    focal_y: float
-    rotation: float
-    alpha: bool
-    workers: int
-
 class WaveformLayer(TypedDict, total=False):
     """WaveformLayer. Required: width, height."""
     type: Literal["waveform"]
@@ -469,7 +454,7 @@ class IncludeLayer(TypedDict, total=False):
     variables: dict[str, str]
     animations: list[Animation]
 
-Layer = Union[ContainerLayer, RectLayer, CircleLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, ThreeLayer, WaveformLayer, LottieLayer, ParticlesLayer, Mesh3dLayer, Scene3dLayer, CaptionLayer, PathLayer, IncludeLayer]
+Layer = Union[ContainerLayer, RectLayer, CircleLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, WaveformLayer, LottieLayer, ParticlesLayer, Mesh3dLayer, Scene3dLayer, CaptionLayer, PathLayer, IncludeLayer]
 
 class Canvas(TypedDict, total=False):
     """Required: width, height, fps, duration_secs."""

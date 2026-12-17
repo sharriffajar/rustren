@@ -64,7 +64,7 @@ rustren qa out.mp4 --json
 | `capabilities` | Machine-readable engine features | none |
 | `qa <video>` | Black/frozen frame & loudness smoke test | `--json` |
 | `diff <a> <b>` | Pixel MAE or `--structural` JSON diff | `-t`, `--structural` |
-| `doctor` | Verify binary, ffmpeg, runtime, Chromium & skills | `--json` |
+| `doctor` | Verify binary, ffmpeg & skills | `--json` |
 | `init [dir]` | Scaffold starter project (`2d`, `html`, `three`) | `--template`, `--force` |
 | `update` | Self-update prebuilt binary, runtime & skills | `--check`, `--version`, `--force`, `--json` |
 
@@ -113,7 +113,6 @@ Root tag is `<scene>` (not `<html>`). Standard `kebab-case` attributes and inlin
 - `skills/caption-clips/SKILL.md` — vertical karaoke caption clips
 - `skills/lyric-video/SKILL.md` — LRC-synced lyric videos
 - `skills/reanimate/SKILL.md` — reference video style dissection
-- `skills/three-3d/SKILL.md` — hybrid 2.5D/3D Three.js stage + `rustren` compositor (`scripts/render_three.mjs`)
 
 ## Changelog
 

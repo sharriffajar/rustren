@@ -160,7 +160,7 @@ pub(super) fn clear_svg_raster_cache() {
 pub(super) fn layer_overwrites_full_canvas_opaquely(
     layer: &Layer,
     assets: &AssetStore,
-    scene_duration: f32,
+    _scene_duration: f32,
     time_sec: f32,
     canvas_w: u32,
     canvas_h: u32,
@@ -278,35 +278,6 @@ pub(super) fn layer_overwrites_full_canvas_opaquely(
             }
             video_like_overwrites_full_canvas(
                 layer, *x, *y, *width, *height, src, *opacity, *rotation, *scale, time_sec,
-                assets, canvas_w, canvas_h,
-            )
-        }
-        LayerKind::Three {
-            x,
-            y,
-            width,
-            height,
-            src,
-            alpha,
-            fit,
-            opacity,
-            rotation,
-            scale,
-            ..
-        } => {
-            if *alpha || *fit == FitSpec::Contain {
-                return false;
-            }
-            let key = crate::assets::three_video_store_key(
-                src,
-                layer,
-                scene_duration,
-                *width,
-                *height,
-                *alpha,
-            );
-            video_like_overwrites_full_canvas(
-                layer, *x, *y, *width, *height, &key, *opacity, *rotation, *scale, time_sec,
                 assets, canvas_w, canvas_h,
             )
         }
@@ -992,7 +963,7 @@ pub(super) fn render_lottie_layer(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_video_layer(
     layer: &Layer,
-    scene_duration: f32,
+    _scene_duration: f32,
     time_sec: f32,
     assets: &AssetStore,
     pixmap: &mut Pixmap,
@@ -1065,63 +1036,6 @@ pub(super) fn render_video_layer(
                 video.height,
                 frame_data,
                 !video.has_alpha && luma_key.is_none(),
-            )?;
-        }
-        LayerKind::Three {
-            x,
-            y,
-            width,
-            height,
-            src,
-            alpha,
-            fit,
-            focal_x,
-            focal_y,
-            opacity,
-            rotation,
-            scale,
-            ..
-        } => {
-            let video = assets
-                .get_three_video(src, layer, scene_duration, *width, *height, *alpha)
-                .ok_or_else(|| anyhow!("Three.js stage video not preloaded: {}", src))?;
-            let local_t = (time_sec - layer.start_sec).max(0.0);
-            let frame_idx = video_frame_index_at(
-                local_t,
-                0.0,
-                None,
-                1.0,
-                false,
-                video.fps,
-                video.frame_count,
-            );
-            let eff_focal_x =
-                eval_property(&layer.animations, AnimProperty::FocalX, time_sec, *focal_x)
-                    .clamp(0.0, 1.0);
-            let eff_focal_y =
-                eval_property(&layer.animations, AnimProperty::FocalY, time_sec, *focal_y)
-                    .clamp(0.0, 1.0);
-            let frame = video.frame(frame_idx)?;
-            draw_rgba_frame(
-                pixmap,
-                layer,
-                layout_override,
-                time_sec,
-                parent_opacity,
-                *x,
-                *y,
-                *width,
-                *height,
-                *opacity,
-                *rotation,
-                *scale,
-                *fit,
-                eff_focal_x,
-                eff_focal_y,
-                video.width,
-                video.height,
-                frame.as_slice(),
-                !video.has_alpha,
             )?;
         }
         _ => unreachable!(),

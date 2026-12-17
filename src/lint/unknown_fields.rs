@@ -104,7 +104,6 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
     ("image", &["x", "y", "width", "height", "src", "fit", "opacity", "rotation", "scale"]),
     ("svg", &["x", "y", "width", "height", "src", "path_progress", "stroke_dashoffset", "stroke_dasharray", "opacity", "rotation", "scale"]),
     ("video", &["x", "y", "width", "height", "src", "fit", "trim_start_sec", "trim_end_sec", "playback_rate", "loop_video", "loop", "focal_x", "focal_y", "luma_key", "volume", "muted", "opacity", "rotation", "scale"]),
-    ("three", &["x", "y", "width", "height", "src", "alpha", "workers", "fit", "focal_x", "focal_y", "opacity", "rotation", "scale"]),
     ("waveform", &["x", "y", "width", "height", "bars", "bar_gap", "color", "seed", "speed", "audio_src", "audio_offset_sec", "sensitivity", "opacity", "rotation", "scale"]),
     ("lottie", &["x", "y", "width", "height", "src", "loop_animation", "speed", "progress", "color_overrides", "opacity", "rotation", "scale"]),
     ("particles", &["x", "y", "width", "height", "count", "seed", "speed", "gravity", "spread", "angle", "size", "color", "colors", "shape", "opacity", "rotation", "scale"]),

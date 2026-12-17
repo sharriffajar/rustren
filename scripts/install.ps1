@@ -28,19 +28,6 @@ try {
 
     Write-Host "Installed rustren to $(Join-Path $InstallDir 'rustren.exe')"
 
-    # Install companion 3D runtime (render_three.mjs, preview_three.mjs, three-kit, starter-mocap) if published in release
-    $ShareDir = if ($env:RUSTREN_SHARE_DIR) { $env:RUSTREN_SHARE_DIR } else { Join-Path $env:LOCALAPPDATA "rustren\share" }
-    $RuntimeUrl = "https://github.com/$Repo/releases/latest/download/rustren-runtime.tar.gz"
-    try {
-        $RtArchive = Join-Path $TmpDir "rustren-runtime.tar.gz"
-        Invoke-WebRequest -Uri $RuntimeUrl -OutFile $RtArchive -UseBasicParsing
-        New-Item -ItemType Directory -Path $ShareDir -Force | Out-Null
-        tar -xzf $RtArchive -C $ShareDir
-        Write-Host "Installed companion runtime to $ShareDir"
-    } catch {
-        # Best-effort: older releases (<= v0.7.0) did not bundle rustren-runtime.tar.gz
-    }
-
     # Install agent skills for Claude Code / AI coding agents (disable with RUSTREN_NO_SKILLS=1)
     if ($env:RUSTREN_NO_SKILLS -ne "1") {
         try {
@@ -53,7 +40,7 @@ try {
             $GenreList = @(
                 "caption-clips", "dark-story", "editorial-data", "living-diorama",
                 "lyric-video", "product-showcase", "reanimate", "retro-print",
-                "simple-motion", "sketch-explainer", "stick-figure", "three-3d"
+                "simple-motion", "sketch-explainer", "stick-figure"
             )
             try {
                 $ManifestPath = Join-Path $SkillDir "manifest.json"

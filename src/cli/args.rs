@@ -367,7 +367,7 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Diagnose environment dependencies (ffmpeg, ffprobe, 3D runtime, node, chromium, skills, updates)
+    /// Diagnose environment dependencies (ffmpeg, ffprobe, skills, updates)
     Doctor {
         /// Emit machine-readable JSON report
         #[arg(long)]
@@ -378,7 +378,7 @@ pub(crate) enum Commands {
         /// Target directory to create (defaults to current directory)
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// Starter template (`2d`, `html`, or `three`)
+        /// Starter template (`2d` or `html`)
         #[arg(long, value_enum, default_value_t = super::setup::InitTemplate::TwoD)]
         template: super::setup::InitTemplate,
         /// Overwrite existing files in the target directory

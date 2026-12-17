@@ -446,18 +446,6 @@ fn parse_layer_element(
             muted: attr_bool(elem, &["muted"]),
             opacity, rotation, scale,
         },
-        "three" => LayerKind::Three {
-            x, y,
-            width: get_attr_f32(elem, "width"),
-            height: get_attr_f32(elem, "height"),
-            src: get_attr_str(elem, "src").unwrap_or_default(),
-            alpha: attr_bool(elem, &["alpha"]),
-            workers: get_attr_f32(elem, "workers").map(|v| v.round().max(1.0) as u32),
-            fit: parse_fit(get_attr_str(elem, "fit").as_deref()),
-            focal_x: attr_f32(elem, &["focal-x", "focal_x"]).unwrap_or(0.5),
-            focal_y: attr_f32(elem, &["focal-y", "focal_y"]).unwrap_or(0.5),
-            opacity, rotation, scale,
-        },
         "waveform" => LayerKind::Waveform {
             x, y,
             width: get_attr_f32(elem, "width").unwrap_or(200.0),

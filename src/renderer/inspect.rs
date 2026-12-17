@@ -134,7 +134,7 @@ fn is_container_backdrop(layer: &LayerLayoutInfo, container_w: f32, container_h:
 fn is_full_canvas_backdrop(layer: &LayerLayoutInfo, canvas_w: f32, canvas_h: f32) -> bool {
     matches!(
         layer.layer_type.as_str(),
-        "three" | "video" | "rect" | "image"
+        "video" | "rect" | "image"
     ) && layer.w >= canvas_w * 0.90
         && layer.h >= canvas_h * 0.90
 }
@@ -688,29 +688,13 @@ fn inspect_layer_layout(
             opacity,
             scale,
             ..
-        }
-        | LayerKind::Three {
-            src,
-            x,
-            y,
-            width,
-            height,
-            opacity,
-            scale,
-            ..
         } => {
             let (vx, vy) = resolve_xy(layer, layout_override, *x, *y, local_t);
-            let (sw, sh) = match &layer.kind {
-                LayerKind::Three { alpha, .. } => assets
-                    .get_three_video(src, layer, scene_duration, *width, *height, *alpha)
-                    .map(|v| (v.width as f32, v.height as f32))
-                    .unwrap_or((canvas_w, canvas_h)),
-                _ => assets
-                    .videos
-                    .get(src)
-                    .map(|v| (v.width as f32, v.height as f32))
-                    .unwrap_or((0.0, 0.0)),
-            };
+            let (sw, sh) = assets
+                .videos
+                .get(src)
+                .map(|v| (v.width as f32, v.height as f32))
+                .unwrap_or((0.0, 0.0));
             let base_w = layout_override.map(|b| b.w).or(*width).unwrap_or(sw);
             let base_h = layout_override.map(|b| b.h).or(*height).unwrap_or(sh);
             let s = eval_property(&layer.animations, AnimProperty::Scale, local_t, *scale);
@@ -718,15 +702,10 @@ fn inspect_layer_layout(
             let h = eval_property(&layer.animations, AnimProperty::Height, local_t, base_h) * s;
             let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
                 * parent_opacity;
-            let layer_type = if matches!(layer.kind, LayerKind::Three { .. }) {
-                "three"
-            } else {
-                "video"
-            };
             LayerLayoutInfo {
                 path: path.to_string(),
                 name: layer.name.clone(),
-                layer_type: layer_type.to_string(),
+                layer_type: "video".to_string(),
                 x: vx,
                 y: vy,
                 w,

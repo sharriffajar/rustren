@@ -2063,23 +2063,21 @@ fn test_native_caption_layer_renders_only_during_active_cue() {
 }
 
 #[test]
-fn test_diagnose_layout_ignores_full_canvas_three_and_text_contained_in_rect_pill() {
+fn test_diagnose_layout_ignores_full_canvas_backdrop_and_text_contained_in_rect_pill() {
     let dir = std::env::temp_dir().join(format!(
         "rustren_inspect_overlay_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("stage.html"), "<html></html>").unwrap();
 
     let json = r##"{
         "canvas": { "width": 400, "height": 200, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
         "layers": [
             {
-                "type": "three",
-                "name": "full_canvas_3d",
-                "src": "stage.html",
-                "x": 0, "y": 0, "width": 400, "height": 200
+                "type": "rect",
+                "name": "full_canvas_backdrop",
+                "x": 0, "y": 0, "width": 400, "height": 200, "color": "#111111"
             },
             {
                 "type": "rect",

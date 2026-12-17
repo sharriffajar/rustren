@@ -5,6 +5,9 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+### Removed
+- **Headless Chromium / Three.js integration**: removed the `<three>` layer kind, MCP `snapshot_three` tool, `scripts/render_three.mjs` / `preview_three.mjs` runtime, `three-kit/`, `starter-mocap` assets, `three-3d` skill, `init --template three`, and Node/Chromium doctor checks. `scene3d` (Jolteon CPU) is now the sole 3D path.
+
 ### Added (Jolteon 3D)
 - **Native Jolteon CPU 3D (`scene3d` layer)**: vendored zero-dependency `jolteon-ir`, `jolteon-bvh`, and `jolteon-cpu` crates (MIT, see `THIRD_PARTY_LICENSES.md`) as core rustren dependencies; new `scene3d` layer renders `.glb` with OpenPBR, CSM shadows, TAA/FXAA, AgX tonemapping, transparent RGBA compositing, per-timestamp glTF TRS animation (STEP/LINEAR/CUBICSPLINE + node hierarchy), and smart BVH/IBL reuse when only the camera moves.
 - **Strict 3D oracle telemetry in validation**: `rustren validate --strict` (alias for `--strict-determinism`) runs Jolteon's `--strict` oracle over every `scene3d` layer and reports clip/visibility/exposure/NaN telemetry in text and JSON output (`scene3d` field).

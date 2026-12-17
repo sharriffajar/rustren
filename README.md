@@ -20,7 +20,6 @@ Browserless 2.5D video render engine in Rust — built to be **fast** and **pred
 | **CLI (`rustren`)** | Zero-clone prebuilt binary (`.exe`/Linux/macOS/Termux), 150+ fps MP4, `rustren update` self-updater | [Quick Install](#quick-install-prebuilt-binary--no-rust-or-git-clone-required) |
 | **AI Agent / MCP** | Claude Code, Cursor, Antigravity (pair with LottieFiles Creator MCP) | `rustren mcp` + [SKILL.md](SKILL.md) |
 | **HTTP Render API** | Serverless / programmatic cloud MP4 & `/snapshot` rendering | `rustren serve` / [`llms.txt`](https://nvm.web.id/rustren/llms.txt) |
-| **Hybrid 3D (Three.js)** | Zero-framework 1-canvas 3D stages + FFmpeg direct-overlay compositing (`<1s` Rust overlay overhead on 67s 1080p) | [HYBRID_3D_ARCHITECTURE.md](docs/HYBRID_3D_ARCHITECTURE.md) + [three-3d](skills/three-3d/SKILL.md) |
 
 > **Pipeline:** `JSON / HTML` → **Compiler (IR)** → **Schema Validate** → **Preview (`snapshot` / `layout`)** → **Renderer** → `MP4`
 
@@ -185,7 +184,7 @@ cargo install rustren
 ```bash
 npx skills add sharriffajar/rustren
 ```
-Installs the root `rustren` skill plus all 12 genre skills defined in [skills/manifest.json](skills/manifest.json) (`caption-clips`, `dark-story`, `editorial-data`, `living-diorama`, `lyric-video`, `product-showcase`, `reanimate`, `retro-print`, `simple-motion`, `sketch-explainer`, `stick-figure`, `three-3d`).
+Installs the root `rustren` skill plus all 11 genre skills defined in [skills/manifest.json](skills/manifest.json) (`caption-clips`, `dark-story`, `editorial-data`, `living-diorama`, `lyric-video`, `product-showcase`, `reanimate`, `retro-print`, `simple-motion`, `sketch-explainer`, `stick-figure`).
 
 ### Build from Source
 ```bash
@@ -295,8 +294,7 @@ author → measure → repair loop without shelling out. Available in every buil
 | `add_layer`, `remove_layer`, `update_layer`, `add_animation`, `update_animation`, `reorder_layers`, `update_canvas`, `patch_scene` | Transactional scene editing (including RFC 6902 JSON Patch); fully validated before atomic write — original scene stays untouched on any error |
 | `validate_scene` | Unified validation pipeline (unknown fields, capabilities, lint, assets, HTML source, optional determinism) |
 | `snapshot_scene` | Render `t`/`times` to PNG (or contact `sheet`) and return inline MCP `image/png` content directly for vision inspection |
-| `snapshot_three` | Fast keyframe PNG/sheet directly from a Three.js `stage.html` via `scripts/preview_three.mjs` (skips full MP4 pre-render; returns inline MCP `image/png`) |
-| `inspect_layout` | Computed boxes + measured text, optional `diagnose` (instant `<10ms` fast path on `<three>` scenes) |
+| `inspect_layout` | Computed boxes + measured text, optional `diagnose` (instant `<10ms` fast path on static layers) |
 | `diff_scenes` | Visual regression against another scene at `t` |
 | `render_preview` | Fast draft preview MP4 (default 480p / 12fps / crf 28 / ultrafast) for cheap motion checks |
 | `render_video` | Full-resolution MP4 render (`crf`, `preset`, `composition`) |

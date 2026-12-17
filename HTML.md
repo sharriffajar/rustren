@@ -34,7 +34,6 @@ Attributes accept `kebab-case` (preferred), `snake_case`, or inline CSS `style="
 | `<image>` | `x`, `y`, `width`, `height`, `src`, `fit` (`cover` \| `contain` \| `fill`) |
 | `<svg>` | `x`, `y`, `width`, `height`, `src` (file path or inline `<svg viewBox="0 0 W H">`), `scale`, `path-progress`, `stroke-dashoffset`, `stroke-dasharray` |
 | `<video>` | `x`, `y`, `width`, `height`, `src`, `fit`, `trim-start`, `trim-end`, `playback-rate`, `loop`, `focal-x`, `focal-y`, `luma-key`, `volume`, `muted` *(supports VP9/VP8 alpha WebM)* |
-| `<three>` | `x`, `y`, `width`, `height`, `src` (local Three.js HTML exposing `window.renderFrame(t)`), `alpha` (`true` for transparent VP9 WebM), `workers`, `fit`, `focal-x`, `focal-y` *(content-addressed `.rustren_cache/` + `--draft` aware)* |
 | `<waveform>` | `x`, `y`, `width`, `height`, `bars`, `bar-gap`, `color`, `seed`, `speed`, `audio-src`, `audio-offset-sec`, `sensitivity` |
 | `<lottie>` | `x`, `y`, `width`, `height`, `src`, `loop`, `speed`, `progress`, `color-overrides` (JSON map string) |
 | `<particles>` | `x`, `y`, `width`, `height`, `shape` (`circle` \| `rect` \| `confetti`), `count`, `seed`, `speed`, `gravity`, `spread`, `angle`, `size`, `color`, `colors` |

@@ -57,7 +57,7 @@ fn skills_manifest_matches_repo_directory_installers_and_readme() {
         manifest_genres, disk_genres,
         "skills/manifest.json drifted from skills/*/SKILL.md on disk"
     );
-    assert_eq!(manifest_genres.len(), 12, "expected all 12 genre skills in manifest");
+    assert_eq!(manifest_genres.len(), 11, "expected all 11 genre skills in manifest");
 
     // 3. `scripts/install.sh` fetches manifest & keeps fallback synchronized.
     let install_sh = read("scripts/install.sh");

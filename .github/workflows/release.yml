@@ -126,12 +126,9 @@ jobs:
           fi
           exit $missing
 
-      - name: Package companion 3D runtime & skills bundle
+      - name: Package skills & docs bundle
         run: |
-          mkdir -p runtime-stage/scripts runtime-stage/assets
-          cp scripts/render_three.mjs scripts/preview_three.mjs runtime-stage/scripts/
-          cp -r three-kit runtime-stage/three-kit
-          cp -r assets/starter-mocap runtime-stage/assets/starter-mocap
+          mkdir -p runtime-stage
           cp -r skills runtime-stage/skills
           cp SKILL.md REFERENCE.md HTML.md runtime-stage/
           tar -czf release-assets/rustren-runtime.tar.gz -C runtime-stage .

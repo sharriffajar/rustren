@@ -703,36 +703,6 @@ pub fn detect_direct_overlay_plan(
                     scale,
                 )
             }
-            LayerKind::Three {
-                x,
-                y,
-                width,
-                height,
-                src,
-                alpha,
-                fit,
-                focal_x,
-                focal_y,
-                opacity,
-                rotation,
-                scale,
-                ..
-            } => {
-                if *alpha {
-                    return None;
-                }
-                let key = crate::assets::three_video_store_key(
-                    src,
-                    base_layer,
-                    scene.canvas.duration_secs,
-                    *width,
-                    *height,
-                    *alpha,
-                );
-                (
-                    x, y, width, height, key, fit, focal_x, focal_y, opacity, rotation, scale,
-                )
-            }
             _ => return None,
         };
 
@@ -1005,7 +975,6 @@ fn compute_region_signature(layers: &[Layer], time_sec: f32, dur: f32) -> Option
         }
         match &l.kind {
             LayerKind::Video { .. }
-            | LayerKind::Three { .. }
             | LayerKind::Waveform { .. }
             | LayerKind::Lottie { .. }
             | LayerKind::Caption { .. }
@@ -1603,13 +1572,6 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
             scale,
             ..
         }
-        | LayerKind::Three {
-            x,
-            y,
-            rotation,
-            scale,
-            ..
-        }
         | LayerKind::Waveform {
             x,
             y,
@@ -2032,7 +1994,7 @@ fn render_layer_inner(
             parent_opacity,
             parent_transform,
         ),
-        LayerKind::Video { .. } | LayerKind::Three { .. } => media::render_video_layer(
+        LayerKind::Video { .. } => media::render_video_layer(
             layer,
             scene_duration,
             time_sec,

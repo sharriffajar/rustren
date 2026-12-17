@@ -25,7 +25,7 @@ pub struct HtmlCompiler;
 const MAX_INCLUDE_DEPTH: usize = 8;
 
 const SELF_CLOSING_TAGS: &[&str] = &[
-    "rect", "circle", "text", "image", "svg", "scene3d", "mesh3d", "waveform", "lottie", "video", "three", "particles",
+    "rect", "circle", "text", "image", "svg", "scene3d", "mesh3d", "waveform", "lottie", "video", "particles",
     "container", "div", "section", "p", "span", "h1", "h2", "h3", "img", "animate", "animation",
     "include", "matte", "profile", "font", "audio", "path", "line", "polygon", "polyline",
     "ellipse", "g",

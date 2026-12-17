@@ -173,15 +173,6 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
                 scale_opt(height, s);
             }
         }
-        LayerKind::Three { x, y, width, height, .. } => {
-            *x *= s;
-            *y *= s;
-            // When width/height are omitted, <three> renders directly at the
-            // already-scaled draft canvas dimensions; never multiply `scale`
-            // by `s` (which caused s^2 double-shrink and broke direct-overlay).
-            scale_opt(width, s);
-            scale_opt(height, s);
-        }
         LayerKind::Svg { x, y, width, height, stroke_dashoffset, stroke_dasharray, .. } => {
             *x *= s;
             *y *= s;

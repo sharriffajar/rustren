@@ -248,7 +248,6 @@ pub(super) fn build_taffy_child_node(
                 | LayerKind::Text { x, y, .. }
                 | LayerKind::Image { x, y, .. }
                 | LayerKind::Video { x, y, .. }
-                | LayerKind::Three { x, y, .. }
                 | LayerKind::Waveform { x, y, .. }
                 | LayerKind::Lottie { x, y, .. }
                 | LayerKind::Particles { x, y, .. }
@@ -388,7 +387,6 @@ pub(super) fn build_taffy_child_node(
         LayerKind::Container { .. } => unreachable!(),
         LayerKind::Image { width, height, .. }
         | LayerKind::Video { width, height, .. }
-        | LayerKind::Three { width, height, .. }
         | LayerKind::Lottie { width, height, .. }
         | LayerKind::Svg { width, height, .. } => (
             width.map(Dimension::Length).unwrap_or(Dimension::Auto),
