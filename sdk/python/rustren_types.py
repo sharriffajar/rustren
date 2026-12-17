@@ -307,6 +307,7 @@ class LottieLayer(TypedDict, total=False):
 class Scene3dLayer(TypedDict, total=False):
     """Scene3dLayer."""
     type: Literal["scene3d"]
+    studio_cyclorama: bool
     width: float
     height: float
     src: str

@@ -663,6 +663,8 @@ pub enum LayerKind {
         frame_scene: bool,
         #[serde(default = "default_true")]
         strict: bool,
+        #[serde(default)]
+        studio_cyclorama: bool,
     },
 }
 

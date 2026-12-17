@@ -52,6 +52,7 @@ fn walk_layers(
                 camera_el,
                 camera_fill,
                 frame_scene,
+                studio_cyclorama,
                 ..
             } => {
                 if src.trim().is_empty() {
@@ -105,6 +106,7 @@ fn walk_layers(
                     frame_scene: *frame_scene,
                     strict: true,
                     seed: 42,
+                    studio_cyclorama: *studio_cyclorama,
                 };
                 let audit = match Scene3dBridge::load(&resolved, opts)
                     .and_then(|mut bridge| bridge.render_at(0.0))

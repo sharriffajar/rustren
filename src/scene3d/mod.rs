@@ -3,6 +3,7 @@
 pub mod bridge;
 pub mod cache;
 pub mod gltf_anim;
+pub mod profile;
 pub mod validate;
 
 pub use bridge::Scene3dOptions;

@@ -3192,6 +3192,10 @@
         "echo": {
           "$ref": "#/$defs/Echo"
         },
+        "studio_cyclorama": {
+          "type": "boolean",
+          "default": false
+        },
         "animations": {
           "type": "array",
           "items": {

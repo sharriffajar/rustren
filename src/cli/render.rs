@@ -903,7 +903,10 @@ pub(crate) fn render_snapshots(
         {
             fs::create_dir_all(parent)?;
         }
+        let t_enc = std::time::Instant::now();
         frames[0].1.save(output)?;
+        crate::scene3d::profile::record_encode(t_enc.elapsed().as_secs_f64() * 1000.0);
+        crate::scene3d::profile::report("snapshot");
         return Ok(());
     }
 

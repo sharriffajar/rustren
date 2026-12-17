@@ -1511,6 +1511,7 @@ pub(super) fn render_scene3d_layer(
             camera_fill,
             frame_scene,
             strict,
+            studio_cyclorama,
         } => {
             let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
             let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
@@ -1576,10 +1577,13 @@ pub(super) fn render_scene3d_layer(
                 frame_scene: *frame_scene,
                 strict: *strict,
                 seed: 42,
+                studio_cyclorama: *studio_cyclorama,
             };
+            let t_load = std::time::Instant::now();
             let key = scene3d_cache::Scene3dCacheKey::new(&path, env, &opts);
             let entry = scene3d_cache::load_or_get(key, &path, opts)
                 .map_err(anyhow::Error::msg)?;
+            let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
             let mut bridge = entry.lock().unwrap_or_else(|e| e.into_inner());
             // Animate the 3D camera with the layer's common rotate_y (azimuth) and
             // rotate_x (elevation) channels; the cached BVH/IBL is reused.
@@ -1595,6 +1599,7 @@ pub(super) fn render_scene3d_layer(
             }
             let local_t = (time_sec - layer.start_sec).max(0.0);
             let frame = bridge.render_at(local_t).map_err(anyhow::Error::msg)?;
+            let t_composite = std::time::Instant::now();
             if frame.rgba8.len() != (region_w as usize) * (region_h as usize) * 4 {
                 return Err(anyhow!(
                     "Scene3d renderer returned {} bytes for {}x{}",
@@ -1627,6 +1632,13 @@ pub(super) fn render_scene3d_layer(
                 &paint,
                 Transform::identity(),
                 None,
+            );
+            let composite_ms = t_composite.elapsed().as_secs_f64() * 1000.0;
+            crate::scene3d::profile::record_frame(
+                load_ms + frame.timings.bvh_or_load_ms,
+                frame.timings.ibl_setup_ms,
+                frame.timings.render_pixels_ms,
+                composite_ms,
             );
             Ok(())
         }

@@ -495,6 +495,8 @@ export interface LottieLayer extends BaseLayer {
 
 export interface Scene3dLayer extends BaseLayer {
   type: "scene3d";
+  /** default: false */
+  studio_cyclorama?: boolean;
   /** min: 1 */
   width?: number;
   /** min: 1 */
