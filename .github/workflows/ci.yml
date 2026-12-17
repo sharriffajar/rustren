@@ -17,14 +17,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Run clippy
         run: cargo clippy --all-targets
-      - name: Run clippy (gpu-3d feature)
-        run: cargo clippy --all-targets --features gpu-3d -- -D warnings
       - name: Test slim CLI build (no server/studio deps)
         run: cargo test --no-default-features
       - name: Run unit & conformance tests
         run: cargo test
-      - name: Run gpu-3d feature tests
-        run: cargo test --features gpu-3d
       - name: Run dark-story Python toolkit tests
         run: python3 -m unittest discover -s skills/dark-story/tests -v
       - name: Run reanimate Python toolkit tests

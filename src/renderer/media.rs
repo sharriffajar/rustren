@@ -1666,51 +1666,6 @@ pub(super) fn render_mesh3d_layer(
                 None => None,
             };
 
-            // GPU fast-path for GLB and procedural primitive layers when `gpu-3d`
-            // is enabled (CPU rasterizer remains the fallback for tiny rects or
-            // hosts without a usable GPU adapter).
-            #[cfg(feature = "gpu-3d")]
-            {
-                let gpu_key = src
-                    .as_deref()
-                    .filter(|p| !p.trim().is_empty())
-                    .unwrap_or(match primitive {
-                        Mesh3dPrimitive::Cube => "primitive:cube",
-                        Mesh3dPrimitive::Sphere => "primitive:sphere",
-                        Mesh3dPrimitive::Pyramid => "primitive:pyramid",
-                        Mesh3dPrimitive::Torus => "primitive:torus",
-                    });
-                let handled = crate::renderer::wgpu3d::layer::try_render_mesh3d(
-                    pixmap,
-                    &mesh,
-                    &crate::renderer::wgpu3d::layer::GpuMeshLayerParams {
-                        src: gpu_key,
-                        texture: texture_path.zip(mesh_texture.as_deref()),
-                        x: rx,
-                        y: ry,
-                        width: w,
-                        height: h,
-                        fov: *fov,
-                        color,
-                        opacity: op,
-                        rotate_x: rot_x,
-                        rotate_y: rot_y,
-                        rotate_z: rot_z,
-                        cel_blend: *cel_blend,
-                        ink_outline: *ink_outline,
-                        ink_threshold: *ink_threshold,
-                        ink_color,
-                        bloom: *bloom,
-                        bloom_threshold: *bloom_threshold,
-                        bloom_strength: *bloom_strength,
-                        wireframe: *wireframe,
-                    },
-                );
-                if handled {
-                    return Ok(());
-                }
-            }
-
             let light_dir = light_dir.unwrap_or([0.5, -1.0, 0.5]);
 
             render_mesh3d_to_pixmap(

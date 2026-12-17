@@ -163,22 +163,6 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
         }),
     }
 
-    #[cfg(feature = "gpu-3d")]
-    match crate::renderer::wgpu3d::probe_adapter() {
-        Ok(info) => checks.push(DoctorCheck {
-            name: "wgpu_adapter",
-            status: "ok",
-            detail: format!("{} ({}, {})", info.name, info.backend, info.device_type),
-            fix: None,
-        }),
-        Err(e) => checks.push(DoctorCheck {
-            name: "wgpu_adapter",
-            status: "warn",
-            detail: format!("unavailable ({e}); mesh3d layers will fall back to the CPU rasterizer"),
-            fix: Some("Install a Vulkan/Metal/DX12 driver or Mesa Lavapipe for software Vulkan".into()),
-        }),
-    }
-
     // Agent skills check
     let skills_root = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))

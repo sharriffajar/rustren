@@ -1,7 +1,5 @@
 pub mod args;
 pub mod gate;
-#[cfg(feature = "gpu-3d")]
-pub mod gpu3d;
 pub mod inspect;
 pub mod render;
 pub mod setup;

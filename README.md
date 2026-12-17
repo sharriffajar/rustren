@@ -158,7 +158,6 @@ rustren render examples/cuboid_carousel.html -o cuboid.mp4
 - **Advanced Motion**: Multi-stop `keyframes[]`, precompiled math `expr`, custom `spring` physics, `cubic_bezier` + Penner easings, color interpolation, and SVG path/stroke animation.
 - **AI Authoring & Debugging**: Zero-encode `snapshot` & `layout` diagnostics (CLI, MCP, and HTTP API), `validate` linting (`--strict-determinism`, `--fix`, `--error-format json`), a single `gate` command (schema + capabilities + lint + blank-frame probes + optional video QA), `diff --structural` scene-graph comparison, `--profile` timing breakdown, and `SKILL.md` auto-installed to `~/.claude/skills/rustren/SKILL.md` by the 1-liner installers.
 - **Native CPU 3D (`scene3d` layer, Jolteon)**: zero-dependency `jolteon-cpu` renderer embedded in rustren with OpenPBR, CSM shadows, TAA/FXAA, AgX tonemapping, glTF TRS animation, transparent RGBA compositing over 2D layers, smart BVH/IBL reuse, and `--strict` oracle telemetry in `rustren validate --strict`.
-- **Opt-in GPU 3D (`--features gpu-3d`)**: legacy wgpu 2-pass HDR renderer for `.glb` `mesh3d` layers with PBR/Anime cel shading, depth ink outline, bloom, ACES tonemapping, transparent RGBA/WebM alpha, layout QA anchors, and `rustren gpu3d info|qa|render` subcommands (bundled example: `examples/gpu3d_scene.json`).
 
 ## Prerequisites & Installation
 - **`ffmpeg`** (and `ffprobe` for `video` layers) available in `PATH`

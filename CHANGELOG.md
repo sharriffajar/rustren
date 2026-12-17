@@ -5,23 +5,11 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
-### Added
-- **Opt-in wgpu GPU 3D (`--features gpu-3d`)**: merged the standalone `rustren_wgpu` renderer into `rustren` as an internal module with 2-pass HDR PBR/Anime cel shading, depth discontinuity ink outline, bright-pass bloom, ACES tonemapping, transparent RGBA/WebM VP9 alpha, and layout QA anchors.
-  - `mesh3d` layers (GLB and procedural primitives) automatically use the GPU fast-path when `gpu-3d` is enabled, including embedded glTF materials/textures, sidecar `texture`, `wireframe`, and per-layer post controls (`cel_blend`, `ink_outline`, `ink_threshold`, `ink_color`, `bloom`, `bloom_threshold`, `bloom_strength`). Layers fall back to the CPU software rasterizer when no GPU adapter is available or the layer rect is smaller than 64px.
-  - Added `rustren gpu3d info|qa|render <scene.json>` subcommands, `gpu_3d` capability reporting, and a `wgpu_adapter` check in `rustren doctor`.
-  - GPU layer renderers are cached across frames and resized in place for animated `scale`; generated TypeScript/Python SDK types include the new `mesh3d` fields.
-  - CI now runs `cargo clippy --all-targets --features gpu-3d -- -D warnings` and `cargo test --features gpu-3d`.
-
-### Changed
-- **MCP `snapshot_three` test hygiene**: the real-Chromium assertion now skips cleanly when the local browser cannot launch (missing Chromium/sandbox), while mock-script assertions and non-environment failures still run.
-
 ### Added (Jolteon 3D)
 - **Native Jolteon CPU 3D (`scene3d` layer)**: vendored zero-dependency `jolteon-ir`, `jolteon-bvh`, and `jolteon-cpu` crates (MIT, see `THIRD_PARTY_LICENSES.md`) as core rustren dependencies; new `scene3d` layer renders `.glb` with OpenPBR, CSM shadows, TAA/FXAA, AgX tonemapping, transparent RGBA compositing, per-timestamp glTF TRS animation (STEP/LINEAR/CUBICSPLINE + node hierarchy), and smart BVH/IBL reuse when only the camera moves.
 - **Strict 3D oracle telemetry in validation**: `rustren validate --strict` (alias for `--strict-determinism`) runs Jolteon's `--strict` oracle over every `scene3d` layer and reports clip/visibility/exposure/NaN telemetry in text and JSON output (`scene3d` field).
 - **Scene3d schema & SDK**: added `Scene3dLayer` to `schema.json`, TypeScript/Python SDK types, `rustren capabilities` (`"scene3d": true`), HTML `<scene3d>` parsing, asset resolution, and lint/determinism checks.
 
-### Fixed
-- **GPU `mesh3d` per-frame updates**: the cached GPU layer renderer now reads object state from `spec.objects` each frame, so animated `rotate_x`/`rotate_y`/`rotate_z`, tint, and post changes apply instead of rendering the initial pose.
 
 ## [0.7.2] - 2026-12-16
 
