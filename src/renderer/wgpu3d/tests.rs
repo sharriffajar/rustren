@@ -128,6 +128,46 @@ fn test_mesh3d_layer_uses_gpu_path_for_glb() {
 }
 
 #[test]
+fn test_gpu_mesh3d_wireframe_layer() {
+    if probe_adapter().is_err() {
+        return;
+    }
+    crate::renderer::clear_extra_render_caches();
+    let mesh = crate::renderer::mesh3d::Mesh::cube();
+    let mut pixmap = tiny_skia::Pixmap::new(160, 160).unwrap();
+    let params = crate::renderer::wgpu3d::layer::GpuMeshLayerParams {
+        src: "primitive:cube",
+        texture: None,
+        x: 0.0,
+        y: 0.0,
+        width: 160.0,
+        height: 160.0,
+        fov: 45.0,
+        color: "#38BDF8",
+        opacity: 1.0,
+        rotate_x: 20.0,
+        rotate_y: 30.0,
+        rotate_z: 0.0,
+        cel_blend: 0.0,
+        ink_outline: false,
+        ink_threshold: 0.018,
+        ink_color: "#080A14",
+        bloom: false,
+        bloom_threshold: 0.72,
+        bloom_strength: 0.55,
+        wireframe: true,
+    };
+    let handled = crate::renderer::wgpu3d::layer::try_render_mesh3d(&mut pixmap, &mesh, &params);
+    assert!(handled, "GPU wireframe layer should be handled");
+    let nonzero = pixmap
+        .data()
+        .chunks_exact(4)
+        .filter(|c| c[3] > 0)
+        .count();
+    assert!(nonzero > 0, "GPU wireframe layer should draw pixels");
+}
+
+#[test]
 fn test_webm_alpha_preserves_transparency() {
     let glb = format!("{}/assets/mesh_cube.glb", env!("CARGO_MANIFEST_DIR"));
     if !std::path::Path::new(&glb).exists() || probe_adapter().is_err() {
@@ -181,6 +221,7 @@ fn test_webm_alpha_preserves_transparency() {
             hop_freq: 4.2,
             instances: 1,
             instance_spacing: 2.4,
+            wireframe: false,
         }],
     };
 
@@ -291,6 +332,7 @@ fn test_headless_wgpu_alpha_cel_ink_and_bloom() {
             hop_freq: 4.0,
             instances: 1,
             instance_spacing: 2.0,
+            wireframe: false,
         }],
     };
 

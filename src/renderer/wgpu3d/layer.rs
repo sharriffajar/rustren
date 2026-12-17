@@ -18,6 +18,7 @@ struct GpuMeshCacheKey {
     height: u32,
     vertex_count: usize,
     index_count: usize,
+    wireframe: bool,
 }
 
 struct GpuMeshEntry {
@@ -55,6 +56,7 @@ pub(crate) struct GpuMeshLayerParams<'a> {
     pub bloom: bool,
     pub bloom_threshold: f32,
     pub bloom_strength: f32,
+    pub wireframe: bool,
 }
 
 /// Render a `Mesh3d` layer's preloaded GLB mesh with the wgpu renderer into
@@ -96,6 +98,7 @@ pub(crate) fn try_render_mesh3d(
         height: region_h,
         vertex_count: mesh.vertices.len(),
         index_count: mesh.indices.len(),
+        wireframe: params.wireframe,
     };
 
     let entry = {
@@ -198,6 +201,9 @@ fn build_entry(
         radius = radius.max(v.position.length());
     }
     let radius = radius.max(0.001);
+    if params.wireframe && mesh.indices.len() < 3 {
+        return Err("wireframe mesh has no triangles".to_string());
+    }
 
     let vertices = mesh
         .vertices
@@ -268,6 +274,7 @@ fn build_entry(
             hop_freq: 4.2,
             instances: 1,
             instance_spacing: 0.0,
+            wireframe: params.wireframe,
         }],
     };
 

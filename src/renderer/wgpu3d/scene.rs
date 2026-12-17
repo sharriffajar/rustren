@@ -149,6 +149,8 @@ pub struct ObjectSpec {
     pub instances: u32,
     #[serde(default = "default_spacing")]
     pub instance_spacing: f32,
+    #[serde(default)]
+    pub wireframe: bool,
 }
 
 fn default_width() -> u32 {

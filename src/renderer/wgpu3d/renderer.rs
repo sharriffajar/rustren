@@ -46,6 +46,8 @@ struct GpuObject {
     vb: wgpu::Buffer,
     ib: wgpu::Buffer,
     index_count: u32,
+    wireframe_ib: Option<wgpu::Buffer>,
+    wireframe_index_count: u32,
     inst_buf: wgpu::Buffer,
     inst_data: Vec<InstanceRaw>,
     tex_bg: wgpu::BindGroup,
@@ -85,6 +87,7 @@ pub struct RustrenWgpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     main_pipeline: wgpu::RenderPipeline,
+    wireframe_pipeline: wgpu::RenderPipeline,
     post_pipeline: wgpu::RenderPipeline,
     objects: Vec<GpuObject>,
     floor_vb: wgpu::Buffer,
@@ -152,6 +155,24 @@ fn create_rgba_texture_bg(
             },
         ],
     })
+}
+
+fn build_wireframe_indices(indices: &[u32]) -> Vec<u32> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for tri in indices.chunks_exact(3) {
+        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            if a == b {
+                continue;
+            }
+            let key = if a < b { (a, b) } else { (b, a) };
+            if seen.insert(key) {
+                out.push(a);
+                out.push(b);
+            }
+        }
+    }
+    out
 }
 
 fn post_uniforms(spec: &SceneSpec) -> PostUniforms {
@@ -424,6 +445,76 @@ impl RustrenWgpuRenderer {
             cache: None,
         });
 
+        let wireframe_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("wireframe-pipeline"),
+            layout: Some(&main_pl),
+            vertex: wgpu::VertexState {
+                module: &main_shader,
+                entry_point: "vs_main",
+                buffers: &[
+                    wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x3,
+                            1 => Float32x3,
+                            2 => Float32x2,
+                            3 => Float32x4,
+                            4 => Float32x2
+                        ],
+                    },
+                    wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<InstanceRaw>() as wgpu::BufferAddress,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            5 => Float32x4,
+                            6 => Float32x4,
+                            7 => Float32x4,
+                            8 => Float32x4,
+                            9 => Float32x4
+                        ],
+                    },
+                ],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &main_shader,
+                entry_point: "fs_main",
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: hdr_format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: hdr_format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: depth_format,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: spec.msaa,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+            cache: None,
+        });
+
         // Pass 2 Post-Process Pipeline (Ink Outline + Bloom + ACES + Alpha)
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("post-bgl"),
@@ -520,6 +611,23 @@ impl RustrenWgpuRenderer {
                 contents: bytemuck::cast_slice(&loaded.indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
+            let wire_indices = if obj.wireframe {
+                build_wireframe_indices(&loaded.indices)
+            } else {
+                Vec::new()
+            };
+            let (wireframe_ib, wireframe_index_count) = if wire_indices.is_empty() {
+                (None, 0)
+            } else {
+                (
+                    Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some(&format!("wire-ib-{}", obj.name)),
+                        contents: bytemuck::cast_slice(&wire_indices),
+                        usage: wgpu::BufferUsages::INDEX,
+                    })),
+                    wire_indices.len() as u32,
+                )
+            };
 
             let inst_count = obj.instances.max(1) as usize;
             let inst_data = vec![
@@ -585,6 +693,8 @@ impl RustrenWgpuRenderer {
                 vb,
                 ib,
                 index_count: loaded.indices.len() as u32,
+                wireframe_ib,
+                wireframe_index_count,
                 inst_buf,
                 inst_data,
                 tex_bg,
@@ -789,6 +899,7 @@ impl RustrenWgpuRenderer {
             device,
             queue,
             main_pipeline,
+            wireframe_pipeline,
             post_pipeline,
             objects,
             floor_vb,
@@ -940,7 +1051,7 @@ impl RustrenWgpuRenderer {
                 vp: vp.to_cols_array_2d(),
                 cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 1.0],
                 params: [t, cel, 0.0, if obj.has_texture { 1.0 } else { 0.0 }],
-                extra: [0.0; 4],
+                extra: [0.0, 0.0, 0.0, if obj.spec.wireframe { 1.0 } else { 0.0 }],
             };
             self.queue
                 .write_buffer(&obj.u_buf, 0, bytemuck::bytes_of(&ou));
@@ -1043,8 +1154,21 @@ impl RustrenWgpuRenderer {
                 rpass.set_bind_group(1, &obj.tex_bg, &[]);
                 rpass.set_vertex_buffer(0, obj.vb.slice(..));
                 rpass.set_vertex_buffer(1, obj.inst_buf.slice(..));
-                rpass.set_index_buffer(obj.ib.slice(..), wgpu::IndexFormat::Uint32);
-                rpass.draw_indexed(0..obj.index_count, 0, 0..obj.spec.instances.max(1));
+                if obj.spec.wireframe {
+                    if let Some(ref wire_ib) = obj.wireframe_ib {
+                        rpass.set_pipeline(&self.wireframe_pipeline);
+                        rpass.set_index_buffer(wire_ib.slice(..), wgpu::IndexFormat::Uint32);
+                        rpass.draw_indexed(
+                            0..obj.wireframe_index_count,
+                            0,
+                            0..obj.spec.instances.max(1),
+                        );
+                    }
+                } else {
+                    rpass.set_pipeline(&self.main_pipeline);
+                    rpass.set_index_buffer(obj.ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..obj.index_count, 0, 0..obj.spec.instances.max(1));
+                }
             }
         }
 

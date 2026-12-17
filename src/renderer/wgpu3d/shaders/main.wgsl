@@ -71,6 +71,13 @@ fn fs_main(in: VertexOut) -> FragOut {
     let is_floor = u.params.z;
     let has_tex = u.params.w;
 
+    // Wireframe edge rendering
+    if (u.extra.w > 0.5) {
+        out.color = vec4<f32>(in.base_color.rgb, in.base_color.a);
+        out.depth_mask = vec4<f32>(clamp(in.view_dist / 40.0, 0.0, 1.0), 1.0, 0.0, 1.0);
+        return out;
+    }
+
     // Stylized studio turntable floor
     if (is_floor > 0.5) {
         let p = in.world_pos.xz;
