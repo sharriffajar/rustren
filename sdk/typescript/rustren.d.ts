@@ -652,6 +652,20 @@ export interface Mesh3dLayer extends BaseLayer {
   light_dir?: number[];
   /** default: false */
   wireframe?: boolean;
+  /** 0.0 = PBR, 1.0 = 3-band anime cel shading (GPU renderer); default: 0.0; min: 0; max: 1 */
+  cel_blend?: number;
+  /** default: false */
+  ink_outline?: boolean;
+  /** default: 0.018 */
+  ink_threshold?: number;
+  /** default: "#080A14" */
+  ink_color?: HexColor;
+  /** default: false */
+  bloom?: boolean;
+  /** default: 0.72 */
+  bloom_threshold?: number;
+  /** default: 0.55 */
+  bloom_strength?: number;
 }
 
 export interface CaptionLayer extends BaseLayer {

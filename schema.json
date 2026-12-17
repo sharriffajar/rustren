@@ -4314,6 +4314,37 @@
           "type": "boolean",
           "default": false
         },
+        "cel_blend": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.0,
+          "description": "0.0 = PBR, 1.0 = 3-band anime cel shading (GPU renderer)"
+        },
+        "ink_outline": {
+          "type": "boolean",
+          "default": false
+        },
+        "ink_threshold": {
+          "type": "number",
+          "default": 0.018
+        },
+        "ink_color": {
+          "$ref": "#/$defs/HexColor",
+          "default": "#080A14"
+        },
+        "bloom": {
+          "type": "boolean",
+          "default": false
+        },
+        "bloom_threshold": {
+          "type": "number",
+          "default": 0.72
+        },
+        "bloom_strength": {
+          "type": "number",
+          "default": 0.55
+        },
         "animations": {
           "type": "array",
           "items": {

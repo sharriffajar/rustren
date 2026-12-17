@@ -30,6 +30,10 @@ def_fns! {
 def_fns! {
     fn default_mesh3d_fov() -> f32 = 45.0;
     fn default_mesh3d_color() -> String = "#38BDF8".to_string();
+    fn default_mesh3d_ink_threshold() -> f32 = 0.018;
+    fn default_mesh3d_ink_color() -> String = "#080A14".to_string();
+    fn default_mesh3d_bloom_threshold() -> f32 = 0.72;
+    fn default_mesh3d_bloom_strength() -> f32 = 0.55;
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -890,6 +894,21 @@ pub enum LayerKind {
         light_dir: Option<[f32; 3]>,
         #[serde(default)]
         wireframe: bool,
+        /// 0.0 = PBR, 1.0 = 3-band anime cel shading (GPU renderer)
+        #[serde(default)]
+        cel_blend: f32,
+        #[serde(default)]
+        ink_outline: bool,
+        #[serde(default = "default_mesh3d_ink_threshold")]
+        ink_threshold: f32,
+        #[serde(default = "default_mesh3d_ink_color")]
+        ink_color: String,
+        #[serde(default)]
+        bloom: bool,
+        #[serde(default = "default_mesh3d_bloom_threshold")]
+        bloom_threshold: f32,
+        #[serde(default = "default_mesh3d_bloom_strength")]
+        bloom_strength: f32,
     },
 }
 

@@ -1271,10 +1271,10 @@ mod exp_3d_phase2_tests {
             if chunk[3] == 0 {
                 continue;
             }
-            if chunk[0] > chunk[2] + 25 {
+            if chunk[0] > chunk[2].saturating_add(25) {
                 warm += 1;
             }
-            if chunk[2] > chunk[0] + 25 {
+            if chunk[2] > chunk[0].saturating_add(25) {
                 cool += 1;
             }
         }

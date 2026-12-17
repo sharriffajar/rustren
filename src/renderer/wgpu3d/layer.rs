@@ -1,5 +1,5 @@
-use crate::renderer::mesh3d::Mesh;
-use crate::renderer::wgpu3d::gltf_loader::{LoadedMesh, Vertex};
+use crate::renderer::mesh3d::{Mesh, MeshTexture};
+use crate::renderer::wgpu3d::gltf_loader::{LoadedMesh, LoadedTexture, Vertex};
 use crate::renderer::wgpu3d::renderer::RustrenWgpuRenderer;
 use crate::renderer::wgpu3d::scene::{
     CameraSpec, FloorSpec, ObjectSpec, PostSpec, SceneSpec,
@@ -13,6 +13,7 @@ const MAX_GPU_MESH_CACHE_ENTRIES: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct GpuMeshCacheKey {
     src: String,
+    texture: Option<(String, u32, u32, usize)>,
     width: u32,
     height: u32,
     vertex_count: usize,
@@ -34,37 +35,48 @@ pub(crate) fn clear_cache() {
         .clear();
 }
 
+pub(crate) struct GpuMeshLayerParams<'a> {
+    pub src: &'a str,
+    pub texture: Option<(&'a str, &'a MeshTexture)>,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub fov: f32,
+    pub color: &'a str,
+    pub opacity: f32,
+    pub rotate_x: f32,
+    pub rotate_y: f32,
+    pub rotate_z: f32,
+    pub cel_blend: f32,
+    pub ink_outline: bool,
+    pub ink_threshold: f32,
+    pub ink_color: &'a str,
+    pub bloom: bool,
+    pub bloom_threshold: f32,
+    pub bloom_strength: f32,
+}
+
 /// Render a `Mesh3d` layer's preloaded GLB mesh with the wgpu renderer into
 /// `target` at `(x, y)` sized `width x height`. Returns `false` when the layer
 /// should fall back to the CPU software rasterizer (e.g. tiny rect or no GPU).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn try_render_mesh3d(
     target: &mut Pixmap,
     mesh: &Mesh,
-    src: &str,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    fov: f32,
-    color: &str,
-    opacity: f32,
-    rotate_x: f32,
-    rotate_y: f32,
-    rotate_z: f32,
+    params: &GpuMeshLayerParams<'_>,
 ) -> bool {
-    if opacity <= 0.0 {
+    if params.opacity <= 0.0 {
         return true;
     }
-    let x0 = x as i32;
-    let y0 = y as i32;
-    let region_w = ((x + width) as i32 - x0).max(0) as u32;
-    let region_h = ((y + height) as i32 - y0).max(0) as u32;
+    let x0 = params.x as i32;
+    let y0 = params.y as i32;
+    let region_w = ((params.x + params.width) as i32 - x0).max(0) as u32;
+    let region_h = ((params.y + params.height) as i32 - y0).max(0) as u32;
     if region_w < 64 || region_h < 64 {
         return false;
     }
 
-    let tint = crate::animation::parse_rgba_u8(color)
+    let tint = crate::animation::parse_rgba_u8(params.color)
         .map(|[r, g, b, a]| {
             [
                 r as f32 / 255.0,
@@ -76,7 +88,10 @@ pub(crate) fn try_render_mesh3d(
         .unwrap_or([0.22, 0.74, 0.97, 1.0]);
 
     let key = GpuMeshCacheKey {
-        src: src.to_string(),
+        src: params.src.to_string(),
+        texture: params
+            .texture
+            .map(|(path, tex)| (path.to_string(), tex.width, tex.height, tex.pixels.len())),
         width: region_w,
         height: region_h,
         vertex_count: mesh.vertices.len(),
@@ -93,7 +108,7 @@ pub(crate) fn try_render_mesh3d(
             if cache.len() >= MAX_GPU_MESH_CACHE_ENTRIES {
                 cache.clear();
             }
-            let Ok(entry) = build_entry(mesh, src, region_w, region_h, tint) else {
+            let Ok(entry) = build_entry(mesh, params, region_w, region_h, tint) else {
                 return false;
             };
             let entry = Arc::new(Mutex::new(entry));
@@ -103,20 +118,37 @@ pub(crate) fn try_render_mesh3d(
     };
 
     let mut guard = entry.lock().unwrap_or_else(|e| e.into_inner());
-    let safe_fov = if fov.is_finite() {
-        fov.clamp(1.0, 179.0)
+    let safe_fov = if params.fov.is_finite() {
+        params.fov.clamp(1.0, 179.0)
     } else {
         45.0
     };
     let half_fov = (safe_fov.to_radians() / 2.0).tan();
     let view_dist = (guard.radius * 1.15 / half_fov).max(0.5);
+    let ink_color = crate::animation::parse_rgba_u8(params.ink_color)
+        .map(|[r, g, b, _]| {
+            [
+                r as f32 / 255.0,
+                g as f32 / 255.0,
+                b as f32 / 255.0,
+            ]
+        })
+        .unwrap_or([0.03, 0.04, 0.08]);
 
     {
         let spec = &mut guard.renderer.spec;
         spec.camera.fov_deg = safe_fov;
         spec.camera.distance = view_dist;
+        spec.post.cel_blend = params.cel_blend;
+        spec.post.ink_outline = params.ink_outline;
+        spec.post.ink_threshold = params.ink_threshold;
+        spec.post.ink_color = ink_color;
+        spec.post.bloom = params.bloom;
+        spec.post.bloom_threshold = params.bloom_threshold;
+        spec.post.bloom_strength = params.bloom_strength;
+        spec.post.aces_tonemap = true;
         let obj = &mut spec.objects[0];
-        obj.rot_deg = [rotate_x, rotate_y, rotate_z];
+        obj.rot_deg = [params.rotate_x, params.rotate_y, params.rotate_z];
         obj.scale = 1.0;
         obj.pos = [0.0; 3];
         obj.tint = tint;
@@ -136,7 +168,7 @@ pub(crate) fn try_render_mesh3d(
         return false;
     };
     let paint = PixmapPaint {
-        opacity,
+        opacity: params.opacity,
         ..Default::default()
     };
     target.draw_pixmap(
@@ -152,7 +184,7 @@ pub(crate) fn try_render_mesh3d(
 
 fn build_entry(
     mesh: &Mesh,
-    src: &str,
+    params: &GpuMeshLayerParams<'_>,
     width: u32,
     height: u32,
     tint: [f32; 4],
@@ -173,17 +205,22 @@ fn build_entry(
         .map(|v| Vertex {
             pos: v.position.to_array(),
             normal: v.normal.to_array(),
-            uv: v.uv,
+            uv: [v.uv[0], 1.0 - v.uv[1]],
             color: [1.0; 4],
             mat: [0.0, 0.8],
         })
         .collect();
+    let base_texture = params.texture.map(|(_, tex)| LoadedTexture {
+        width: tex.width,
+        height: tex.height,
+        rgba: tex.pixels.clone(),
+    });
     let loaded = LoadedMesh {
         vertices,
         indices: mesh.indices.clone(),
         local_min: min_v,
         local_max: max_v,
-        base_texture: None,
+        base_texture,
     };
 
     let spec = SceneSpec {
@@ -206,19 +243,19 @@ fn build_entry(
             use_spring_intro: false,
         },
         post: PostSpec {
-            cel_blend: 0.0,
+            cel_blend: params.cel_blend,
             cel_morph_window: None,
-            ink_outline: false,
-            ink_threshold: 0.0,
-            ink_color: [0.0, 0.0, 0.0],
-            bloom: false,
-            bloom_threshold: 0.0,
-            bloom_strength: 0.0,
+            ink_outline: params.ink_outline,
+            ink_threshold: params.ink_threshold,
+            ink_color: [0.03, 0.04, 0.08],
+            bloom: params.bloom,
+            bloom_threshold: params.bloom_threshold,
+            bloom_strength: params.bloom_strength,
             aces_tonemap: true,
         },
         objects: vec![ObjectSpec {
-            name: src.to_string(),
-            glb: src.to_string(),
+            name: params.src.to_string(),
+            glb: params.src.to_string(),
             pos: [0.0; 3],
             rot_deg: [0.0; 3],
             scale: 1.0,

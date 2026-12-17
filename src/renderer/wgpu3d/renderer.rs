@@ -100,6 +100,7 @@ pub struct RustrenWgpuRenderer {
     scene_depth_mask_view: wgpu::TextureView,
     hw_depth_view: wgpu::TextureView,
     // Pass 2 Final RGBA8 output target + readback
+    post_u_buf: wgpu::Buffer,
     post_bg: wgpu::BindGroup,
     final_tex: wgpu::Texture,
     final_view: wgpu::TextureView,
@@ -153,6 +154,65 @@ fn create_rgba_texture_bg(
     })
 }
 
+fn post_uniforms(spec: &SceneSpec) -> PostUniforms {
+    PostUniforms {
+        ink_params: [
+            1.0 / spec.width as f32,
+            1.0 / spec.height as f32,
+            if spec.post.ink_outline { 1.0 } else { 0.0 },
+            spec.post.ink_threshold,
+        ],
+        ink_color_bloom: [
+            spec.post.ink_color[0],
+            spec.post.ink_color[1],
+            spec.post.ink_color[2],
+            if spec.post.bloom { 1.0 } else { 0.0 },
+        ],
+        tone_params: [
+            spec.post.bloom_threshold,
+            spec.post.bloom_strength,
+            if spec.post.aces_tonemap { 1.0 } else { 0.0 },
+            if spec.alpha { 1.0 } else { 0.0 },
+        ],
+    }
+}
+
+
+fn compute_object_model(obj: &ObjectSpec, t: f32, inst_idx: usize) -> Mat4 {
+        let exp_t = (t - obj.explode_start_s).max(0.0);
+        let exp = if obj.explode_offset.iter().any(|v| v.abs() > f32::EPSILON) {
+            spring(
+                exp_t,
+                SpringConfig {
+                    stiffness: 110.0,
+                    damping: 15.0,
+                    mass: 1.0,
+                },
+            )
+        } else {
+            0.0
+        };
+
+        let mut base_pos = Vec3::from(obj.pos) + Vec3::from(obj.explode_offset) * exp;
+        if obj.instances > 1 {
+            let side = (obj.instances as f32).sqrt().ceil() as i32;
+            let gx = (inst_idx as i32 % side) - side / 2;
+            let gz = (inst_idx as i32 / side) - side / 2;
+            base_pos.x += gx as f32 * obj.instance_spacing;
+            base_pos.z += gz as f32 * obj.instance_spacing;
+        }
+        if obj.hop_amp > 0.0 {
+            let phase = t * obj.hop_freq + inst_idx as f32 * 0.45;
+            base_pos.y += phase.sin().abs() * obj.hop_amp;
+        }
+
+        let rx = obj.rot_deg[0].to_radians();
+        let ry = (obj.rot_deg[1] + obj.spin_y_deg_per_s * t).to_radians();
+        let rz = obj.rot_deg[2].to_radians();
+        Mat4::from_translation(base_pos)
+            * Mat4::from_euler(EulerRot::YXZ, ry, rx, rz)
+            * Mat4::from_scale(Vec3::splat(obj.scale))
+    }
 impl RustrenWgpuRenderer {
     pub fn new(spec: SceneSpec, base_dir: Option<&Path>) -> Result<Self, String> {
         spec.validate()?;
@@ -672,26 +732,7 @@ impl RustrenWgpuRenderer {
         let hw_depth_view = hw_depth_tex.create_view(&Default::default());
 
         // Pass 2 Post Uniforms + Final RGBA8 Output
-        let post_u = PostUniforms {
-            ink_params: [
-                1.0 / spec.width as f32,
-                1.0 / spec.height as f32,
-                if spec.post.ink_outline { 1.0 } else { 0.0 },
-                spec.post.ink_threshold,
-            ],
-            ink_color_bloom: [
-                spec.post.ink_color[0],
-                spec.post.ink_color[1],
-                spec.post.ink_color[2],
-                if spec.post.bloom { 1.0 } else { 0.0 },
-            ],
-            tone_params: [
-                spec.post.bloom_threshold,
-                spec.post.bloom_strength,
-                if spec.post.aces_tonemap { 1.0 } else { 0.0 },
-                if spec.alpha { 1.0 } else { 0.0 },
-            ],
-        };
+        let post_u = post_uniforms(&spec);
         let post_u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("post-u"),
             contents: bytemuck::bytes_of(&post_u),
@@ -761,6 +802,7 @@ impl RustrenWgpuRenderer {
             scene_color_view,
             scene_depth_mask_view,
             hw_depth_view,
+            post_u_buf,
             post_bg,
             final_tex,
             final_view,
@@ -803,41 +845,7 @@ impl RustrenWgpuRenderer {
         (pos, proj * view)
     }
 
-    fn compute_object_model(&self, obj: &ObjectSpec, t: f32, inst_idx: usize) -> Mat4 {
-        let exp_t = (t - obj.explode_start_s).max(0.0);
-        let exp = if obj.explode_offset.iter().any(|v| v.abs() > f32::EPSILON) {
-            spring(
-                exp_t,
-                SpringConfig {
-                    stiffness: 110.0,
-                    damping: 15.0,
-                    mass: 1.0,
-                },
-            )
-        } else {
-            0.0
-        };
 
-        let mut base_pos = Vec3::from(obj.pos) + Vec3::from(obj.explode_offset) * exp;
-        if obj.instances > 1 {
-            let side = (obj.instances as f32).sqrt().ceil() as i32;
-            let gx = (inst_idx as i32 % side) - side / 2;
-            let gz = (inst_idx as i32 / side) - side / 2;
-            base_pos.x += gx as f32 * obj.instance_spacing;
-            base_pos.z += gz as f32 * obj.instance_spacing;
-        }
-        if obj.hop_amp > 0.0 {
-            let phase = t * obj.hop_freq + inst_idx as f32 * 0.45;
-            base_pos.y += phase.sin().abs() * obj.hop_amp;
-        }
-
-        let rx = obj.rot_deg[0].to_radians();
-        let ry = (obj.rot_deg[1] + obj.spin_y_deg_per_s * t).to_radians();
-        let rz = obj.rot_deg[2].to_radians();
-        Mat4::from_translation(base_pos)
-            * Mat4::from_euler(EulerRot::YXZ, ry, rx, rz)
-            * Mat4::from_scale(Vec3::splat(obj.scale))
-    }
 
     /// Runs Layout QA bounding-box framing checks across sampled frames BEFORE rendering
     pub fn run_layout_qa(&self, sample_frames: &[u32]) -> SceneQaSummary {
@@ -848,7 +856,7 @@ impl RustrenWgpuRenderer {
             let t = frame as f32 / self.spec.fps as f32;
             let (_cam_pos, vp) = self.camera_matrices(t);
             for obj in &self.objects {
-                let model = self.compute_object_model(&obj.spec, t, 0);
+                let model = compute_object_model(&obj.spec, t, 0);
                 let rep = evaluate_object_qa(
                     &obj.spec.name,
                     frame,
@@ -881,8 +889,18 @@ impl RustrenWgpuRenderer {
 
     /// Renders a single deterministic RGBA8 frame directly into memory (ready for rustren 2D compositing!)
     pub fn render_frame_rgba(&mut self, t: f32) -> Vec<u8> {
+        let mut out = vec![0u8; (self.unpadded_bpr * self.spec.height) as usize];
+        self.render_frame_rgba_into(t, &mut out);
+        out
+    }
+
+    /// Renders a frame into an existing RGBA8 buffer, reusing its allocation.
+    pub fn render_frame_rgba_into(&mut self, t: f32, out: &mut Vec<u8>) {
         let (cam_pos, vp) = self.camera_matrices(t);
         let cel = self.spec.cel_blend_at(t);
+        let post_u = post_uniforms(&self.spec);
+        self.queue
+            .write_buffer(&self.post_u_buf, 0, bytemuck::bytes_of(&post_u));
 
         // Update floor uniform
         if self.spec.floor.enabled {
@@ -902,40 +920,30 @@ impl RustrenWgpuRenderer {
         }
 
         // Update object uniforms & instance buffers
-        let obj_count = self.objects.len();
-        for oi in 0..obj_count {
-            let spec_clone = self.objects[oi].spec.clone();
-            let inst_n = spec_clone.instances.max(1) as usize;
+        for obj in &mut self.objects {
+            let inst_n = obj.spec.instances.max(1) as usize;
+            let tint = obj.spec.tint;
             for k in 0..inst_n {
-                let m = self.compute_object_model(&spec_clone, t, k);
-                self.objects[oi].inst_data[k] = InstanceRaw {
+                let m = compute_object_model(&obj.spec, t, k);
+                obj.inst_data[k] = InstanceRaw {
                     model: m.to_cols_array_2d(),
-                    tint: spec_clone.tint,
+                    tint,
                 };
             }
             self.queue.write_buffer(
-                &self.objects[oi].inst_buf,
+                &obj.inst_buf,
                 0,
-                bytemuck::cast_slice(&self.objects[oi].inst_data),
+                bytemuck::cast_slice(&obj.inst_data),
             );
 
             let ou = FrameUniforms {
                 vp: vp.to_cols_array_2d(),
                 cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 1.0],
-                params: [
-                    t,
-                    cel,
-                    0.0,
-                    if self.objects[oi].has_texture {
-                        1.0
-                    } else {
-                        0.0
-                    },
-                ],
+                params: [t, cel, 0.0, if obj.has_texture { 1.0 } else { 0.0 }],
                 extra: [0.0; 4],
             };
             self.queue
-                .write_buffer(&self.objects[oi].u_buf, 0, bytemuck::bytes_of(&ou));
+                .write_buffer(&obj.u_buf, 0, bytemuck::bytes_of(&ou));
         }
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -1091,7 +1099,10 @@ impl RustrenWgpuRenderer {
         self.device.poll(wgpu::Maintain::Wait);
         rx.recv().unwrap().unwrap();
 
-        let mut out = vec![0u8; (self.unpadded_bpr * self.spec.height) as usize];
+        let needed = (self.unpadded_bpr * self.spec.height) as usize;
+        if out.len() != needed {
+            out.resize(needed, 0);
+        }
         {
             let data = slice.get_mapped_range();
             if self.padded_bpr == self.unpadded_bpr {
@@ -1106,7 +1117,6 @@ impl RustrenWgpuRenderer {
             }
         }
         self.readback_buf.unmap();
-        out
     }
 
     /// Streams all frames to FFmpeg. MP4 output uses rustren's shared encoder
@@ -1142,11 +1152,12 @@ impl RustrenWgpuRenderer {
             crf,
             preset,
         )?;
+        let mut rgba = Vec::new();
+        let mut yuv = Vec::new();
         for f in 0..total {
             let t = f as f32 / self.spec.fps as f32;
-            let rgba = self.render_frame_rgba(t);
+            self.render_frame_rgba_into(t, &mut rgba);
             if even {
-                let mut yuv = Vec::new();
                 crate::renderer::rgba_to_yuv420p_fast(&rgba, width, height, &mut yuv);
                 pipe.write_frame(&yuv)?;
             } else {

@@ -577,6 +577,13 @@ fn parse_layer_element(
                 (p.len() == 3).then(|| [p[0], p[1], p[2]])
             }),
             wireframe: get_attr_str(elem, "wireframe").is_some_and(|s| s.trim().eq_ignore_ascii_case("true")),
+            cel_blend: attr_f32(elem, &["cel-blend", "cel_blend"]).unwrap_or(0.0),
+            ink_outline: attr_bool(elem, &["ink-outline", "ink_outline"]),
+            ink_threshold: get_attr_f32(elem, "ink-threshold").unwrap_or(0.018),
+            ink_color: get_attr_str(elem, "ink-color").unwrap_or_else(|| "#080A14".to_string()),
+            bloom: attr_bool(elem, &["bloom"]),
+            bloom_threshold: get_attr_f32(elem, "bloom-threshold").unwrap_or(0.72),
+            bloom_strength: get_attr_f32(elem, "bloom-strength").unwrap_or(0.55),
         },
         _ => return Ok(None),
     };

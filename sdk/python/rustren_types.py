@@ -396,6 +396,13 @@ class Mesh3dLayer(TypedDict, total=False):
     color: str
     light_dir: list[float]
     wireframe: bool
+    cel_blend: float
+    ink_outline: bool
+    ink_threshold: float
+    ink_color: str
+    bloom: bool
+    bloom_threshold: float
+    bloom_strength: float
 
 class CaptionLayer(TypedDict, total=False):
     """CaptionLayer."""

@@ -1599,6 +1599,13 @@ pub(super) fn render_mesh3d_layer(
             color,
             light_dir,
             wireframe,
+            cel_blend,
+            ink_outline,
+            ink_threshold,
+            ink_color,
+            bloom,
+            bloom_threshold,
+            bloom_strength,
         } => {
             let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
             let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
@@ -1650,41 +1657,47 @@ pub(super) fn render_mesh3d_layer(
                 }),
             };
 
+            // Texture is resolved lazily by path and cached in a `OnceLock`, so
+            // repeated frames reuse one decoded RGBA buffer.
+            let texture_path = texture.as_deref().filter(|t| !t.trim().is_empty());
+            let mesh_texture = match texture_path {
+                Some(path) => Some(crate::renderer::mesh3d::load_texture(path)?),
+                None => None,
+            };
+
             // GPU fast-path for GLB layers when `gpu-3d` is enabled (CPU
-            // rasterizer remains the fallback for primitives, textures, wireframes, etc.).
+            // rasterizer remains the fallback for primitives, wireframes, etc.).
             #[cfg(feature = "gpu-3d")]
             if !*wireframe
-                && texture
-                    .as_deref()
-                    .is_none_or(|t| t.trim().is_empty())
                 && let Some(path) = src.as_deref().filter(|p| !p.trim().is_empty())
                 && crate::renderer::wgpu3d::layer::try_render_mesh3d(
                     pixmap,
                     &mesh,
-                    path,
-                    rx,
-                    ry,
-                    w,
-                    h,
-                    *fov,
-                    color,
-                    op,
-                    rot_x,
-                    rot_y,
-                    rot_z,
+                    &crate::renderer::wgpu3d::layer::GpuMeshLayerParams {
+                        src: path,
+                        texture: texture_path.zip(mesh_texture.as_deref()),
+                        x: rx,
+                        y: ry,
+                        width: w,
+                        height: h,
+                        fov: *fov,
+                        color,
+                        opacity: op,
+                        rotate_x: rot_x,
+                        rotate_y: rot_y,
+                        rotate_z: rot_z,
+                        cel_blend: *cel_blend,
+                        ink_outline: *ink_outline,
+                        ink_threshold: *ink_threshold,
+                        ink_color,
+                        bloom: *bloom,
+                        bloom_threshold: *bloom_threshold,
+                        bloom_strength: *bloom_strength,
+                    },
                 )
             {
                 return Ok(());
             }
-
-            // Texture is resolved lazily by path and cached in a `OnceLock`, so
-            // repeated frames reuse one decoded RGBA buffer.
-            let mesh_texture = match texture {
-                Some(path) if !path.trim().is_empty() => {
-                    Some(crate::renderer::mesh3d::load_texture(path)?)
-                }
-                _ => None,
-            };
 
             let light_dir = light_dir.unwrap_or([0.5, -1.0, 0.5]);
 
