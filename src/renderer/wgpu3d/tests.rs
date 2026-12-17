@@ -1,0 +1,183 @@
+use glam::{Mat4, Vec3};
+use crate::renderer::wgpu3d::qa::{QaStatus, evaluate_object_qa};
+use crate::renderer::wgpu3d::probe_adapter;
+use crate::renderer::wgpu3d::renderer::RustrenWgpuRenderer;
+use crate::renderer::wgpu3d::scene::{
+    CameraSpec, FloorSpec, ObjectSpec, PostSpec, SceneSpec, SpringConfig, interpolate_clamped,
+    spring,
+};
+
+#[test]
+fn test_spring_and_interpolate_determinism() {
+    let cfg = SpringConfig::default();
+    assert_eq!(spring(0.0, cfg), 0.0);
+    let mid_a = spring(0.35, cfg);
+    let mid_b = spring(0.35, cfg);
+    assert_eq!(mid_a, mid_b, "spring() must be bit-exact deterministic");
+    let end = spring(2.5, cfg);
+    assert!(
+        (end - 1.0).abs() < 0.01,
+        "spring() should converge to 1.0, got {}",
+        end
+    );
+
+    assert_eq!(interpolate_clamped(-5.0, 0.0, 10.0, 100.0, 200.0), 100.0);
+    assert_eq!(interpolate_clamped(5.0, 0.0, 10.0, 100.0, 200.0), 150.0);
+    assert_eq!(interpolate_clamped(99.0, 0.0, 10.0, 100.0, 200.0), 200.0);
+}
+
+#[test]
+fn test_layout_qa_detects_out_of_bounds_and_safe() {
+    let cam = Vec3::new(0.0, 1.5, 5.0);
+    let view = Mat4::look_at_rh(cam, Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
+    let proj = Mat4::perspective_rh(40.0_f32.to_radians(), 16.0 / 9.0, 0.1, 100.0);
+    let vp = proj * view;
+
+    let ok = evaluate_object_qa(
+        "center_box",
+        0,
+        0.0,
+        Vec3::new(-0.5, 0.0, -0.5),
+        Vec3::new(0.5, 1.5, 0.5),
+        Mat4::IDENTITY,
+        vp,
+        1280,
+        720,
+    );
+    assert_eq!(ok.status, QaStatus::Safe);
+    assert!(ok.anchor_px[0] > 500.0 && ok.anchor_px[0] < 780.0);
+
+    let oob = evaluate_object_qa(
+        "clipped_box",
+        0,
+        0.0,
+        Vec3::new(-0.5, 0.0, -0.5),
+        Vec3::new(0.5, 1.5, 0.5),
+        Mat4::from_translation(Vec3::new(-6.0, 0.0, 0.0)),
+        vp,
+        1280,
+        720,
+    );
+    assert_eq!(oob.status, QaStatus::OutOfBounds);
+
+    let behind = evaluate_object_qa(
+        "behind_box",
+        0,
+        0.0,
+        Vec3::new(-0.5, 0.0, -0.5),
+        Vec3::new(0.5, 1.5, 0.5),
+        Mat4::from_translation(Vec3::new(0.0, 0.0, 12.0)),
+        vp,
+        1280,
+        720,
+    );
+    assert_eq!(behind.status, QaStatus::BehindCamera);
+}
+
+#[test]
+fn test_scene_validation_rejects_bad_configs() {
+    let mut spec = SceneSpec {
+        width: 32,
+        height: 720,
+        fps: 30,
+        duration: 2.0,
+        msaa: 4,
+        alpha: false,
+        background: [0.0, 0.0, 0.0, 1.0],
+        cull_backface: true,
+        floor: FloorSpec::default(),
+        camera: CameraSpec::default(),
+        post: PostSpec::default(),
+        objects: vec![],
+    };
+    assert!(spec.validate().is_err());
+    spec.width = 640;
+    spec.msaa = 2;
+    assert!(spec.validate().is_err());
+    spec.msaa = 4;
+    assert!(spec.validate().is_err());
+}
+
+#[test]
+fn test_headless_wgpu_alpha_cel_ink_and_bloom() {
+    let glb = format!("{}/assets/mesh_cube.glb", env!("CARGO_MANIFEST_DIR"));
+    if !std::path::Path::new(&glb).exists() {
+        return;
+    }
+    if probe_adapter().is_err() {
+        eprintln!("skipping GPU test: no compatible wgpu adapter");
+        return;
+    }
+
+    let spec = SceneSpec {
+        width: 320,
+        height: 180,
+        fps: 30,
+        duration: 2.0,
+        msaa: 4,
+        alpha: true,
+        background: [0.0, 0.0, 0.0, 0.0],
+        cull_backface: true,
+        floor: FloorSpec {
+            enabled: false,
+            ..Default::default()
+        },
+        camera: CameraSpec {
+            fov_deg: 40.0,
+            target: [0.0, 1.0, 0.0],
+            distance: 4.5,
+            height: 1.5,
+            start_angle_deg: 0.0,
+            orbit_deg: 180.0,
+            use_spring_intro: false,
+        },
+        post: PostSpec {
+            cel_blend: 1.0,
+            cel_morph_window: None,
+            ink_outline: true,
+            ink_threshold: 0.018,
+            ink_color: [0.02, 0.03, 0.06],
+            bloom: true,
+            bloom_threshold: 0.70,
+            bloom_strength: 0.55,
+            aces_tonemap: true,
+        },
+        objects: vec![ObjectSpec {
+            name: "cube".into(),
+            glb,
+            pos: [0.0, 0.0, 0.0],
+            rot_deg: [0.0, 180.0, 0.0],
+            scale: 1.0,
+            auto_normalize: true,
+            tint: [1.0, 1.0, 1.0, 1.0],
+            explode_offset: [0.0, 0.0, 0.0],
+            explode_start_s: 0.0,
+            spin_y_deg_per_s: 0.0,
+            hop_amp: 0.0,
+            hop_freq: 4.0,
+            instances: 1,
+            instance_spacing: 2.0,
+        }],
+    };
+
+    let mut renderer = RustrenWgpuRenderer::new(spec, None).expect("wgpu init failed");
+    let qa = renderer.run_layout_qa(&[0, 30, 59]);
+    assert!(qa.passed, "Layout QA failed: {:?}", qa.issues);
+
+    let rgba = renderer.render_frame_rgba(0.2);
+    assert_eq!(rgba.len(), 320 * 180 * 4);
+    assert_eq!(rgba[3], 0, "Expected transparent corner pixel in alpha mode");
+
+    let mut opaque = 0usize;
+    let mut ink_px = 0usize;
+    for px in rgba.chunks_exact(4) {
+        if px[3] > 200 {
+            opaque += 1;
+            if px[0] < 45 && px[1] < 45 && px[2] < 55 {
+                ink_px += 1;
+            }
+        }
+    }
+    assert!(opaque > 1500, "Expected visible 3D mesh pixels, got {}", opaque);
+    assert!(ink_px > 60, "Expected GPU depth ink outline pixels, got {}", ink_px);
+}

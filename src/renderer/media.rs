@@ -2,8 +2,6 @@ use anyhow::{Context, Result, anyhow};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, RwLock};
-#[cfg(feature = "exp-3d")]
-use tiny_skia::Color;
 use tiny_skia::{
     FillRule, FilterQuality, IntSize, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Rect,
     Transform,
@@ -1581,7 +1579,7 @@ pub(super) fn render_mesh3d_layer(
     pixmap: &mut Pixmap,
     layout_override: Option<LayoutBox>,
     parent_opacity: f32,
-    parent_transform: Transform,
+    _parent_transform: Transform,
 ) -> Result<()> {
     match &layer.kind {
         LayerKind::Mesh3d {

@@ -65,6 +65,8 @@ pub struct ElementCapabilities {
     pub path: bool,
     #[cfg(feature = "exp-3d")]
     pub mesh3d: bool,
+    #[cfg(feature = "gpu-3d")]
+    pub gpu_3d: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -157,6 +159,8 @@ impl CapabilityRegistry {
                     path: true,
                     #[cfg(feature = "exp-3d")]
                     mesh3d: true,
+                    #[cfg(feature = "gpu-3d")]
+                    gpu_3d: true,
                 },
                 styles: StyleCapabilities {
                     solid_color: true,

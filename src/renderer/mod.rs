@@ -17,6 +17,8 @@ mod temporal;
 #[cfg(test)]
 mod tests;
 mod text;
+#[cfg(feature = "gpu-3d")]
+pub mod wgpu3d;
 mod yuv;
 
 pub use cache::{

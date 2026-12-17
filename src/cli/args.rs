@@ -339,6 +339,12 @@ pub(crate) enum Commands {
         #[arg(long, default_value = ".rustren_cache")]
         cache_dir: PathBuf,
     },
+    /// Opt-in GPU 3D renderer (wgpu): inspect adapter, run layout QA, or render a GPU 3D scene
+    #[cfg(feature = "gpu-3d")]
+    Gpu3d {
+        #[command(subcommand)]
+        command: crate::cli::gpu3d::Gpu3dCommand,
+    },
     /// Start MCP (Model Context Protocol) stdio JSON-RPC server for AI agents
     Mcp {
         /// Path to the scene JSON file to inspect/edit

@@ -157,6 +157,7 @@ rustren render examples/cuboid_carousel.html -o cuboid.mp4
 - **Anti-OOM Media & A/V Sync**: Windowed LRU `video` decoder for long clips (`playback_rate` including reverse, `loop`, animatable `focal_x`/`focal_y`, `luma_key`, trim/volume) and multi-track `audio` with fades and ducking.
 - **Advanced Motion**: Multi-stop `keyframes[]`, precompiled math `expr`, custom `spring` physics, `cubic_bezier` + Penner easings, color interpolation, and SVG path/stroke animation.
 - **AI Authoring & Debugging**: Zero-encode `snapshot` & `layout` diagnostics (CLI, MCP, and HTTP API), `validate` linting (`--strict-determinism`, `--fix`, `--error-format json`), a single `gate` command (schema + capabilities + lint + blank-frame probes + optional video QA), `diff --structural` scene-graph comparison, `--profile` timing breakdown, and `SKILL.md` auto-installed to `~/.claude/skills/rustren/SKILL.md` by the 1-liner installers.
+- **Opt-in GPU 3D (`--features gpu-3d`)**: wgpu 2-pass HDR renderer for `.glb` models with PBR/Anime cel shading, depth ink outline, bloom, ACES tonemapping, transparent RGBA/WebM alpha, layout QA anchors, and `rustren gpu3d info|qa|render` subcommands (bundled example: `examples/gpu3d_scene.json`).
 
 ## Prerequisites & Installation
 - **`ffmpeg`** (and `ffprobe` for `video` layers) available in `PATH`

@@ -17,6 +17,16 @@ pub struct SpringConfig {
     pub mass: f32,
 }
 
+impl Default for SpringConfig {
+    fn default() -> Self {
+        Self {
+            stiffness: 120.0,
+            damping: 14.0,
+            mass: 1.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RepeatMode {

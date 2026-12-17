@@ -323,6 +323,10 @@ fn main() -> Result<()> {
                 .build()?;
             rt.block_on(studio::run_studio(Some(&input), &host, port, &cache_dir))?;
         }
+        #[cfg(feature = "gpu-3d")]
+        Commands::Gpu3d { command } => {
+            cli::gpu3d::run(command)?;
+        }
         Commands::Mcp { input } => {
             mcp::run_mcp_server(&input)?;
         }
