@@ -63,7 +63,8 @@ pub(super) fn render_layer_scoped(
         time_sec,
         layer.perspective,
     );
-    let has_3d = rot_x.abs() > 1e-4 || rot_y.abs() > 1e-4;
+    let has_3d = (rot_x.abs() > 1e-4 || rot_y.abs() > 1e-4)
+        && !matches!(layer.kind, crate::schema::LayerKind::Scene3d { .. });
     if has_3d && !layer.backface_visible {
         let n_z = rot_x.to_radians().cos() * rot_y.to_radians().cos();
         if n_z <= 1e-5 {

@@ -1581,6 +1581,18 @@ pub(super) fn render_scene3d_layer(
             let entry = scene3d_cache::load_or_get(key, &path, opts)
                 .map_err(anyhow::Error::msg)?;
             let mut bridge = entry.lock().unwrap_or_else(|e| e.into_inner());
+            // Animate the 3D camera with the layer's common rotate_y (azimuth) and
+            // rotate_x (elevation) channels; the cached BVH/IBL is reused.
+            let orbit_y = eval_property(&layer.animations, AnimProperty::RotateY, time_sec, layer.rotate_y);
+            let orbit_x = eval_property(&layer.animations, AnimProperty::RotateX, time_sec, layer.rotate_x);
+            if orbit_x.abs() > 1e-6 || orbit_y.abs() > 1e-6 {
+                bridge.frame_camera(
+                    *camera_az + orbit_y,
+                    (*camera_el + orbit_x).clamp(-85.0, 85.0),
+                    *camera_fill,
+                    *frame_scene,
+                );
+            }
             let local_t = (time_sec - layer.start_sec).max(0.0);
             let frame = bridge.render_at(local_t).map_err(anyhow::Error::msg)?;
             if frame.rgba8.len() != (region_w as usize) * (region_h as usize) * 4 {
