@@ -26,6 +26,17 @@ def_fns! {
     fn default_font_size() -> f32 = 48.0;
 }
 
+def_fns! {
+    fn default_scene3d_engine() -> String = "fast".to_string();
+    fn default_scene3d_spp() -> u32 = 16;
+    fn default_scene3d_taa_frames() -> u32 = 1;
+    fn default_scene3d_tonemap() -> String = "agx_punchy".to_string();
+    fn default_scene3d_env() -> String = "studio_3point".to_string();
+    fn default_scene3d_camera_az() -> f32 = 32.0;
+    fn default_scene3d_camera_el() -> f32 = 22.0;
+    fn default_scene3d_camera_fill() -> f32 = 0.72;
+}
+
 #[cfg(feature = "exp-3d")]
 def_fns! {
     fn default_mesh3d_fov() -> f32 = 45.0;
@@ -211,6 +222,7 @@ impl Layer {
             LayerKind::Path { .. } => "path",
             LayerKind::Svg { .. } => "svg",
             LayerKind::Container { .. } => "container",
+            LayerKind::Scene3d { .. } => "scene3d",
             #[cfg(feature = "exp-3d")]
             LayerKind::Mesh3d { .. } => "mesh3d",
         }
@@ -232,6 +244,7 @@ impl Layer {
             | LayerKind::Path { x, y, .. }
             | LayerKind::Lottie { x, y, .. }
             | LayerKind::Container { x, y, .. } => (*x, *y),
+            LayerKind::Scene3d { x, y, .. } => (*x, *y),
             #[cfg(feature = "exp-3d")]
             LayerKind::Mesh3d { x, y, .. } => (*x, *y),
         }
@@ -259,6 +272,10 @@ impl Layer {
                 *x += dx;
                 *y += dy;
             }
+            LayerKind::Scene3d { x, y, .. } => {
+                *x += dx;
+                *y += dy;
+            }
             #[cfg(feature = "exp-3d")]
             LayerKind::Mesh3d { x, y, .. } => {
                 *x += dx;
@@ -282,6 +299,7 @@ impl Layer {
             | LayerKind::Caption { scale, .. }
             | LayerKind::Path { scale, .. }
             | LayerKind::Container { scale, .. } => *scale *= factor,
+            LayerKind::Scene3d { scale, .. } => *scale *= factor,
             #[cfg(feature = "exp-3d")]
             LayerKind::Mesh3d { scale, .. } => *scale *= factor,
             _ => {}
@@ -861,6 +879,44 @@ pub enum LayerKind {
         stagger_secs: f32,
         #[serde(default)]
         children: Vec<Layer>,
+    },
+    Scene3d {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        width: f32,
+        height: f32,
+        src: String,
+        #[serde(default = "default_one")]
+        opacity: f32,
+        #[serde(default = "default_one")]
+        scale: f32,
+        /// Keep transparent background as RGBA alpha for compositing over 2D layers.
+        #[serde(default = "default_true")]
+        transparent: bool,
+        #[serde(default = "default_scene3d_engine")]
+        engine: String,
+        #[serde(default = "default_scene3d_spp")]
+        spp: u32,
+        #[serde(default = "default_scene3d_taa_frames")]
+        taa_frames: u32,
+        #[serde(default = "default_scene3d_tonemap")]
+        tonemap: String,
+        #[serde(default)]
+        exposure_ev: f32,
+        #[serde(default = "default_scene3d_env")]
+        env: String,
+        #[serde(default = "default_scene3d_camera_az")]
+        camera_az: f32,
+        #[serde(default = "default_scene3d_camera_el")]
+        camera_el: f32,
+        #[serde(default = "default_scene3d_camera_fill")]
+        camera_fill: f32,
+        #[serde(default = "default_true")]
+        frame_scene: bool,
+        #[serde(default = "default_true")]
+        strict: bool,
     },
     #[cfg(feature = "exp-3d")]
     Mesh3d {

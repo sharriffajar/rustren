@@ -1656,6 +1656,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "jolteon-bvh"
+version = "0.1.0"
+dependencies = [
+ "jolteon-ir",
+]
+
+[[package]]
+name = "jolteon-cpu"
+version = "0.1.0"
+dependencies = [
+ "jolteon-bvh",
+ "jolteon-ir",
+]
+
+[[package]]
+name = "jolteon-ir"
+version = "0.1.0"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2654,6 +2673,9 @@ dependencies = [
  "glam",
  "gltf",
  "image",
+ "jolteon-bvh",
+ "jolteon-cpu",
+ "jolteon-ir",
  "notify",
  "pollster",
  "rayon",

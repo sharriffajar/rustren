@@ -37,6 +37,7 @@ const LAYER_TYPES: &[&str] = &[
     "caption",
     "path",
     "container",
+    "scene3d",
     "mesh3d",
 ];
 
@@ -184,6 +185,10 @@ fn hash_layer_assets(
                 width.map(f32::to_bits).hash(hasher);
                 height.map(f32::to_bits).hash(hasher);
                 alpha.hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+            }
+            LayerKind::Scene3d { src, .. } => {
+                "scene3d".hash(hasher);
                 hash_asset_path_meta(hasher, base_dir, src);
             }
             #[cfg(feature = "exp-3d")]

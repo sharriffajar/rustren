@@ -100,8 +100,8 @@ pub(crate) enum Commands {
     Validate {
         /// Path to the scene JSON file
         input: PathBuf,
-        /// Also flag non-deterministic patterns (remote URLs, missing bundled fonts, repeat=infinite)
-        #[arg(long, default_value_t = false)]
+        /// Strict validation: determinism checks plus scene3d strict render oracle telemetry
+        #[arg(long, alias = "strict", default_value_t = false)]
         strict_determinism: bool,
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]

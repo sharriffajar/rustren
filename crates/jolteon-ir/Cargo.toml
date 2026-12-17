@@ -1,0 +1,6 @@
+[package]
+name = "jolteon-ir"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Zero-dependency #[repr(C)] Scene IR, math, OpenPBR v1.1.2 material & SVM bytecode definitions for Jolteon."

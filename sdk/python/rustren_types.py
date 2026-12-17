@@ -404,6 +404,27 @@ class Mesh3dLayer(TypedDict, total=False):
     bloom_threshold: float
     bloom_strength: float
 
+class Scene3dLayer(TypedDict, total=False):
+    """Scene3dLayer."""
+    type: Literal["scene3d"]
+    x: float
+    y: float
+    width: float
+    height: float
+    src: str
+    transparent: bool
+    engine: Literal["fast", "realtime", "path"]
+    spp: int
+    taa_frames: int
+    tonemap: str
+    exposure_ev: float
+    env: str
+    camera_az: float
+    camera_el: float
+    camera_fill: float
+    frame_scene: bool
+    strict: bool
+
 class CaptionLayer(TypedDict, total=False):
     """CaptionLayer."""
     type: Literal["caption"]
@@ -448,7 +469,7 @@ class IncludeLayer(TypedDict, total=False):
     variables: dict[str, str]
     animations: list[Animation]
 
-Layer = Union[ContainerLayer, RectLayer, CircleLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, ThreeLayer, WaveformLayer, LottieLayer, ParticlesLayer, Mesh3dLayer, CaptionLayer, PathLayer, IncludeLayer]
+Layer = Union[ContainerLayer, RectLayer, CircleLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, ThreeLayer, WaveformLayer, LottieLayer, ParticlesLayer, Mesh3dLayer, Scene3dLayer, CaptionLayer, PathLayer, IncludeLayer]
 
 class Canvas(TypedDict, total=False):
     """Required: width, height, fps, duration_secs."""

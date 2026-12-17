@@ -384,6 +384,8 @@ pub struct AssetStore {
     /// once at load time instead of per frame.
     #[cfg(feature = "exp-3d")]
     pub mesh3d: HashMap<String, std::sync::Arc<crate::renderer::mesh3d::Mesh>>,
+    /// Resolved local paths for `scene3d` (Jolteon) layers keyed by layer `src`.
+    pub scene3d_paths: HashMap<String, PathBuf>,
 }
 
 impl Drop for AssetStore {
@@ -698,6 +700,7 @@ impl AssetStore {
 
         #[cfg(feature = "exp-3d")]
         let mesh3d = collect_mesh3d_models(&scene.layers, cache_dir, base_dir)?;
+        let scene3d_paths = collect_scene3d_paths(&scene.layers, cache_dir, base_dir)?;
 
         Ok(Self {
             fonts,
@@ -710,6 +713,7 @@ impl AssetStore {
             captions,
             #[cfg(feature = "exp-3d")]
             mesh3d,
+            scene3d_paths,
         })
     }
 
@@ -719,6 +723,38 @@ impl AssetStore {
     pub fn load_for_scene(scene: &Scene, cache_dir: &Path) -> Result<Self> {
         Self::load_for_scene_with_base(scene, cache_dir, None)
     }
+}
+
+fn collect_scene3d_paths(
+    layers: &[Layer],
+    cache_dir: &Path,
+    base_dir: Option<&Path>,
+) -> Result<HashMap<String, PathBuf>> {
+    fn walk(
+        layers: &[Layer],
+        cache_dir: &Path,
+        base_dir: Option<&Path>,
+        out: &mut HashMap<String, PathBuf>,
+    ) -> Result<()> {
+        for layer in layers {
+            match &layer.kind {
+                LayerKind::Scene3d { src, .. } if !src.trim().is_empty() => {
+                    if !out.contains_key(src) {
+                        let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
+                        out.insert(src.clone(), path);
+                    }
+                }
+                LayerKind::Container { children, .. } => {
+                    walk(children, cache_dir, base_dir, out)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    let mut out = HashMap::new();
+    walk(layers, cache_dir, base_dir, &mut out)?;
+    Ok(out)
 }
 
 /// Parse every `Mesh3d.src` model once, resolving relative paths the same way

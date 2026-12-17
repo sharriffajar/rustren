@@ -64,6 +64,7 @@ fn test_render_frame_with_container_and_absolute() {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     };
     let frame = render_frame(&scene, &assets, 0).unwrap();
     assert_eq!(frame.len(), 320 * 240 * 4);
@@ -99,6 +100,7 @@ fn test_track_matte_alpha_and_inverted() {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     };
     let frame = render_frame(&scene, &assets, 0).unwrap();
     // Pixel at (10, 10) is outside matte -> should be black (0, 0, 0)
@@ -148,6 +150,7 @@ fn test_track_matte_inside_25d_container() {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     };
     let frame = render_frame(&scene, &assets, 0).unwrap();
     let green_pixels = frame
@@ -196,6 +199,7 @@ fn test_waveform_color_animation() {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     };
     let f0 = crate::renderer::render_frame_at_time(&scene, &assets, 0.0).unwrap();
     let f1 = crate::renderer::render_frame_at_time(&scene, &assets, 1.0).unwrap();
@@ -246,6 +250,7 @@ fn test_echo_smear_renders_trail() {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     };
     // At frame 15 (t = 0.5s), main rect is at x = 75..95, echo 1 (t=0.4s) is at x = 60..80
     let frame = render_frame(&scene, &assets, 15).unwrap();
@@ -342,6 +347,7 @@ fn test_25d_perspective_rotation_and_backface_culling() {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     };
 
     // Tilted 3D card should exhibit perspective foreshortening: left edge taller than right edge for ry > 0
@@ -407,6 +413,7 @@ fn test_z_index_depth_sorting_root_and_container() {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     };
 
     let html = r##"
@@ -446,6 +453,7 @@ fn test_surface_effects_and_particles_determinism() {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     };
 
     let html = r##"
@@ -492,6 +500,7 @@ fn test_shadow_container_fx_cache_hits() {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     };
 
     let html = r##"
@@ -665,6 +674,7 @@ mod exp_3d_tests {
             captions: HashMap::new(),
             #[cfg(feature = "exp-3d")]
             mesh3d: HashMap::new(),
+            scene3d_paths: std::collections::HashMap::new(),
         };
 
         // Render same frame twice
@@ -825,6 +835,7 @@ mod exp_3d_tests {
                 captions: HashMap::new(),
                 #[cfg(feature = "exp-3d")]
                 mesh3d: HashMap::new(),
+                scene3d_paths: std::collections::HashMap::new(),
             };
 
             let frame = crate::renderer::render_frame_at_time(&scene, &assets, 0.0).unwrap();
@@ -888,6 +899,7 @@ mod exp_3d_tests {
                 captions: HashMap::new(),
                 #[cfg(feature = "exp-3d")]
                 mesh3d: HashMap::new(),
+                scene3d_paths: std::collections::HashMap::new(),
             };
             let frame = crate::renderer::render_frame_at_time(&scene, &assets, 0.0).unwrap();
             let non_zero = frame.chunks_exact(4).filter(|c| c[3] > 0).count();
@@ -1394,6 +1406,7 @@ fn test_assets() -> AssetStore {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     }
 }
 

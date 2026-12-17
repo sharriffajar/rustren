@@ -69,7 +69,8 @@ Copyright: only animate images the user owns or is licensed to use. Ask the user
 - Particles & experimental 3D:
   - `particles` is built-in (`shape: "circle" | "rect" | "confetti"`, `count`, `seed`, `speed`, `gravity`, `colors`).
   - `mesh3d` (CPU software 3D primitives & `.glb`/`.gltf`) is **opt-in** via `cargo build --features exp-3d`; check `rustren capabilities` for `"mesh3d": true` before using it.
-  - `gpu3d` (wgpu GPU 3D `.glb` renderer with PBR/cel, ink outline, bloom, alpha) is **opt-in** via `cargo build --features gpu-3d`; use `rustren gpu3d info|qa|render <scene.json>` and check `rustren capabilities` for `"gpu_3d": true`.
+  - `scene3d` is the native Jolteon CPU 3D layer (zero external renderer deps; works on Android/Termux/CI without Vulkan): `{"type":"scene3d","src":"model.glb","x":0,"y":0,"width":1280,"height":720,"transparent":true,"engine":"fast","spp":16,"tonemap":"agx_punchy","env":"studio_3point","camera_az":32,"camera_el":22,"camera_fill":0.72,"strict":true}`. glTF TRS animations are evaluated per timestamp; `rustren validate --strict` reports Jolteon `--strict` oracle telemetry.
+  - `gpu3d` (legacy opt-in wgpu GPU 3D `.glb` renderer with PBR/cel, ink outline, bloom, alpha) is available via `cargo build --features gpu-3d`; use `rustren gpu3d info|qa|render <scene.json>` and check `rustren capabilities` for `"gpu_3d": true`.
 - **`echo` trail effect**: adds motion smear echoes behind animated layers:
   - HTML: `echo-count="4" echo-step="0.1" echo-decay="0.5" echo-colors="#22D3EE,#818CF8"`
   - JSON: `"echo": { "count": 4, "step_sec": 0.1, "decay": 0.5, "tint_colors": ["#22D3EE", "#818CF8"] }`

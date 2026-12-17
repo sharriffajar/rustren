@@ -191,6 +191,7 @@ fn empty_assets() -> AssetStore {
         captions: HashMap::new(),
         #[cfg(feature = "exp-3d")]
         mesh3d: HashMap::new(),
+        scene3d_paths: std::collections::HashMap::new(),
     }
 }
 

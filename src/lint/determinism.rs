@@ -139,6 +139,7 @@ fn check_layer_assets(
             LayerKind::Lottie { src, .. } => Some((src.as_str(), "lottie")),
             LayerKind::Caption { src: Some(src), .. } => Some((src.as_str(), "caption")),
             LayerKind::Waveform { audio_src: Some(src), .. } => Some((src.as_str(), "waveform audio")),
+            LayerKind::Scene3d { src, .. } => Some((src.as_str(), "3D scene")),
             #[cfg(feature = "exp-3d")]
             LayerKind::Mesh3d { src: Some(src), .. } => Some((src.as_str(), "3D model")),
             LayerKind::Container { children, .. } => {

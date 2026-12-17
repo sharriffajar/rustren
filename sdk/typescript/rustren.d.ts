@@ -668,6 +668,44 @@ export interface Mesh3dLayer extends BaseLayer {
   bloom_strength?: number;
 }
 
+export interface Scene3dLayer extends BaseLayer {
+  type: "scene3d";
+  /** default: 0.0 */
+  x?: number;
+  /** default: 0.0 */
+  y?: number;
+  /** min: 1 */
+  width?: number;
+  /** min: 1 */
+  height?: number;
+  /** Local .glb/.gltf file rendered by the native Jolteon CPU 3D engine */
+  src?: string;
+  /** default: true */
+  transparent?: boolean;
+  /** default: "fast" */
+  engine?: "fast" | "realtime" | "path";
+  /** default: 16; min: 1 */
+  spp?: number;
+  /** default: 1; min: 1; max: 32 */
+  taa_frames?: number;
+  /** default: "agx_punchy" */
+  tonemap?: string;
+  /** default: 0.0 */
+  exposure_ev?: number;
+  /** default: "studio_3point" */
+  env?: string;
+  /** default: 32.0 */
+  camera_az?: number;
+  /** default: 22.0 */
+  camera_el?: number;
+  /** default: 0.72 */
+  camera_fill?: number;
+  /** default: true */
+  frame_scene?: boolean;
+  /** default: true */
+  strict?: boolean;
+}
+
 export interface CaptionLayer extends BaseLayer {
   type: "caption";
   /** default: 0.0 */
@@ -746,6 +784,7 @@ export type Layer =
   | LottieLayer
   | ParticlesLayer
   | Mesh3dLayer
+  | Scene3dLayer
   | CaptionLayer
   | PathLayer
   | IncludeLayer;

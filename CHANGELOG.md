@@ -15,6 +15,11 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 ### Changed
 - **MCP `snapshot_three` test hygiene**: the real-Chromium assertion now skips cleanly when the local browser cannot launch (missing Chromium/sandbox), while mock-script assertions and non-environment failures still run.
 
+### Added (Jolteon 3D)
+- **Native Jolteon CPU 3D (`scene3d` layer)**: vendored zero-dependency `jolteon-ir`, `jolteon-bvh`, and `jolteon-cpu` crates (MIT, see `THIRD_PARTY_LICENSES.md`) as core rustren dependencies; new `scene3d` layer renders `.glb` with OpenPBR, CSM shadows, TAA/FXAA, AgX tonemapping, transparent RGBA compositing, per-timestamp glTF TRS animation (STEP/LINEAR/CUBICSPLINE + node hierarchy), and smart BVH/IBL reuse when only the camera moves.
+- **Strict 3D oracle telemetry in validation**: `rustren validate --strict` (alias for `--strict-determinism`) runs Jolteon's `--strict` oracle over every `scene3d` layer and reports clip/visibility/exposure/NaN telemetry in text and JSON output (`scene3d` field).
+- **Scene3d schema & SDK**: added `Scene3dLayer` to `schema.json`, TypeScript/Python SDK types, `rustren capabilities` (`"scene3d": true`), HTML `<scene3d>` parsing, asset resolution, and lint/determinism checks.
+
 ### Fixed
 - **GPU `mesh3d` per-frame updates**: the cached GPU layer renderer now reads object state from `spec.objects` each frame, so animated `rotate_x`/`rotate_y`/`rotate_z`, tint, and post changes apply instead of rendering the initial pose.
 

@@ -21,6 +21,7 @@ use crate::animation::eval_property;
 use crate::assets::AssetStore;
 #[cfg(feature = "exp-3d")]
 use crate::schema::Mesh3dPrimitive;
+use crate::scene3d::{Scene3dOptions, cache as scene3d_cache};
 use crate::schema::{AnimProperty, BlendModeSpec, FitSpec, Layer, LayerKind, TrackMatteMode};
 
 /// Rasterized SVG cropped to its tight non-zero alpha bounding box (plus a 1px
@@ -1734,4 +1735,145 @@ pub(super) fn render_mesh3d_layer(
         _ => unreachable!(),
     }
     Ok(())
+}
+
+pub(super) fn render_scene3d_layer(
+    layer: &Layer,
+    time_sec: f32,
+    assets: &AssetStore,
+    pixmap: &mut Pixmap,
+    layout_override: Option<LayoutBox>,
+    parent_opacity: f32,
+    _parent_transform: Transform,
+) -> Result<()> {
+    match &layer.kind {
+        LayerKind::Scene3d {
+            x,
+            y,
+            width,
+            height,
+            src,
+            opacity,
+            scale,
+            transparent,
+            engine,
+            spp,
+            taa_frames,
+            tonemap,
+            exposure_ev,
+            env,
+            camera_az,
+            camera_el,
+            camera_fill,
+            frame_scene,
+            strict,
+        } => {
+            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
+            let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
+                .clamp(0.0, 1.0)
+                * parent_opacity;
+            let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+            let w = *width * s;
+            let h = *height * s;
+            if op <= 0.0 || w <= 0.0 || h <= 0.0 {
+                return Ok(());
+            }
+            let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
+            let x0 = rx as i32;
+            let y0 = ry as i32;
+            let region_w = ((rx + w) as i32 - x0).max(1) as u32;
+            let region_h = ((ry + h) as i32 - y0).max(1) as u32;
+
+            let path = assets
+                .scene3d_paths
+                .get(src)
+                .cloned()
+                .ok_or_else(|| anyhow!("Scene3d asset not preloaded: {src}"))?;
+            let engine_kind = match engine.as_str() {
+                "realtime" | "rt" => jolteon_ir::RenderEngineKind::Realtime,
+                "path" | "pt" | "cycles" => jolteon_ir::RenderEngineKind::Path,
+                _ => jolteon_ir::RenderEngineKind::Fast,
+            };
+            let tone = jolteon_ir::ToneMapper::from_str_opt(tonemap)
+                .unwrap_or(jolteon_ir::ToneMapper::AgxPunchy);
+            let env_preset = match env.as_str() {
+                "studio_soft" => jolteon_ir::EnvPreset::StudioSoft,
+                "product_dark_rim" => jolteon_ir::EnvPreset::ProductDarkRim,
+                "arch_overcast" => jolteon_ir::EnvPreset::ArchOvercast,
+                "clear_day_sky" => jolteon_ir::EnvPreset::ClearDaySky,
+                "golden_hour_sky" => jolteon_ir::EnvPreset::GoldenHourSky,
+                "sky" => jolteon_ir::EnvPreset::PhysicalSky {
+                    sun_elevation_deg: 38.0,
+                    sun_azimuth_deg: 40.0,
+                    air_density: 1.0,
+                    dust_density: 1.0,
+                    ozone_density: 1.0,
+                    altitude_m: 0.0,
+                },
+                _ => jolteon_ir::EnvPreset::Studio3Point,
+            };
+            let opts = Scene3dOptions {
+                width: region_w,
+                height: region_h,
+                transparent: *transparent,
+                engine: engine_kind,
+                spp: *spp,
+                taa_frames: *taa_frames,
+                tonemap: tone,
+                exposure_ev: *exposure_ev,
+                env: jolteon_ir::EnvConfig {
+                    preset: env_preset,
+                    ..Default::default()
+                },
+                add_studio_lights: true,
+                camera_az: *camera_az,
+                camera_el: *camera_el,
+                camera_fill: *camera_fill,
+                frame_scene: *frame_scene,
+                strict: *strict,
+                seed: 42,
+            };
+            let key = scene3d_cache::Scene3dCacheKey::new(&path, env, &opts);
+            let entry = scene3d_cache::load_or_get(key, &path, opts)
+                .map_err(anyhow::Error::msg)?;
+            let mut bridge = entry.lock().unwrap_or_else(|e| e.into_inner());
+            let local_t = (time_sec - layer.start_sec).max(0.0);
+            let frame = bridge.render_at(local_t).map_err(anyhow::Error::msg)?;
+            if frame.rgba8.len() != (region_w as usize) * (region_h as usize) * 4 {
+                return Err(anyhow!(
+                    "Scene3d renderer returned {} bytes for {}x{}",
+                    frame.rgba8.len(),
+                    region_w,
+                    region_h
+                ));
+            }
+            let mut rgba = frame.rgba8;
+            for px in rgba.chunks_exact_mut(4) {
+                let a = px[3] as u32;
+                px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
+                px[1] = ((px[1] as u32 * a + 127) / 255) as u8;
+                px[2] = ((px[2] as u32 * a + 127) / 255) as u8;
+            }
+            let Some(size) = IntSize::from_wh(region_w, region_h) else {
+                return Ok(());
+            };
+            let Some(source) = Pixmap::from_vec(rgba, size) else {
+                return Ok(());
+            };
+            let paint = PixmapPaint {
+                opacity: op,
+                ..Default::default()
+            };
+            pixmap.draw_pixmap(
+                x0,
+                y0,
+                source.as_ref(),
+                &paint,
+                Transform::identity(),
+                None,
+            );
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
 }

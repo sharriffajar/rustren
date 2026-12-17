@@ -70,6 +70,7 @@ use crate::schema::{
 /// alongside `clear_render_caches()`.
 pub fn clear_extra_render_caches() {
     media::clear_svg_raster_cache();
+    crate::scene3d::clear_cache();
     #[cfg(feature = "gpu-3d")]
     wgpu3d::layer::clear_cache();
 }
@@ -1659,6 +1660,7 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
             (*x, *y, 0.0, *scale)
         }
         LayerKind::Circle { cx, cy, scale, .. } => (*cx, *cy, 0.0, *scale),
+        LayerKind::Scene3d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
     };
@@ -2073,6 +2075,15 @@ fn render_layer_inner(
             parent_opacity,
             parent_transform,
         ),
+        LayerKind::Scene3d { .. } => media::render_scene3d_layer(
+            layer,
+            time_sec,
+            assets,
+            pixmap,
+            layout_override,
+            parent_opacity,
+            parent_transform,
+        ),
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { .. } => media::render_mesh3d_layer(
             layer,
@@ -2166,6 +2177,7 @@ mod perf_unit_tests {
             captions: std::collections::HashMap::new(),
             #[cfg(feature = "exp-3d")]
             mesh3d: std::collections::HashMap::new(),
+            scene3d_paths: std::collections::HashMap::new(),
         };
         assets.videos.insert(
             "bg.mp4".to_string(),
@@ -2248,6 +2260,7 @@ mod perf_unit_tests {
             captions: std::collections::HashMap::new(),
             #[cfg(feature = "exp-3d")]
             mesh3d: std::collections::HashMap::new(),
+            scene3d_paths: std::collections::HashMap::new(),
         };
         assets.videos.insert(
             "bg.mp4".to_string(),
@@ -2359,6 +2372,7 @@ mod perf_unit_tests {
             captions: std::collections::HashMap::new(),
             #[cfg(feature = "exp-3d")]
             mesh3d: std::collections::HashMap::new(),
+            scene3d_paths: std::collections::HashMap::new(),
         };
         assets.videos.insert(
             "bg.mp4".to_string(),

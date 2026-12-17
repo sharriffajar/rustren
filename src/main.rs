@@ -30,6 +30,7 @@ mod mcp;
 mod qa;
 mod renderer;
 mod schema;
+mod scene3d;
 mod security;
 #[cfg(feature = "server")]
 mod server;

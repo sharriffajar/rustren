@@ -453,6 +453,7 @@ fn static_layer_bounds(layer: &Layer) -> Option<(f32, f32, f32, f32)> {
         LayerKind::Rect { x, y, width, height, .. }
         | LayerKind::Waveform { x, y, width, height, .. }
         | LayerKind::Particles { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
+        LayerKind::Scene3d { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
         #[cfg(feature = "exp-3d")]
         LayerKind::Mesh3d { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
         LayerKind::Circle { cx, cy, r, .. } => Some((*cx - *r, *cy - *r, *r * 2.0, *r * 2.0)),

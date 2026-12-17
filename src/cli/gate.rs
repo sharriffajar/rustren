@@ -117,13 +117,32 @@ pub(crate) fn cmd_validate(
                 .with_context(|| format!("Failed to read input: {}", input.display()))
         })
         .transpose()?;
-    let warnings = lint::collect_scene_warnings(
+    let mut warnings = lint::collect_scene_warnings(
         &scene,
         strict_determinism,
         check_assets,
         input.parent(),
         html_raw.as_deref(),
     );
+    let scene3d_audits = crate::scene3d::validate::validate_scene3d_layers(&scene, input.parent());
+    for audit in &scene3d_audits {
+        if !audit.strict_pass {
+            warnings.push(lint::LintWarning::new(
+                "scene3d_strict",
+                audit.path.clone(),
+                format!(
+                    "3D scene '{}' strict oracle failed: {}",
+                    audit.src,
+                    if audit.failures.is_empty() {
+                        "unspecified".to_string()
+                    } else {
+                        audit.failures.join("; ")
+                    }
+                ),
+                Some("check framing/camera exposure or disable strict for draft renders".into()),
+            ));
+        }
+    }
 
     match error_format {
         ErrorFormat::Json => {
@@ -140,12 +159,25 @@ pub(crate) fn cmd_validate(
                 "root_layers": scene.layers.len(),
                 "warning_count": warnings.len(),
                 "warnings": warnings,
+                "scene3d": scene3d_audits,
             });
             println!("{}", serde_json::to_string_pretty(&payload)?);
         }
         ErrorFormat::Text => {
             for w in &warnings {
                 eprintln!("warning: {}", w.to_text());
+            }
+            for audit in &scene3d_audits {
+                println!(
+                    "rustren: scene3d {} strict={} clip={}px vis_nan={} exposure_p50={:.2} black={:.1}% blown={:.1}%",
+                    audit.path,
+                    if audit.strict_pass { "PASS" } else { "FAIL" },
+                    audit.clip_border_px,
+                    audit.nan_count,
+                    audit.y_p50,
+                    audit.black_pct,
+                    audit.blown_pct
+                );
             }
             println!(
                 "rustren: valid {} (schema v{}, {}x{} @ {}fps, {:.2}s, {} root layers, {} warning(s))",

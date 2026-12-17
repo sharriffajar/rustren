@@ -553,6 +553,25 @@ fn parse_layer_element(
                 children,
             }
         }
+        "scene3d" => LayerKind::Scene3d {
+            x, y,
+            width: get_attr_f32(elem, "width").unwrap_or(640.0),
+            height: get_attr_f32(elem, "height").unwrap_or(360.0),
+            src: get_attr_str(elem, "src").unwrap_or_default(),
+            opacity, scale,
+            transparent: !matches!(get_attr_str(elem, "transparent").as_deref(), Some("false")),
+            engine: get_attr_str(elem, "engine").unwrap_or_else(|| "fast".to_string()),
+            spp: get_attr_f32(elem, "spp").map(|v| v.max(1.0) as u32).unwrap_or(16),
+            taa_frames: get_attr_f32(elem, "taa-frames").map(|v| v.max(1.0) as u32).unwrap_or(1),
+            tonemap: get_attr_str(elem, "tonemap").unwrap_or_else(|| "agx_punchy".to_string()),
+            exposure_ev: get_attr_f32(elem, "exposure-ev").unwrap_or(0.0),
+            env: get_attr_str(elem, "env").unwrap_or_else(|| "studio_3point".to_string()),
+            camera_az: get_attr_f32(elem, "camera-az").unwrap_or(32.0),
+            camera_el: get_attr_f32(elem, "camera-el").unwrap_or(22.0),
+            camera_fill: get_attr_f32(elem, "camera-fill").unwrap_or(0.72),
+            frame_scene: !matches!(get_attr_str(elem, "frame-scene").as_deref(), Some("false")),
+            strict: !matches!(get_attr_str(elem, "strict").as_deref(), Some("false")),
+        },
         #[cfg(feature = "exp-3d")]
         "mesh3d" => LayerKind::Mesh3d {
             x, y,

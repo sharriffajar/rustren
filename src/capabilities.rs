@@ -63,6 +63,7 @@ pub struct ElementCapabilities {
     pub particles: bool,
     pub caption: bool,
     pub path: bool,
+    pub scene3d: bool,
     #[cfg(feature = "exp-3d")]
     pub mesh3d: bool,
     #[cfg(feature = "gpu-3d")]
@@ -157,6 +158,7 @@ impl CapabilityRegistry {
                     particles: true,
                     caption: true,
                     path: true,
+                    scene3d: true,
                     #[cfg(feature = "exp-3d")]
                     mesh3d: true,
                     #[cfg(feature = "gpu-3d")]
