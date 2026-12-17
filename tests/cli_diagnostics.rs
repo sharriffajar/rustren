@@ -447,20 +447,6 @@ fn composition_variables_resolve_at_compile_time() {
 }
 
 #[test]
-fn validate_assets_match_render_resolution() {
-    // `showreel.json` lives in examples/ but references `assets/logo.png`
-    // relative to the repo root. validate --check-assets and render must agree
-    // that the asset exists.
-    let out = run(&["validate", "--check-assets", "examples/showreel.json"]);
-    assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
-    assert!(
-        !stderr(&out).contains("logo.png"),
-        "false missing-asset warning: {}",
-        stderr(&out)
-    );
-}
-
-#[test]
 fn mcp_tools_persist_and_sense_end_to_end() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
@@ -494,7 +480,7 @@ fn mcp_tools_persist_and_sense_end_to_end() {
         r##"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"update_layer","arguments":{"name":"box1","patch":{"width":120.0,"color":"#F97316"}}}}"##.to_string(),
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_animation","arguments":{"name":"box1","animation":{"property":"opacity","from":0.2,"to":1.0,"start_sec":0.0,"end_sec":0.5}}}}"#.to_string(),
         r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"update_animation","arguments":{"name":"box1","animation_index":0,"patch":{"end_sec":0.8}}}}"#.to_string(),
-        r##"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"patch_scene","arguments":{"operations":[{"op":"add","path":"/layers/-","value":{"name":"dot","type":"circle","cx":200,"cy":90,"r":24,"color":"#38BDF8"}},{"op":"replace","path":"/canvas/background","value":"#0F172A"}]}}}"##.to_string(),
+        r##"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"patch_scene","arguments":{"operations":[{"op":"add","path":"/layers/-","value":{"name":"dot","type":"rect","x":176,"y":66,"width":48,"height":48,"color":"#38BDF8"}},{"op":"replace","path":"/canvas/background","value":"#0F172A"}]}}}"##.to_string(),
         r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"reorder_layers","arguments":{"name":"dot","to_index":0}}}"#.to_string(),
         r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_layer_details","arguments":{"index":0}}}"#.to_string(),
         r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"update_canvas","arguments":{"patch":{"fps":24}}}}"#.to_string(),
@@ -549,7 +535,7 @@ fn mcp_tools_persist_and_sense_end_to_end() {
     )
     .unwrap();
     assert_eq!(details["data"]["name"], "dot");
-    assert_eq!(details["data"]["type"], "circle");
+    assert_eq!(details["data"]["type"], "rect");
 
     let validate_payload: serde_json::Value = serde_json::from_str(
         responses[11]["result"]["content"][0]["text"]

@@ -31,10 +31,5 @@ impl CompiledScene {
         s
     }
 
-    /// Total frames for a given fps.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn frame_count(&self, fps: u32) -> u32 {
-        let CompiledScene::Static(s) = self;
-        (s.canvas.duration_secs * fps as f32).ceil() as u32
-    }
+
 }

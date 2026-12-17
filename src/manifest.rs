@@ -141,11 +141,7 @@ fn collect_local_refs_from_layer(layer: &Layer, out: &mut BTreeSet<String>) {
                 out.insert(src.clone());
             }
         }
-        LayerKind::Waveform {
-            audio_src: Some(src),
-            ..
-        }
-        | LayerKind::Caption { src: Some(src), .. } => {
+        LayerKind::Caption { src: Some(src), .. } => {
             if !src.is_empty() && !src.starts_with("http://") && !src.starts_with("https://") {
                 out.insert(src.clone());
             }

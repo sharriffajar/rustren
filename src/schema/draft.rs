@@ -137,10 +137,6 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
             for v in [x, y, width, height, radius, border_width] { *v *= s; }
             scale_opt(stroke_dashoffset, s);
         }
-        LayerKind::Circle { cx, cy, r, border_width, stroke_dashoffset, .. } => {
-            for v in [cx, cy, r, border_width] { *v *= s; }
-            scale_opt(stroke_dashoffset, s);
-        }
         LayerKind::Text { x, y, font_size, line_height, letter_spacing, max_width, outline, spans, text_animator, .. } => {
             let orig_font_size = *font_size;
             for v in [x, y, font_size, letter_spacing] { *v *= s; }
@@ -200,23 +196,10 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
                 scale_opt(height, s);
             }
         }
-        LayerKind::Waveform { x, y, width, height, bar_gap, .. } => {
-            for v in [x, y, width, height, bar_gap] { *v *= s; }
-        }
-        LayerKind::Particles { x, y, width, height, size, gravity, speed, .. } => {
-            for v in [x, y, width, height, size, gravity, speed] { *v *= s; }
-        }
         LayerKind::Caption { x, y, font_size, padding, radius, outline, max_width, .. } => {
             for v in [x, y, font_size, padding, radius] { *v *= s; }
             if let Some(o) = outline { o.width *= s; }
             scale_opt(max_width, s);
-        }
-        LayerKind::Path { x, y, points, morph_keyframes, border_width, .. } => {
-            for v in [x, y, border_width] { *v *= s; }
-            for pt in points.iter_mut().chain(morph_keyframes.iter_mut().flat_map(|kf| kf.points.iter_mut())) {
-                pt[0] *= s;
-                pt[1] *= s;
-            }
         }
         LayerKind::Container { x, y, width, height, layout, border_width, radius, clip_feather, children, .. } => {
             for v in [x, y, border_width, radius, clip_feather, &mut layout.gap, &mut layout.padding] { *v *= s; }

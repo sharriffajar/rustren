@@ -99,16 +99,12 @@ pub(crate) const COMMON_LAYER_FIELDS: &[&str] = &[
 /// (`test_schema_field_parity_matches_lint` enforces this).
 pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
     ("rect", &["x", "y", "width", "height", "radius", "color", "gradient", "border_color", "border_width", "path_progress", "stroke_dashoffset", "opacity", "scale", "rotation"]),
-    ("circle", &["cx", "cy", "r", "color", "gradient", "border_color", "border_width", "path_progress", "stroke_dashoffset", "opacity", "scale"]),
     ("text", &["x", "y", "content", "dynamic", "spans", "font_size", "line_height", "letter_spacing", "font_family", "font_weight", "text_align", "direction", "color", "gradient", "outline", "opacity", "max_width", "scale", "text_animator"]),
     ("image", &["x", "y", "width", "height", "src", "fit", "opacity", "rotation", "scale"]),
     ("svg", &["x", "y", "width", "height", "src", "path_progress", "stroke_dashoffset", "stroke_dasharray", "opacity", "rotation", "scale"]),
     ("video", &["x", "y", "width", "height", "src", "fit", "trim_start_sec", "trim_end_sec", "playback_rate", "loop_video", "loop", "focal_x", "focal_y", "luma_key", "volume", "muted", "opacity", "rotation", "scale"]),
-    ("waveform", &["x", "y", "width", "height", "bars", "bar_gap", "color", "seed", "speed", "audio_src", "audio_offset_sec", "sensitivity", "opacity", "rotation", "scale"]),
     ("lottie", &["x", "y", "width", "height", "src", "loop_animation", "speed", "progress", "color_overrides", "opacity", "rotation", "scale"]),
-    ("particles", &["x", "y", "width", "height", "count", "seed", "speed", "gravity", "spread", "angle", "size", "color", "colors", "shape", "opacity", "rotation", "scale"]),
     ("caption", &["x", "y", "src", "cues", "preset", "font_size", "line_height", "font_family", "font_weight", "text_align", "color", "highlight_color", "background", "padding", "radius", "outline", "max_width", "opacity", "scale"]),
-    ("path", &["x", "y", "points", "morph_keyframes", "closed", "smooth", "color", "gradient", "border_color", "border_width", "opacity", "rotation", "scale"]),
     ("scene3d", &["x", "y", "width", "height", "src", "opacity", "scale", "transparent", "engine", "spp", "taa_frames", "tonemap", "exposure_ev", "env", "camera_az", "camera_el", "camera_fill", "frame_scene", "strict"]),
     ("include", &["src", "vars", "variables"]),
     ("container", &["x", "y", "width", "height", "layout", "background", "gradient", "border_color", "border_width", "radius", "opacity", "scale", "rotation", "clip", "clip_feather", "cascade_opacity", "timeline", "stagger_secs", "children"]),

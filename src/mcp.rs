@@ -25,16 +25,12 @@ static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const LAYER_TYPES: &[&str] = &[
     "rect",
-    "circle",
     "text",
     "image",
     "svg",
     "video",
-    "waveform",
     "lottie",
-    "particles",
     "caption",
-    "path",
     "container",
     "scene3d",
 ];
@@ -171,13 +167,6 @@ fn hash_layer_assets(
             }
             LayerKind::Scene3d { src, .. } => {
                 "scene3d".hash(hasher);
-                hash_asset_path_meta(hasher, base_dir, src);
-            }
-            LayerKind::Waveform {
-                audio_src: Some(src),
-                ..
-            } => {
-                "wave".hash(hasher);
                 hash_asset_path_meta(hasher, base_dir, src);
             }
             LayerKind::Caption { src: Some(src), .. } => {
@@ -1170,7 +1159,7 @@ mod tests {
     fn test_mcp_writes_pretty_json_and_keeps_authored_shape() {
         let path = temp_scene_path("pretty.json");
         std::fs::write(&path, MINIMAL_SCENE).unwrap();
-        let layer = json!({ "type": "circle", "cx": 100.0, "cy": 100.0, "r": 40.0, "color": "#38BDF8" });
+        let layer = json!({ "type": "rect", "x": 80.0, "y": 80.0, "width": 80.0, "height": 80.0, "color": "#38BDF8" });
         let resp = call(&path, "add_layer", json!({ "layer": layer }));
         assert!(resp.get("error").is_none(), "{resp}");
         let raw = std::fs::read_to_string(&path).unwrap();

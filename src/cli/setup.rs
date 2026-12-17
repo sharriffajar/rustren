@@ -191,10 +191,12 @@ const STARTER_2D_JSON: &str = r##"{
     },
     {
       "name": "accent",
-      "type": "circle",
-      "cx": 260,
-      "cy": 360,
-      "r": 48,
+      "type": "rect",
+      "x": 212,
+      "y": 312,
+      "width": 96,
+      "height": 96,
+      "radius": 48,
       "color": "#F97316",
       "animations": [
         { "property": "scale", "from": 0.4, "to": 1.0, "start_sec": 0.0, "end_sec": 0.6, "easing": "ease_out_back" }

@@ -273,6 +273,10 @@ export interface BaseLayer {
   /** default: 0.0; min: 0 */
   motion_blur?: number;
   shadow?: Shadow;
+  /** default: 0.0 */
+  x?: number;
+  /** default: 0.0 */
+  y?: number;
   /** default: 1.0; min: 0; max: 1 */
   opacity?: number;
   /** default: 1.0 */
@@ -335,10 +339,6 @@ export interface BaseLayer {
 
 export interface ContainerLayer extends BaseLayer {
   type: "container";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
   width?: number;
   height?: number;
   /** default: 0.0 */
@@ -366,10 +366,6 @@ export interface ContainerLayer extends BaseLayer {
 
 export interface RectLayer extends BaseLayer {
   type: "rect";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
   width: number;
   height: number;
   /** default: 0.0 */
@@ -387,30 +383,8 @@ export interface RectLayer extends BaseLayer {
   stroke_dashoffset?: number;
 }
 
-export interface CircleLayer extends BaseLayer {
-  type: "circle";
-  /** default: 0.0 */
-  cx?: number;
-  /** default: 0.0 */
-  cy?: number;
-  r: number;
-  color: HexColor;
-  gradient?: LinearGradient;
-  border_color?: HexColor;
-  /** default: 0.0 */
-  border_width?: number;
-  /** Border stroke animation progress (0.0 - 1.0); default: 1.0; min: 0; max: 1 */
-  path_progress?: number;
-  /** Stroke dash offset (px) */
-  stroke_dashoffset?: number;
-}
-
 export interface TextLayer extends BaseLayer {
   type: "text";
-  /** Horizontal top-left position in px; default: 0.0 */
-  x?: number;
-  /** Vertical top position of text box in px; default: 0.0 */
-  y?: number;
   content?: string;
   /** Declarative dynamic text: typewriter, counter, or timecode mode */
   dynamic?: DynamicText;
@@ -439,10 +413,6 @@ export interface TextLayer extends BaseLayer {
 
 export interface SvgLayer extends BaseLayer {
   type: "svg";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
   width?: number;
   height?: number;
   /** Local path, URL, or inline <svg>...</svg> */
@@ -459,10 +429,6 @@ export interface SvgLayer extends BaseLayer {
 
 export interface ImageLayer extends BaseLayer {
   type: "image";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
   width?: number;
   height?: number;
   /** Local path or image URL */
@@ -475,10 +441,6 @@ export interface ImageLayer extends BaseLayer {
 
 export interface VideoLayer extends BaseLayer {
   type: "video";
-  /** Explicit X position (optional inside flexbox layout) */
-  x?: number;
-  /** Explicit Y position (optional inside flexbox layout) */
-  y?: number;
   /** Video width (default: source video width); min: 0 */
   width?: number;
   /** Video height (default: source video height); min: 0 */
@@ -511,42 +473,8 @@ export interface VideoLayer extends BaseLayer {
   rotation?: number;
 }
 
-export interface WaveformLayer extends BaseLayer {
-  type: "waveform";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
-  /** min: 1 */
-  width: number;
-  /** min: 1 */
-  height: number;
-  /** default: 24; min: 1 */
-  bars?: number;
-  /** default: 4.0; min: 0 */
-  bar_gap?: number;
-  /** default: "#FFFFFF" */
-  color?: HexColor;
-  /** default: 42 */
-  seed?: number;
-  /** default: 1.0 */
-  speed?: number;
-  /** default: 0.0 */
-  rotation?: number;
-  /** Audio file path/URL to drive bar amplitudes from real PCM audio */
-  audio_src?: string;
-  /** Offset in seconds into audio_src; default: 0.0 */
-  audio_offset_sec?: number;
-  /** Gain multiplier for real audio-reactive bars; default: 1.0 */
-  sensitivity?: number;
-}
-
 export interface LottieLayer extends BaseLayer {
   type: "lottie";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
   /** min: 1 */
   width?: number;
   /** min: 1 */
@@ -565,46 +493,8 @@ export interface LottieLayer extends BaseLayer {
   rotation?: number;
 }
 
-export interface ParticlesLayer extends BaseLayer {
-  type: "particles";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
-  /** default: 400.0 */
-  width?: number;
-  /** default: 400.0 */
-  height?: number;
-  /** default: 40; min: 0 */
-  count?: number;
-  /** default: 42 */
-  seed?: number;
-  /** default: 1.0 */
-  speed?: number;
-  /** default: 120.0 */
-  gravity?: number;
-  /** default: 360.0 */
-  spread?: number;
-  /** default: -90.0 */
-  angle?: number;
-  /** default: 8.0 */
-  size?: number;
-  /** default: "#FFFFFF" */
-  color?: HexColor;
-  /** Palette override for particle colors */
-  colors?: HexColor[];
-  /** default: "circle" */
-  shape?: "circle" | "rect" | "confetti";
-  /** default: 0.0 */
-  rotation?: number;
-}
-
 export interface Scene3dLayer extends BaseLayer {
   type: "scene3d";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
   /** min: 1 */
   width?: number;
   /** min: 1 */
@@ -639,10 +529,6 @@ export interface Scene3dLayer extends BaseLayer {
 
 export interface CaptionLayer extends BaseLayer {
   type: "caption";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
   /** Path to .srt, .vtt, or word-level .json caption file */
   src?: string;
   /** default: [] */
@@ -671,29 +557,6 @@ export interface CaptionLayer extends BaseLayer {
   max_width?: number;
 }
 
-export interface PathLayer extends BaseLayer {
-  type: "path";
-  /** default: 0.0 */
-  x?: number;
-  /** default: 0.0 */
-  y?: number;
-  /** default: [] */
-  points?: (number[])[];
-  /** default: [] */
-  morph_keyframes?: (Record<string, unknown>)[];
-  /** default: false */
-  closed?: boolean;
-  /** default: false */
-  smooth?: boolean;
-  color?: string;
-  gradient?: LinearGradient;
-  border_color?: string;
-  /** default: 0.0 */
-  border_width?: number;
-  /** default: 0.0 */
-  rotation?: number;
-}
-
 export interface IncludeLayer {
   type: "include";
   src: string;
@@ -705,17 +568,13 @@ export interface IncludeLayer {
 export type Layer =
   | ContainerLayer
   | RectLayer
-  | CircleLayer
   | TextLayer
   | SvgLayer
   | ImageLayer
   | VideoLayer
-  | WaveformLayer
   | LottieLayer
-  | ParticlesLayer
   | Scene3dLayer
   | CaptionLayer
-  | PathLayer
   | IncludeLayer;
 
 // Canvas and top-level scene fields.

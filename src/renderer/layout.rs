@@ -248,21 +248,11 @@ pub(super) fn build_taffy_child_node(
                 | LayerKind::Text { x, y, .. }
                 | LayerKind::Image { x, y, .. }
                 | LayerKind::Video { x, y, .. }
-                | LayerKind::Waveform { x, y, .. }
                 | LayerKind::Lottie { x, y, .. }
-                | LayerKind::Particles { x, y, .. }
                 | LayerKind::Caption { x, y, .. }
-                | LayerKind::Path { x, y, .. }
                 | LayerKind::Svg { x, y, .. }
                 | LayerKind::Container { x, y, .. } => (*x, *y),
                 LayerKind::Scene3d { x, y, .. } => (*x, *y),
-                LayerKind::Circle {
-                    cx, cy, r, scale, ..
-                } => {
-                    let s = eval_property(&child.animations, AnimProperty::Scale, time_sec, *scale);
-                    let eff_r = eval_property(&child.animations, AnimProperty::R, time_sec, *r) * s;
-                    (*cx - eff_r, *cy - eff_r)
-                }
             };
             (
                 Position::Absolute,
@@ -345,17 +335,6 @@ pub(super) fn build_taffy_child_node(
                 *height,
             )),
         ),
-        LayerKind::Circle { r, scale, .. } => {
-            let s = eval_property(&child.animations, AnimProperty::Scale, time_sec, *scale);
-            let eff_r = eval_property(&child.animations, AnimProperty::R, time_sec, *r) * s;
-            (
-                Dimension::Length(eff_r * 2.0),
-                Dimension::Length(eff_r * 2.0),
-            )
-        }
-        LayerKind::Waveform { width, height, .. } | LayerKind::Particles { width, height, .. } => {
-            (Dimension::Length(*width), Dimension::Length(*height))
-        }
         LayerKind::Caption {
             max_width,
             font_size,
@@ -364,24 +343,6 @@ pub(super) fn build_taffy_child_node(
             max_width.map(Dimension::Length).unwrap_or(Dimension::Auto),
             Dimension::Length((*font_size * 1.6).max(24.0)),
         ),
-        LayerKind::Path { points, .. } => {
-            if points.is_empty() {
-                (Dimension::Auto, Dimension::Auto)
-            } else {
-                let (mut min_x, mut min_y, mut max_x, mut max_y) =
-                    (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-                for pt in points {
-                    min_x = min_x.min(pt[0]);
-                    min_y = min_y.min(pt[1]);
-                    max_x = max_x.max(pt[0]);
-                    max_y = max_y.max(pt[1]);
-                }
-                (
-                    Dimension::Length((max_x - min_x).max(1.0)),
-                    Dimension::Length((max_y - min_y).max(1.0)),
-                )
-            }
-        }
         LayerKind::Container { .. } => unreachable!(),
         LayerKind::Image { width, height, .. }
         | LayerKind::Video { width, height, .. }

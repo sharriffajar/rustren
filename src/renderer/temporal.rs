@@ -41,13 +41,8 @@ pub(super) fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool 
     }
     match &layer.kind {
         LayerKind::Video { .. }
-        | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
-        | LayerKind::Particles { .. }
         | LayerKind::Caption { .. } => false,
-        LayerKind::Path {
-            morph_keyframes, ..
-        } if !morph_keyframes.is_empty() => false,
         LayerKind::Text {
             text_animator: Some(_),
             ..
@@ -210,17 +205,8 @@ fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mu
 
     match &layer.kind {
         LayerKind::Video { .. }
-        | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
         | LayerKind::Caption { .. } => {
-            return false;
-        }
-        LayerKind::Path {
-            morph_keyframes, ..
-        } if !morph_keyframes.is_empty() => {
-            return false;
-        }
-        LayerKind::Particles { count, .. } if *count > 0 => {
             return false;
         }
         LayerKind::Text {

@@ -6,15 +6,11 @@ use super::super::layout::{LayoutBox, resolve_xy};
 fn layer_base_scale(kind: &LayerKind) -> f32 {
     match kind {
         LayerKind::Rect { scale, .. }
-        | LayerKind::Circle { scale, .. }
         | LayerKind::Text { scale, .. }
         | LayerKind::Image { scale, .. }
         | LayerKind::Video { scale, .. }
-        | LayerKind::Waveform { scale, .. }
         | LayerKind::Lottie { scale, .. }
-        | LayerKind::Particles { scale, .. }
         | LayerKind::Caption { scale, .. }
-        | LayerKind::Path { scale, .. }
         | LayerKind::Svg { scale, .. }
         | LayerKind::Container { scale, .. } => *scale,
         LayerKind::Scene3d { scale, .. } => *scale,
@@ -24,15 +20,11 @@ fn layer_base_scale(kind: &LayerKind) -> f32 {
 pub(in crate::renderer) fn set_layer_base_scale(kind: &mut LayerKind, val: f32) {
     match kind {
         LayerKind::Rect { scale, .. }
-        | LayerKind::Circle { scale, .. }
         | LayerKind::Text { scale, .. }
         | LayerKind::Image { scale, .. }
         | LayerKind::Video { scale, .. }
-        | LayerKind::Waveform { scale, .. }
         | LayerKind::Lottie { scale, .. }
-        | LayerKind::Particles { scale, .. }
         | LayerKind::Caption { scale, .. }
-        | LayerKind::Path { scale, .. }
         | LayerKind::Svg { scale, .. }
         | LayerKind::Container { scale, .. } => *scale = val,
         LayerKind::Scene3d { scale, .. } => *scale = val,
@@ -45,17 +37,13 @@ pub(in crate::renderer) fn layer_pose_offset_and_scale(
     time_sec: f32,
 ) -> (f32, f32, f32) {
     let (base_x, base_y) = match &layer.kind {
-        LayerKind::Circle { cx, cy, .. } => (*cx, *cy),
         LayerKind::Rect { x, y, .. }
         | LayerKind::Text { x, y, .. }
         | LayerKind::Image { x, y, .. }
         | LayerKind::Svg { x, y, .. }
         | LayerKind::Video { x, y, .. }
-        | LayerKind::Waveform { x, y, .. }
         | LayerKind::Lottie { x, y, .. }
-        | LayerKind::Particles { x, y, .. }
         | LayerKind::Caption { x, y, .. }
-        | LayerKind::Path { x, y, .. }
         | LayerKind::Container { x, y, .. } => (*x, *y),
         LayerKind::Scene3d { x, y, .. } => (*x, *y),
     };
@@ -82,16 +70,12 @@ pub(in crate::renderer) fn layer_pose_offset_and_scale(
 pub(in crate::renderer) fn layer_base_opacity(kind: &LayerKind) -> f32 {
     match kind {
         LayerKind::Rect { opacity, .. }
-        | LayerKind::Circle { opacity, .. }
         | LayerKind::Text { opacity, .. }
         | LayerKind::Image { opacity, .. }
         | LayerKind::Svg { opacity, .. }
         | LayerKind::Video { opacity, .. }
-        | LayerKind::Waveform { opacity, .. }
         | LayerKind::Lottie { opacity, .. }
-        | LayerKind::Particles { opacity, .. }
         | LayerKind::Caption { opacity, .. }
-        | LayerKind::Path { opacity, .. }
         | LayerKind::Container { opacity, .. } => *opacity,
         LayerKind::Scene3d { opacity, .. } => *opacity,
     }
@@ -100,16 +84,12 @@ pub(in crate::renderer) fn layer_base_opacity(kind: &LayerKind) -> f32 {
 pub(in crate::renderer) fn set_layer_opacity(kind: &mut LayerKind, val: f32) {
     match kind {
         LayerKind::Rect { opacity, .. }
-        | LayerKind::Circle { opacity, .. }
         | LayerKind::Text { opacity, .. }
         | LayerKind::Image { opacity, .. }
         | LayerKind::Svg { opacity, .. }
         | LayerKind::Video { opacity, .. }
-        | LayerKind::Waveform { opacity, .. }
         | LayerKind::Lottie { opacity, .. }
-        | LayerKind::Particles { opacity, .. }
         | LayerKind::Caption { opacity, .. }
-        | LayerKind::Path { opacity, .. }
         | LayerKind::Container { opacity, .. } => *opacity = val,
         LayerKind::Scene3d { opacity, .. } => *opacity = val,
     }
@@ -133,13 +113,8 @@ pub(in crate::renderer) fn is_extrinsic_pose_prop(prop: AnimProperty) -> bool {
 fn layer_kind_fx_static(kind: &LayerKind, time_sec: f32) -> bool {
     match kind {
         LayerKind::Video { .. }
-        | LayerKind::Waveform { .. }
         | LayerKind::Lottie { .. }
-        | LayerKind::Particles { .. }
         | LayerKind::Caption { .. } => false,
-        LayerKind::Path {
-            morph_keyframes, ..
-        } => morph_keyframes.is_empty(),
         LayerKind::Text {
             dynamic,
             text_animator,

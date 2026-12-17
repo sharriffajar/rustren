@@ -62,7 +62,7 @@ use crate::assets::{
 };
 use crate::captions::{active_cue_at, parse_srt, parse_vtt};
 use crate::compilers::html::{parse_html_scene, parse_html_scene_with_base, substitute_variables};
-use crate::encoder::{compute_vcpu_partition, detect_beats_from_pcm, sample_waveform_bars};
+use crate::encoder::{compute_vcpu_partition, detect_beats_from_pcm};
 use crate::fix::{fix_html_str, fix_json_str, fix_json_value, named_color_to_hex};
 use crate::lint::{collect_lint_warnings_structured, validate_no_unknown_fields};
 use crate::manifest::compute_segment_cache_key;
@@ -187,7 +187,6 @@ fn empty_assets() -> AssetStore {
         lotties: HashMap::new(),
         videos: HashMap::new(),
         audio_paths: Vec::new(),
-        audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     }
@@ -513,7 +512,7 @@ fn prop_html_self_closing_and_snake_case_fix_idempotent() {
                 }
                 1 => {
                     body.push_str(&format!(
-                        r#"  <circle cx="{x}" cy="{y}" r="25px" color="{short_hex}" {snake_k}="{val}" />"#
+                        r#"  <rect x="{x}" y="{y}" width="25px" height="25px" color="{short_hex}" {snake_k}="{val}" />"#
                     ));
                 }
                 _ => {
@@ -582,7 +581,6 @@ fn prop_html_self_closing_and_snake_case_fix_idempotent() {
 fn prop_html_stroke_only_radial_gradient_and_grain_mode() {
     const SEED: u64 = 0x8D68_E470_0004;
     let mut rng = SeededRng::new(SEED);
-    let assets = empty_assets();
 
     for trial in 0..120 {
         let stroke_col = format!(
@@ -607,7 +605,6 @@ fn prop_html_stroke_only_radial_gradient_and_grain_mode() {
         let html = format!(
             r##"<scene width="80" height="80" fps="30" duration="1" background="#000000">
               <rect x="10" y="10" width="60" height="60" border-color="{stroke_col}" border-width="{bw}" {gm_attr} />
-              <circle cx="40" cy="40" r="24" stroke="{stroke_col}" stroke-width="{bw}" />
               <rect x="0" y="0" width="20" height="20" color="radial-gradient(circle at {cx_pct}% {cy_pct}%, {g1}, {g2})" />
             </scene>"##
         );
@@ -628,10 +625,7 @@ fn prop_html_stroke_only_radial_gradient_and_grain_mode() {
             },
             "seed={SEED:#x} trial={trial}"
         );
-        if let LayerKind::Circle { color, .. } = &scene.layers[1].kind {
-            assert_eq!(color, "#00000000", "seed={SEED:#x} trial={trial}");
-        }
-        if let LayerKind::Rect { gradient, .. } = &scene.layers[2].kind {
+        if let LayerKind::Rect { gradient, .. } = &scene.layers[1].kind {
             let g = gradient
                 .as_ref()
                 .expect("rect radial-gradient must be parsed");
@@ -641,27 +635,6 @@ fn prop_html_stroke_only_radial_gradient_and_grain_mode() {
             assert_eq!(g.stops.len(), 2);
         }
 
-        // Render stroke-only circle alone and verify center pixel stays pure black background!
-        if trial < 40 {
-            let single_html = format!(
-                r##"<scene width="80" height="80" fps="30" duration="1" background="#000000">
-                  <circle cx="40" cy="40" r="24" stroke="{stroke_col}" stroke-width="{bw}" />
-                </scene>"##
-            );
-            let sc = parse_html_scene(&single_html).unwrap();
-            let buf = render_frame_at_time(&sc, &assets, 0.0).unwrap();
-            assert_eq!(
-                px_at(&buf, 80, 40, 40),
-                [0, 0, 0, 255],
-                "seed={SEED:#x} trial={trial}: stroke-only circle center leaked fill!"
-            );
-            // Perimeter at (40 + 24, 40) must NOT be background.
-            assert_ne!(
-                px_at(&buf, 80, 64, 40),
-                [0, 0, 0, 255],
-                "seed={SEED:#x} trial={trial}: stroke-only circle rim was not rendered!"
-            );
-        }
     }
 }
 
@@ -902,105 +875,6 @@ fn prop_container_transform_cascade_opacity_and_clip() {
 // ============================================================================
 // 7. Commit 0abd250: Circle cx/cy (absolute) vs x/y (additive offset) & lint
 // ============================================================================
-#[test]
-fn prop_circle_cx_cy_vs_xy_semantics_and_lint() {
-    const SEED: u64 = 0x0ABD_2500_0007;
-    let mut rng = SeededRng::new(SEED);
-    let assets = empty_assets();
-
-    for trial in 0..120 {
-        let base_cx = rng.range_u32(30, 60) as f32;
-        let base_cy = rng.range_u32(30, 60) as f32;
-        let delta_x = rng.range_u32(10, 25) as f32;
-        let target_cx = rng.range_u32(65, 95) as f32;
-
-        // Circle animating X (additive offset): MUST trigger CIRCLE_XY_ANIMATION, NOT POSITION_KEYFRAME_AT_ORIGIN.
-        let xy_scene: Scene = serde_json::from_value(json!({
-            "canvas": { "width": 120, "height": 120, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
-            "layers": [{
-                "type": "circle",
-                "cx": base_cx, "cy": base_cy, "r": 10,
-                "color": "#00FF00",
-                "animations": [{
-                    "property": "x", "from": 0.0, "to": delta_x, "start_sec": 0.0, "end_sec": 1.0
-                }]
-            }]
-        }))
-        .unwrap();
-        let xy_codes: HashSet<&str> = collect_lint_warnings_structured(&xy_scene)
-            .into_iter()
-            .map(|w| w.code)
-            .collect();
-        assert!(
-            xy_codes.contains("CIRCLE_XY_ANIMATION"),
-            "seed={SEED:#x} trial={trial}: missing CIRCLE_XY_ANIMATION"
-        );
-        assert!(
-            !xy_codes.contains("POSITION_KEYFRAME_AT_ORIGIN"),
-            "seed={SEED:#x} trial={trial}: Circle x/y must be exempt from POSITION_KEYFRAME_AT_ORIGIN"
-        );
-
-        // Circle animating Cx (absolute): must NOT trigger CIRCLE_XY_ANIMATION.
-        let cx_scene: Scene = serde_json::from_value(json!({
-            "canvas": { "width": 120, "height": 120, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
-            "layers": [{
-                "type": "circle",
-                "cx": base_cx, "cy": base_cy, "r": 10,
-                "color": "#00FF00",
-                "animations": [{
-                    "property": "cx", "from": base_cx, "to": target_cx, "start_sec": 0.0, "end_sec": 1.0
-                }]
-            }]
-        }))
-        .unwrap();
-        let cx_codes: HashSet<&str> = collect_lint_warnings_structured(&cx_scene)
-            .into_iter()
-            .map(|w| w.code)
-            .collect();
-        assert!(!cx_codes.contains("CIRCLE_XY_ANIMATION"));
-        assert!(!cx_codes.contains("POSITION_KEYFRAME_AT_ORIGIN"));
-
-        // Circle animating Cx toward origin (0) from base_cx > 24: MUST trigger POSITION_KEYFRAME_AT_ORIGIN.
-        let origin_scene: Scene = serde_json::from_value(json!({
-            "canvas": { "width": 120, "height": 120, "fps": 30, "duration_secs": 1.0 },
-            "layers": [{
-                "type": "circle",
-                "cx": base_cx, "cy": base_cy, "r": 10,
-                "color": "#00FF00",
-                "animations": [{
-                    "property": "cx", "from": 6.0, "to": 0.0, "start_sec": 0.0, "end_sec": 1.0
-                }]
-            }]
-        }))
-        .unwrap();
-        let orig_codes: HashSet<&str> = collect_lint_warnings_structured(&origin_scene)
-            .into_iter()
-            .map(|w| w.code)
-            .collect();
-        assert!(
-            orig_codes.contains("POSITION_KEYFRAME_AT_ORIGIN"),
-            "seed={SEED:#x} trial={trial}: expected POSITION_KEYFRAME_AT_ORIGIN on circle cx->0"
-        );
-
-        // Visual verification on a subset: X shifts additively to base_cx + delta_x, Cx moves absolutely to target_cx.
-        if trial < 30 {
-            let b_xy = render_frame_at_time(&xy_scene, &assets, 1.0).unwrap();
-            let p_xy = px_at(&b_xy, 120, (base_cx + delta_x) as u32, base_cy as u32);
-            assert!(
-                p_xy[1] > 200,
-                "seed={SEED:#x} trial={trial}: additive X failed to move circle to ({}, {})",
-                base_cx + delta_x,
-                base_cy
-            );
-            let b_cx = render_frame_at_time(&cx_scene, &assets, 1.0).unwrap();
-            let p_cx = px_at(&b_cx, 120, target_cx as u32, base_cy as u32);
-            assert!(
-                p_cx[1] > 200,
-                "seed={SEED:#x} trial={trial}: absolute Cx failed to move circle to ({target_cx}, {base_cy})"
-            );
-        }
-    }
-}
 
 // ============================================================================
 // 8. Commits d4c0851, 9bd5513, 8d68e47, fa9805e: Lint rules, monolithic SVG, unknown fields
@@ -2097,13 +1971,12 @@ fn prop_service_limits_fx_depth_and_count_hardening() {
 
         // 3. Local asset paths rejected across Image/Video/Lottie/Waveform/Caption/uv_warp/relight/matte_layer.
         let local_path = format!("/etc/passwd_{trial}");
-        let bad_asset_layer = match trial % 7 {
+        let bad_asset_layer = match trial % 6 {
             0 => json!({ "type": "image", "src": local_path }),
             1 => json!({ "type": "video", "src": local_path }),
             2 => json!({ "type": "lottie", "src": local_path }),
-            3 => json!({ "type": "waveform", "width": 100, "height": 40, "audio_src": local_path }),
-            4 => json!({ "type": "caption", "src": local_path }),
-            5 => json!({ "type": "rect", "width": 10, "height": 10, "color": "#FFFFFF", "uv_warp": { "mask_src": local_path } }),
+            3 => json!({ "type": "caption", "src": local_path }),
+            4 => json!({ "type": "rect", "width": 10, "height": 10, "color": "#FFFFFF", "uv_warp": { "mask_src": local_path } }),
             _ => json!({
                 "type": "rect",
                 "width": 10, "height": 10,
@@ -2805,18 +2678,7 @@ fn prop_qa_parsers_and_audio_dsp_invariants() {
                 }
             }
         }
-        let num_bars = if trial % 11 == 0 { 0 } else { rng.range_usize(1, 64) };
-        let t = rng.range_f32(-2.0, 5.0);
         let sens = rng.range_f32(-1.0, 5.0);
-
-        let bars = sample_waveform_bars(&pcm, sr, t, num_bars, sens);
-        assert_eq!(bars.len(), num_bars.max(1));
-        for &b in &bars {
-            assert!(
-                b.is_finite() && (0.05..=1.0).contains(&b),
-                "seed={SEED:#x} trial={trial}: waveform bar {b} out of [0.05, 1.0]"
-            );
-        }
 
         let beats = detect_beats_from_pcm(&pcm, sr as usize, sens);
         let max_t = if sr == 0 {
@@ -3401,22 +3263,6 @@ fn prop_series_timeline_child_with_start_sec_renders_pixels() {
 #[test]
 fn prop_html_circle_r_bool_attrs_svg_scale_and_json_include_traversal() {
     use crate::compilers::json::parse_json_scene_with_base;
-
-    // 1. HTML `<circle><animate property="r" .../></circle>` maps to AnimProperty::R & actually grows circle.
-    let html_r = r##"
-        <scene width="120" height="120" fps="30" duration="1.0" background="#000000">
-          <circle cx="60" cy="60" r="10" color="#00FF00">
-            <animate property="r" from="10" to="45" start="0" end="1.0" />
-          </circle>
-        </scene>
-    "##;
-    let scene_r = parse_html_scene(html_r).unwrap();
-    assert_eq!(scene_r.layers[0].animations[0].property, AnimProperty::R);
-    let assets = empty_assets();
-    let b0 = render_frame_at_time(&scene_r, &assets, 0.0).unwrap();
-    let b1 = render_frame_at_time(&scene_r, &assets, 1.0).unwrap();
-    assert_eq!(px_at(&b0, 120, 95, 60), [0, 0, 0, 255]);
-    assert_eq!(px_at(&b1, 120, 95, 60), [0, 255, 0, 255]);
 
     // 2. HTML boolean attrs parse `"false"` / `"0"` as false (not truthy non-empty string).
     let html_bools = r##"

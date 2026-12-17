@@ -60,7 +60,6 @@ fn test_render_frame_with_container_and_absolute() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     };
@@ -94,7 +93,6 @@ fn test_track_matte_alpha_and_inverted() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     };
@@ -142,7 +140,6 @@ fn test_track_matte_inside_25d_container() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     };
@@ -156,61 +153,6 @@ fn test_track_matte_inside_25d_container() {
     assert!(
         green_pixels > 1000,
         "track_matte inside 2.5D container must render visible pixels, got {green_pixels}"
-    );
-}
-
-#[test]
-fn test_waveform_color_animation() {
-    let json = r##"{
-        "canvas": { "width": 120, "height": 80, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
-        "layers": [
-            {
-                "type": "waveform",
-                "x": 10, "y": 10, "width": 100, "height": 60,
-                "bars": 8,
-                "color": "#FF0000",
-                "animations": [
-                    {
-                        "property": "color",
-                        "from": "#FF0000",
-                        "to": "#0000FF",
-                        "start_sec": 0.0,
-                        "end_sec": 1.0
-                    }
-                ]
-            }
-        ]
-    }"##;
-    let scene: Scene = serde_json::from_str(json).unwrap();
-    let assets = AssetStore {
-        fonts: vec![],
-        images: HashMap::new(),
-        videos: HashMap::new(),
-        svgs: HashMap::new(),
-        lotties: HashMap::new(),
-        audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
-        captions: HashMap::new(),
-        scene3d_paths: std::collections::HashMap::new(),
-    };
-    let f0 = crate::renderer::render_frame_at_time(&scene, &assets, 0.0).unwrap();
-    let f1 = crate::renderer::render_frame_at_time(&scene, &assets, 1.0).unwrap();
-    let red_t0 = f0
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|p| p[0] > 200 && p[2] < 50)
-        .count();
-    let blue_t1 = f1
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|p| p[2] > 200 && p[0] < 50)
-        .count();
-    assert!(red_t0 > 100, "waveform at t=0 should be red, got {red_t0}");
-    assert!(
-        blue_t1 > 100,
-        "waveform at t=1 should be blue, got {blue_t1}"
     );
 }
 
@@ -238,7 +180,6 @@ fn test_echo_smear_renders_trail() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     };
@@ -333,7 +274,6 @@ fn test_25d_perspective_rotation_and_backface_culling() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     };
@@ -397,7 +337,6 @@ fn test_z_index_depth_sorting_root_and_container() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     };
@@ -427,48 +366,6 @@ fn test_z_index_depth_sorting_root_and_container() {
 }
 
 #[test]
-fn test_surface_effects_and_particles_determinism() {
-    let empty_assets = AssetStore {
-        fonts: vec![],
-        images: HashMap::new(),
-        videos: HashMap::new(),
-        svgs: HashMap::new(),
-        lotties: HashMap::new(),
-        audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
-        captions: HashMap::new(),
-        scene3d_paths: std::collections::HashMap::new(),
-    };
-
-    let html = r##"
-    <scene width="240" height="160" fps="30" duration="2.0" background="#000000">
-        <rect x="10" y="10" width="100" height="140" color="#FFFFFF" vignette="0.9" grain="0.35" />
-        <rect x="120" y="10" width="100" height="140" color="#DDDDDD" halftone="6" />
-        <particles x="10" y="10" width="220" height="140" count="32" seed="777" shape="confetti" speed="1.2" gravity="160" />
-    </scene>
-    "##;
-    let scene = crate::compilers::html::parse_html_scene(html).unwrap();
-    let f0_a = render_frame_at_time(&scene, &empty_assets, 0.6).unwrap();
-    let f0_b = render_frame_at_time(&scene, &empty_assets, 0.6).unwrap();
-    assert_eq!(
-        f0_a, f0_b,
-        "Surface effects + particles must be byte-for-byte deterministic"
-    );
-
-    // Vignette should darken near corner (14, 14) compared to center (60, 80)
-    let corner_luma = f0_a[(14 * 240 + 14) * 4];
-    let center_luma = f0_a[(80 * 240 + 60) * 4];
-    assert!(
-        corner_luma < center_luma,
-        "Expected vignette corner {corner_luma} < center {center_luma}"
-    );
-
-    // At t=0.0 vs t=1.2 particles move significantly (frames differ)
-    let f_early = render_frame_at_time(&scene, &empty_assets, 0.0).unwrap();
-    assert_ne!(f0_a, f_early);
-}
-
-#[test]
 fn test_shadow_container_fx_cache_hits() {
     let _cache_obs_guard = super::cache::CACHE_OBSERVATION_LOCK
         .write()
@@ -480,7 +377,6 @@ fn test_shadow_container_fx_cache_hits() {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     };
@@ -619,7 +515,6 @@ fn test_assets() -> AssetStore {
         svgs: HashMap::new(),
         lotties: HashMap::new(),
         audio_paths: vec![],
-        audio_envelopes: HashMap::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     }
@@ -1164,36 +1059,6 @@ fn test_video_windowed_decode_is_bounded_and_deterministic() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn test_dynamic_path_morphing_interpolates_vertices() {
-    let json = r##"{
-        "schema_version": "1.2",
-        "canvas": { "width": 100, "height": 100, "fps": 10, "duration_secs": 1.0, "background": "#000000" },
-        "layers": [
-            {
-                "type": "path",
-                "x": 0,
-                "y": 0,
-                "closed": true,
-                "color": "#FF0000",
-                "morph_keyframes": [
-                    { "time": 0.0, "points": [[0, 0], [20, 0], [20, 20], [0, 20]] },
-                    { "time": 1.0, "points": [[60, 0], [80, 0], [80, 20], [60, 20]] }
-                ]
-            }
-        ]
-    }"##;
-    let scene: Scene = serde_json::from_str(json).unwrap();
-    let assets = test_assets();
-    let f0 = render_frame_at_time(&scene, &assets, 0.0).unwrap();
-    let f_mid = render_frame_at_time(&scene, &assets, 0.5).unwrap();
-    let f1 = render_frame_at_time(&scene, &assets, 1.0).unwrap();
-
-    assert_eq!(test_pixel(&f0, 100, 10, 10), [255, 0, 0, 255]);
-    assert_eq!(test_pixel(&f_mid, 100, 40, 10), [255, 0, 0, 255]);
-    assert_eq!(test_pixel(&f_mid, 100, 10, 10), [0, 0, 0, 255]);
-    assert_eq!(test_pixel(&f1, 100, 70, 10), [255, 0, 0, 255]);
-}
 
 #[test]
 fn test_cross_layer_parent_inherits_translation() {

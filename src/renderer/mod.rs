@@ -400,25 +400,17 @@ fn shift_layer_coords(layer: &Layer, dx: f32, dy: f32) -> Layer {
     if dx.abs() < 1e-6 && dy.abs() < 1e-6 {
         return shifted;
     }
-    let is_circle = matches!(shifted.kind, LayerKind::Circle { .. });
     match &mut shifted.kind {
         LayerKind::Rect { x, y, .. } | LayerKind::Text { x, y, .. } => {
             *x -= dx;
             *y -= dy;
         }
-        LayerKind::Circle { cx, cy, .. } => {
-            *cx -= dx;
-            *cy -= dy;
-        }
         _ => {}
     }
     for a in &mut shifted.animations {
-        // For `Circle`, `AnimProperty::X`/`Y` are additive offsets on top of `(cx, cy)`,
-        // so only `Cx`/`Cy` are absolute positions to shift (shifting `X`/`Y` too would
-        // double-subtract `dx`/`dy`).
-        let delta = match (is_circle, a.property) {
-            (true, AnimProperty::Cx) | (false, AnimProperty::X | AnimProperty::Cx) => Some(dx),
-            (true, AnimProperty::Cy) | (false, AnimProperty::Y | AnimProperty::Cy) => Some(dy),
+        let delta = match a.property {
+            AnimProperty::X | AnimProperty::Cx => Some(dx),
+            AnimProperty::Y | AnimProperty::Cy => Some(dy),
             _ => None,
         };
         if let Some(d) = delta {
@@ -517,31 +509,6 @@ fn conservative_overlay_layer_bbox(
             let bx1 = x_max + (1.0 - ax) * w_max.max(w_min).max(0.0);
             let by1 = y_max + (1.0 - ay) * h_max.max(h_min).max(0.0);
             (bx0, by0, bx1, by1)
-        }
-        LayerKind::Circle {
-            cx,
-            cy,
-            r,
-            border_width,
-            scale,
-            ..
-        } => {
-            if (*scale - 1.0).abs() > 1e-4 {
-                return None;
-            }
-            let (cx_min, cx_max) = prop_bounds(layer, AnimProperty::Cx, *cx)?;
-            let (cy_min, cy_max) = prop_bounds(layer, AnimProperty::Cy, *cy)?;
-            // `Circle` applies `AnimProperty::X`/`Y` as additive offsets on top of `(cx, cy)`.
-            let (ox_min, ox_max) = prop_bounds(layer, AnimProperty::X, 0.0)?;
-            let (oy_min, oy_max) = prop_bounds(layer, AnimProperty::Y, 0.0)?;
-            let (_, r_max) = prop_bounds(layer, AnimProperty::R, *r)?;
-            let rad = r_max.max(0.0) + border_width.max(0.0);
-            (
-                cx_min + ox_min - rad,
-                cy_min + oy_min - rad,
-                cx_max + ox_max + rad,
-                cy_max + oy_max + rad,
-            )
         }
         LayerKind::Text {
             x,
@@ -974,14 +941,9 @@ fn compute_region_signature(layers: &[Layer], time_sec: f32, dur: f32) -> Option
         }
         match &l.kind {
             LayerKind::Video { .. }
-            | LayerKind::Waveform { .. }
             | LayerKind::Lottie { .. }
             | LayerKind::Caption { .. }
             | LayerKind::Container { .. } => return None,
-            LayerKind::Particles { count, .. } if *count > 0 => return None,
-            LayerKind::Path {
-                morph_keyframes, ..
-            } if !morph_keyframes.is_empty() => return None,
             LayerKind::Text {
                 text_animator: Some(_),
                 ..
@@ -1571,28 +1533,7 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
             scale,
             ..
         }
-        | LayerKind::Waveform {
-            x,
-            y,
-            rotation,
-            scale,
-            ..
-        }
         | LayerKind::Lottie {
-            x,
-            y,
-            rotation,
-            scale,
-            ..
-        }
-        | LayerKind::Particles {
-            x,
-            y,
-            rotation,
-            scale,
-            ..
-        }
-        | LayerKind::Path {
             x,
             y,
             rotation,
@@ -1616,19 +1557,12 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
         LayerKind::Text { x, y, scale, .. } | LayerKind::Caption { x, y, scale, .. } => {
             (*x, *y, 0.0, *scale)
         }
-        LayerKind::Circle { cx, cy, scale, .. } => (*cx, *cy, 0.0, *scale),
         LayerKind::Scene3d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
     };
-    let (tx, ty) = match &layer.kind {
-        LayerKind::Circle { cx, cy, .. } => (
-            eval_property(&layer.animations, AnimProperty::Cx, time_sec, *cx),
-            eval_property(&layer.animations, AnimProperty::Cy, time_sec, *cy),
-        ),
-        _ => (
-            eval_property(&layer.animations, AnimProperty::X, time_sec, bx),
-            eval_property(&layer.animations, AnimProperty::Y, time_sec, by),
-        ),
-    };
+    let (tx, ty) = (
+        eval_property(&layer.animations, AnimProperty::X, time_sec, bx),
+        eval_property(&layer.animations, AnimProperty::Y, time_sec, by),
+    );
     let rot = eval_property(
         &layer.animations,
         AnimProperty::Rotation,
@@ -1769,8 +1703,7 @@ fn render_layer_with_transform_scoped(
                 match &mut echo_layer.kind {
                     LayerKind::Text { color, .. }
                     | LayerKind::Rect { color, .. }
-                    | LayerKind::Circle { color, .. }
-                    | LayerKind::Waveform { color, .. } => {
+ => {
                         *color = tint.clone();
                     }
                     _ => {}
@@ -1912,14 +1845,6 @@ fn render_layer_inner(
             parent_opacity,
             parent_transform,
         ),
-        LayerKind::Circle { .. } => shapes::render_circle_layer(
-            layer,
-            time_sec,
-            pixmap,
-            layout_override,
-            parent_opacity,
-            parent_transform,
-        ),
         LayerKind::Text { .. } => text::render_text_layer(
             layer,
             scene_duration,
@@ -1943,24 +1868,7 @@ fn render_layer_inner(
             parent_opacity,
             parent_transform,
         ),
-        LayerKind::Path { .. } => shapes::render_path_layer(
-            layer,
-            time_sec,
-            pixmap,
-            layout_override,
-            parent_opacity,
-            parent_transform,
-        ),
         LayerKind::Image { .. } => media::render_image_layer(
-            layer,
-            time_sec,
-            assets,
-            pixmap,
-            layout_override,
-            parent_opacity,
-            parent_transform,
-        ),
-        LayerKind::Waveform { .. } => shapes::render_waveform_layer(
             layer,
             time_sec,
             assets,
@@ -1992,14 +1900,6 @@ fn render_layer_inner(
             layer,
             time_sec,
             assets,
-            pixmap,
-            layout_override,
-            parent_opacity,
-            parent_transform,
-        ),
-        LayerKind::Particles { .. } => shapes::render_particles_layer(
-            layer,
-            time_sec,
             pixmap,
             layout_override,
             parent_opacity,
@@ -2105,7 +2005,6 @@ mod perf_unit_tests {
             lotties: std::collections::HashMap::new(),
             videos: std::collections::HashMap::new(),
             audio_paths: Vec::new(),
-            audio_envelopes: std::collections::HashMap::new(),
             captions: std::collections::HashMap::new(),
             scene3d_paths: std::collections::HashMap::new(),
         };
@@ -2148,84 +2047,6 @@ mod perf_unit_tests {
         let short = vec![0u8; 16];
         let mut out = Vec::new();
         rgba_to_yuv420p_fast(&short, 16, 4, &mut out);
-    }
-
-    #[test]
-    fn test_circle_additive_xy_bounds_and_single_shift() {
-        let tmp_vid = std::env::temp_dir().join(format!(
-            "rustren_test_circle_xy_{}.mp4",
-            std::process::id()
-        ));
-        std::fs::write(&tmp_vid, b"dummy").unwrap();
-
-        let scene_json = serde_json::json!({
-            "schema_version": "1.2",
-            "canvas": { "width": 1080, "height": 1920, "fps": 30, "duration_secs": 4.0, "background": "#000000" },
-            "layers": [
-                { "type": "video", "start_sec": 0.0, "end_sec": 4.0, "x": 0, "y": 0, "width": 1080, "height": 1920, "src": "bg.mp4", "muted": true },
-                {
-                    "type": "circle",
-                    "start_sec": 0.0,
-                    "end_sec": 4.0,
-                    "cx": 200,
-                    "cy": 300,
-                    "r": 40,
-                    "color": "#ffd166",
-                    "animations": [
-                        { "property": "x", "from": 0, "to": 150, "start_sec": 0.0, "end_sec": 4.0 },
-                        { "property": "y", "from": -20, "to": 60, "start_sec": 0.0, "end_sec": 4.0 }
-                    ]
-                }
-            ]
-        });
-        let scene: Scene = serde_json::from_value(scene_json).unwrap();
-        let mut assets = AssetStore {
-            fonts: Vec::new(),
-            images: std::collections::HashMap::new(),
-            svgs: std::collections::HashMap::new(),
-            lotties: std::collections::HashMap::new(),
-            videos: std::collections::HashMap::new(),
-            audio_paths: Vec::new(),
-            audio_envelopes: std::collections::HashMap::new(),
-            captions: std::collections::HashMap::new(),
-            scene3d_paths: std::collections::HashMap::new(),
-        };
-        assets.videos.insert(
-            "bg.mp4".to_string(),
-            crate::assets::VideoAsset::from_frames(
-                540,
-                960,
-                20.0,
-                false,
-                vec![vec![0u8; 4]],
-                tmp_vid.clone(),
-            ),
-        );
-
-        let plan = detect_direct_overlay_plan(&scene, &assets, 120).expect("should qualify");
-        assert_eq!(plan.regions.len(), 1);
-        let r = &plan.regions[0];
-        // Max x reaches cx + 150 + r = 390, min y reaches cy - 20 - r = 240, max y reaches cy + 60 + r = 400.
-        assert!(r.spec.dst_x <= 160, "dst_x={}", r.spec.dst_x);
-        assert!(r.spec.dst_x + r.spec.width >= 390, "right edge={}", r.spec.dst_x + r.spec.width);
-        assert!(r.spec.dst_y <= 240, "dst_y={}", r.spec.dst_y);
-        assert!(r.spec.dst_y + r.spec.height >= 400, "bottom edge={}", r.spec.dst_y + r.spec.height);
-
-        // Verify Circle's cx/cy shifted once, while additive X/Y animation values stayed untouched!
-        let shifted = &r.layers[0];
-        match shifted.kind {
-            LayerKind::Circle { cx, cy, .. } => {
-                assert!((cx - (200.0 - r.spec.dst_x as f32)).abs() < 1e-4);
-                assert!((cy - (300.0 - r.spec.dst_y as f32)).abs() < 1e-4);
-            }
-            _ => panic!("expected circle"),
-        }
-        assert_eq!(shifted.animations[0].from, AnimValue::Number(0.0));
-        assert_eq!(shifted.animations[0].to, AnimValue::Number(150.0));
-        assert_eq!(shifted.animations[1].from, AnimValue::Number(-20.0));
-        assert_eq!(shifted.animations[1].to, AnimValue::Number(60.0));
-
-        let _ = std::fs::remove_file(tmp_vid);
     }
 
     #[test]
@@ -2296,7 +2117,6 @@ mod perf_unit_tests {
             lotties: std::collections::HashMap::new(),
             videos: std::collections::HashMap::new(),
             audio_paths: Vec::new(),
-            audio_envelopes: std::collections::HashMap::new(),
             captions: std::collections::HashMap::new(),
             scene3d_paths: std::collections::HashMap::new(),
         };

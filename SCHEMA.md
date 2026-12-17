@@ -39,7 +39,7 @@ In addition to JSON, `rustren` natively compiles declarative HTML files into the
 </scene>
 ```
 
-Supported tags: `<scene>`, `<profiles>`, `<profile>`, `<fonts>`, `<font>`, `<audio-tracks>`, `<audio>`, `<container>`, `<rect>`, `<circle>`, `<text>`, `<image>`, `<svg>`, `<video>`, `<waveform>`, `<lottie>`, and `<animate>`.
+Supported tags: `<scene>`, `<profiles>`, `<profile>`, `<fonts>`, `<font>`, `<audio-tracks>`, `<audio>`, `<container>`, `<rect>`, `<text>`, `<image>`, `<svg>`, `<video>`, `<waveform>`, `<lottie>`, and `<animate>`.
 
 ---
 
@@ -144,7 +144,7 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 
 ## Common Layer Properties
 - `name` (optional): string
-- `type` (required): `"container"` | `"rect"` | `"circle"` | `"text"` | `"svg"` | `"image"` | `"video"` | `"waveform"` | `"lottie"` | `"particles"`
+- `type` (required): `"container"` | `"rect"` | `"text"` | `"svg"` | `"image"` | `"video"` | `"lottie"` | `"caption"` | `"scene3d"` | `"container"`
 - `position` (optional, default `"relative"`): `"relative"` | `"absolute"`
 - `anchor` (optional, default `"top_left"`): `"top_left"` | `"top_center"` | `"top_right"` | `"center_left"` | `"center"` | `"center_right"` | `"bottom_left"` | `"bottom_center"` | `"bottom_right"`
 - `scale_x`, `scale_y` (optional, default `1.0`): f32 (per-axis scale composed with the layer's `scale`)
@@ -277,7 +277,7 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 - **Gradients & Colors**: Colors use hex strings (`#RGB`, `#RRGGBB`, `#RRGGBBAA`). `gradient` supports `"type": "linear" | "radial"` and multi-stop `"stops": [{ "offset": 0.0, "color": "#..." }, ...]` (or 2-stop `"from"` / `"to"`). `angle` is measured clockwise in degrees from the positive X-axis (`0°` = left-to-right, `90°` = top-to-bottom).
   - **Radial gradients in JSON**: `gradient` (`"type": "radial"`) accepts optional normalized `cx`, `cy`, `r`, `fx`, `fy` (`0.0..1.0`, `r` relative to `max(width, height)`) alongside `stops` in strict JSON validation.
   - **Radial gradients in HTML**: CSS `radial-gradient(circle|ellipse|at X% Y%, ...)` parses `cx`/`cy` (mirroring `fx = cx`, `fy = cy`, default `r`).
-- **SVG & HTML `<path>`**: Rendered via `resvg`/`usvg` (supports `<path>`, `<rect>`, `<circle>`, `<pattern>`, `<radialGradient>`, `<linearGradient>`, etc.). Inline `<svg>` layers with `width`/`height` must declare exact camelCase `viewBox="0 0 W H"` (`SVG_MISSING_VIEWBOX`); external `.svg` files must also include `xmlns="http://www.w3.org/2000/svg"`. In HTML scenes, every `<path>` element must have an `<svg>` ancestor (orphan `<path>` outside `<svg>` fails compilation).
+- **SVG & HTML `<path>`**: Rendered via `resvg`/`usvg` (supports `<path>`, `<rect>`, `<pattern>`, `<radialGradient>`, `<linearGradient>`, etc.). Inline `<svg>` layers with `width`/`height` must declare exact camelCase `viewBox="0 0 W H"` (`SVG_MISSING_VIEWBOX`); external `.svg` files must also include `xmlns="http://www.w3.org/2000/svg"`. In HTML scenes, every `<path>` element must have an `<svg>` ancestor (orphan `<path>` outside `<svg>` fails compilation).
 
 ## Output Specs & Performance
 - **Format**: MP4 (H.264 High Profile, `yuv420p`, `30fps` default).

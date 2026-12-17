@@ -136,7 +136,6 @@ fn check_layer_assets(
             LayerKind::Video { src, .. } => Some((src.as_str(), "video")),
             LayerKind::Lottie { src, .. } => Some((src.as_str(), "lottie")),
             LayerKind::Caption { src: Some(src), .. } => Some((src.as_str(), "caption")),
-            LayerKind::Waveform { audio_src: Some(src), .. } => Some((src.as_str(), "waveform audio")),
             LayerKind::Scene3d { src, .. } => Some((src.as_str(), "3D scene")),
             LayerKind::Container { children, .. } => {
                 check_layer_assets(children, &format!("{path}.children"), base_dir, out);

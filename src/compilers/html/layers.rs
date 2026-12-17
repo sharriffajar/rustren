@@ -278,20 +278,7 @@ fn apply_series_transitions(elem: &ElementRef, width: Option<f32>, height: Optio
             "pan-down" | "slide-down" => child.animations.push(Animation::simple(AnimProperty::Y, -ref_h, 0.0, 0.0, dur, Easing::EaseInOut)),
             "pan-left" | "slide-left" => child.animations.push(Animation::simple(AnimProperty::X, ref_w, 0.0, 0.0, dur, Easing::EaseInOut)),
             "pan-right" | "slide-right" => child.animations.push(Animation::simple(AnimProperty::X, -ref_w, 0.0, 0.0, dur, Easing::EaseInOut)),
-            "iris" | "iris-wipe" | "circle-wipe" => {
-                let max_r = (ref_w * 0.5).hypot(ref_h * 0.5) + 4.0;
-                let mut matte = Layer::with_kind(LayerKind::Circle {
-                    cx: ref_w * 0.5, cy: ref_h * 0.5, r: max_r,
-                    color: "#FFFFFF".to_string(), gradient: None, border_color: None,
-                    border_width: 0.0, path_progress: 1.0, stroke_dashoffset: None,
-                    opacity: 1.0, scale: 1.0,
-                });
-                matte.position = PositionSpec::Absolute;
-                matte.perspective = 1000.0;
-                matte.animations.push(Animation::simple(AnimProperty::R, 0.0, max_r, 0.0, dur, Easing::EaseInOut));
-                child.track_matte = TrackMatteMode::Alpha;
-                child.matte_layer = Some(Box::new(matte));
-            }
+
             _ => {}
         }
     }
@@ -332,24 +319,6 @@ fn parse_layer_element(
                 path_progress: get_attr_f32(elem, "path-progress").unwrap_or(1.0),
                 stroke_dashoffset: get_attr_f32(elem, "stroke-dashoffset"),
                 opacity, scale, rotation,
-            }
-        }
-        "circle" => {
-            let (raw_color, gradient) = resolve_color_and_gradient(elem, &["color", "fill", "background"]);
-            let (border_color, border_width) = resolve_border_style(elem, true);
-            let color = raw_color.unwrap_or_else(|| {
-                if gradient.is_none() && (border_color.is_some() || border_width > 0.0) { "#00000000" }
-                else { "#FFFFFF" }
-                .to_string()
-            });
-            LayerKind::Circle {
-                cx: attr_f32(elem, &["cx", "x"]).unwrap_or(0.0),
-                cy: attr_f32(elem, &["cy", "y"]).unwrap_or(0.0),
-                r: attr_f32(elem, &["r", "radius"]).unwrap_or(50.0),
-                color, gradient, border_color, border_width,
-                path_progress: get_attr_f32(elem, "path-progress").unwrap_or(1.0),
-                stroke_dashoffset: get_attr_f32(elem, "stroke-dashoffset"),
-                opacity, scale,
             }
         }
         "text" | "p" | "span" | "h1" | "h2" | "h3" => {
@@ -446,20 +415,6 @@ fn parse_layer_element(
             muted: attr_bool(elem, &["muted"]),
             opacity, rotation, scale,
         },
-        "waveform" => LayerKind::Waveform {
-            x, y,
-            width: get_attr_f32(elem, "width").unwrap_or(200.0),
-            height: get_attr_f32(elem, "height").unwrap_or(60.0),
-            bars: get_attr_f32(elem, "bars").unwrap_or(24.0) as usize,
-            bar_gap: get_attr_f32(elem, "bar-gap").unwrap_or(4.0),
-            color: get_attr_str(elem, "color").unwrap_or_else(|| "#FFFFFF".to_string()),
-            seed: get_attr_f32(elem, "seed").unwrap_or(42.0) as u64,
-            speed: get_attr_f32(elem, "speed").unwrap_or(1.0),
-            audio_src: attr_str(elem, &["audio-src", "src"]),
-            audio_offset_sec: get_attr_f32(elem, "audio-offset-sec").unwrap_or(0.0),
-            sensitivity: get_attr_f32(elem, "sensitivity").unwrap_or(1.0),
-            opacity, rotation, scale,
-        },
         "lottie" => LayerKind::Lottie {
             x, y,
             width: get_attr_f32(elem, "width"),
@@ -470,28 +425,6 @@ fn parse_layer_element(
             progress: get_attr_f32(elem, "progress"),
             color_overrides: attr_str(elem, &["color-overrides", "color_overrides"])
                 .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok()),
-            opacity, rotation, scale,
-        },
-        "particles" => LayerKind::Particles {
-            x, y,
-            width: attr_f32(elem, &["width", "w"]).unwrap_or(400.0),
-            height: attr_f32(elem, &["height", "h"]).unwrap_or(400.0),
-            count: get_attr_f32(elem, "count").unwrap_or(40.0).max(0.0) as usize,
-            seed: get_attr_f32(elem, "seed").unwrap_or(42.0).max(0.0) as u64,
-            speed: get_attr_f32(elem, "speed").unwrap_or(1.0),
-            gravity: get_attr_f32(elem, "gravity").unwrap_or(120.0),
-            spread: get_attr_f32(elem, "spread").unwrap_or(360.0),
-            angle: get_attr_f32(elem, "angle").unwrap_or(-90.0),
-            size: get_attr_f32(elem, "size").unwrap_or(8.0),
-            color: get_attr_str(elem, "color").unwrap_or_else(|| "#FFFFFF".to_string()),
-            colors: get_attr_str(elem, "colors")
-                .map(|s| s.split(|c: char| c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()).map(str::to_string).collect())
-                .unwrap_or_default(),
-            shape: match get_attr_str(elem, "shape").as_deref() {
-                Some("rect") => ParticleShapeSpec::Rect,
-                Some("confetti") => ParticleShapeSpec::Confetti,
-                _ => ParticleShapeSpec::Circle,
-            },
             opacity, rotation, scale,
         },
         "container" | "div" | "section" => {

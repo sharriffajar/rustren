@@ -735,7 +735,7 @@ mod tests {
                     JsonPatchOp::Replace { path: "/layers/0/width".into(), value: json!(320) },
                     JsonPatchOp::Add {
                         path: "/layers/-".into(),
-                        value: json!({ "name": "second", "type": "circle", "cx": 50, "cy": 50, "r": 25, "color": "#22D3EE" }),
+                        value: json!({ "name": "second", "type": "rect", "x": 50, "y": 50, "width": 50, "height": 50, "color": "#22D3EE" }),
                     },
                 ],
             },

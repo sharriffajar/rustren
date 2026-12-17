@@ -52,16 +52,12 @@ pub struct TimelineCapabilities {
 pub struct ElementCapabilities {
     pub container: bool,
     pub rect: bool,
-    pub circle: bool,
     pub text: bool,
     pub svg: bool,
     pub image: bool,
     pub video: bool,
-    pub waveform: bool,
     pub lottie: bool,
-    pub particles: bool,
     pub caption: bool,
-    pub path: bool,
     pub scene3d: bool,
 }
 
@@ -142,16 +138,12 @@ impl CapabilityRegistry {
                 elements: ElementCapabilities {
                     container: true,
                     rect: true,
-                    circle: true,
                     text: true,
                     svg: true,
                     image: true,
                     video: true,
-                    waveform: true,
                     lottie: true,
-                    particles: true,
                     caption: true,
-                    path: true,
                     scene3d: true,
                 },
                 styles: StyleCapabilities {

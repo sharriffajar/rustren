@@ -312,7 +312,6 @@ fn validate_layers_assets(
     const MAX_LAYERS: usize = 512;
     const MAX_ANIMATIONS_PER_LAYER: usize = 64;
     const MAX_KEYFRAMES_PER_ANIM: usize = 256;
-    const MAX_PARTICLES: usize = 2000;
     const MAX_INLINE_SVG_BYTES: usize = 2 * 1024 * 1024;
 
     if depth > MAX_DEPTH {
@@ -398,16 +397,7 @@ fn validate_layers_assets(
             | LayerKind::Lottie { src, .. } => {
                 validate_asset_ref(src, allow_local_paths, false)?;
             }
-            LayerKind::Particles { count, .. } => {
-                if *count > MAX_PARTICLES {
-                    bail!("particles.count ({count}) exceeds maximum allowed ({MAX_PARTICLES})");
-                }
-            }
-            LayerKind::Waveform {
-                audio_src: Some(src),
-                ..
-            }
-            | LayerKind::Caption { src: Some(src), .. } => {
+            LayerKind::Caption { src: Some(src), .. } => {
                 validate_asset_ref(src, allow_local_paths, false)?;
             }
             LayerKind::Text {
@@ -523,11 +513,5 @@ mod tests {
         )
         .unwrap();
         assert!(validate_scene_for_service(&neg_blur, &limits).is_err());
-
-        let huge_particles: Scene = serde_json::from_str(
-            r##"{"canvas":{"width":320,"height":180,"fps":30,"duration_secs":1.0},"layers":[{"type":"particles","x":0,"y":0,"count":50000,"color":"#FFFFFF"}]}"##,
-        )
-        .unwrap();
-        assert!(validate_scene_for_service(&huge_particles, &limits).is_err());
     }
 }

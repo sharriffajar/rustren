@@ -130,16 +130,12 @@ fn schema_fields(schema: &serde_json::Value, def_name: &str, _py: bool) -> BTree
 const LAYER_DEFS: &[&str] = &[
     "ContainerLayer",
     "RectLayer",
-    "CircleLayer",
     "TextLayer",
     "SvgLayer",
     "ImageLayer",
     "VideoLayer",
-    "WaveformLayer",
     "LottieLayer",
-    "ParticlesLayer",
     "CaptionLayer",
-    "PathLayer",
 ];
 
 const VALUE_DEFS: &[&str] = &[

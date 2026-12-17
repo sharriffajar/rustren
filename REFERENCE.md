@@ -13,7 +13,7 @@ Fetch `https://nvm.web.id/rustren/studio/assets/catalog/catalog.json` to discove
 ### Modular Rig Kit & Curated Lottie Authoring Rules
 - **Modular Rigs (`include` components + `Container`)**: Avoid stuffing an entire character or diagram into one static `<svg>`. Split moving parts (head, eyes, arms, wave nodes) into nested unclipped `<container>`s with `pivot_x`/`pivot_y` and `expr` (`sin`/`cos`) — unclipped containers propagate `parent_transform` directly without clipping or bilinear blur. JSON components use `{"type": "include", "src": "part.json"}` (optional `vars`); HTML uses `<include src="part.html">`. See reusable templates in `examples/components/rig_*.html`.
 - **Curated Lottie Policy (Read-Only)**: Never hand-author or edit raw Bodymovin Lottie JSON. Reference curated `.json` assets (or export via **LottieFiles Creator MCP** `https://creator.mcp.lottiefiles.com/mcp`) and customize them via `progress` (animatable `0.0..1.0` to scrub/sync to beats) and `color_overrides` (`{ "sid_or_nm_or_#rrggbb": "#38BDF8" }`).
-- **Radial Gradients & Series Transitions**: Use `radial-gradient(circle at X% Y%, ...)` (or `cx`/`cy`/`fx`/`fy`/`r`) on `Circle`/`Rect`/`Container`, and `<container timeline="series" transition="fade|pan-up|pan-left|iris" transition-duration="0.6">` for one-line inter-scene transitions.
+- **Radial Gradients & Series Transitions**: Use `radial-gradient(circle at X% Y%, ...)` (or `cx`/`cy`/`fx`/`fy`/`r`) on `Rect`/`Container`, and `<container timeline="series" transition="fade|pan-up|pan-left|iris" transition-duration="0.6">` for one-line inter-scene transitions.
 
 Responsive output: define `<profiles>` in the scene (e.g. `portrait` 1080x1920, `square` 720x720) and pass `--composition portrait` to `validate`, `snapshot`, `layout`, `render`.
 
@@ -67,7 +67,6 @@ Copyright: only animate images the user owns or is licensed to use. Ask the user
   - HTML: `<include src="card.html" bg="#1E293B" label="Metric A" />`
   - JSON: `{ "type": "include", "src": "card.json", "vars": { "bg": "#1E293B", "label": "Metric A" } }`
 - Particles & experimental 3D:
-  - `particles` is built-in (`shape: "circle" | "rect" | "confetti"`, `count`, `seed`, `speed`, `gravity`, `colors`).
   - `scene3d` is the native Jolteon CPU 3D layer (zero external renderer deps; works on Android/Termux/CI without Vulkan): `{"type":"scene3d","src":"model.glb","x":0,"y":0,"width":1280,"height":720,"transparent":true,"engine":"fast","spp":16,"tonemap":"agx_punchy","env":"studio_3point","camera_az":32,"camera_el":22,"camera_fill":0.72,"strict":true}`. glTF TRS animations are evaluated per timestamp; `rustren validate --strict` reports Jolteon `--strict` oracle telemetry.
 - **`echo` trail effect**: adds motion smear echoes behind animated layers:
   - HTML: `echo-count="4" echo-step="0.1" echo-decay="0.5" echo-colors="#22D3EE,#818CF8"`

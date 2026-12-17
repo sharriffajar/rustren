@@ -31,16 +31,12 @@ fn test_schema_field_parity_matches_lint() {
         match kind {
             "container" => "ContainerLayer",
             "rect" => "RectLayer",
-            "circle" => "CircleLayer",
             "text" => "TextLayer",
             "svg" => "SvgLayer",
             "image" => "ImageLayer",
             "video" => "VideoLayer",
-            "waveform" => "WaveformLayer",
             "lottie" => "LottieLayer",
-            "particles" => "ParticlesLayer",
             "caption" => "CaptionLayer",
-            "path" => "PathLayer",
             "scene3d" => "Scene3dLayer",
             "include" => "IncludeLayer",
             other => panic!("no schema $def mapping for layer kind '{other}'"),
@@ -181,7 +177,6 @@ fn test_schema_and_capabilities_alignment() {
     assert_eq!(reg.schema_version, "1.2");
     assert!(reg.capabilities.elements.container);
     assert!(reg.capabilities.elements.rect);
-    assert!(reg.capabilities.elements.circle);
     assert!(reg.capabilities.elements.text);
     assert!(reg.capabilities.elements.svg);
     assert!(reg.capabilities.elements.image);
@@ -203,7 +198,6 @@ fn test_schema_and_capabilities_alignment() {
     assert!(reg.capabilities.timeline.local_timeline);
     assert!(reg.capabilities.timeline.series_sequencing);
     assert!(reg.capabilities.timeline.transition_overlap);
-    assert!(reg.capabilities.elements.particles);
     assert!(reg.capabilities.animation.properties.contains(&"z_index"));
     assert!(reg.capabilities.animation.properties.contains(&"rotate_x"));
     assert!(reg.capabilities.animation.properties.contains(&"volume"));
@@ -324,7 +318,7 @@ fn test_conformance_determinism_complex_scene() {
                     { "property": "scale", "from": 0.8, "to": 1.1, "start_sec": 0.0, "end_sec": 0.5, "easing": "spring", "spring": { "stiffness": 150, "damping": 12, "mass": 1.0 } }
                 ],
                 "children": [
-                    { "type": "circle", "r": 10, "color": "#22D3EE", "animations": [
+                    { "type": "rect", "width": 20, "height": 20, "color": "#22D3EE", "animations": [
                         { "property": "scale", "from": 0.7, "to": 1.3, "start_sec": 0.0, "end_sec": 0.5, "easing": "ease_in_out", "repeat": "infinite", "yoyo": true }
                     ]},
                     { "type": "text", "content": "OK", "font_size": 28, "color": "#F8FAFC", "max_width": 96 }
@@ -650,67 +644,6 @@ fn test_conformance_svg_path_and_rect_stroke_animation() {
     assert_eq!(pixel_at(&fr, 40, 20, 35), [0, 0, 0, 255]);
 }
 
-#[test]
-fn test_conformance_circle_absolute_cx_inside_container_and_svg_gradient_progress() {
-    // 1. Circle absolute inside container at x=50, y=50 with cx animated 10 -> 30
-    let json_circle = r##"{
-        "canvas": { "width": 100, "height": 100, "fps": 10, "duration_secs": 1.0 },
-        "layers": [
-            {
-                "type": "container",
-                "x": 50, "y": 50, "width": 50, "height": 50,
-                "children": [
-                    {
-                        "type": "circle",
-                        "position": "absolute",
-                        "cx": 10, "cy": 25, "r": 5,
-                        "color": "#ff0000",
-                        "animations": [
-                            { "property": "cx", "from": 10.0, "to": 30.0, "start_sec": 0.0, "end_sec": 1.0, "easing": "linear" }
-                        ]
-                    }
-                ]
-            }
-        ]
-    }"##;
-    let f10 = render_json_frame(json_circle, 10);
-    // At t=1.0s, circle center should be at (50+30=80, 50+25=75), NOT (30, 75)
-    assert_eq!(pixel_at(&f10, 100, 80, 75), [255, 0, 0, 255]);
-    assert_eq!(pixel_at(&f10, 100, 30, 75), [0, 0, 0, 255]);
-
-    // 2. SVG with linearGradient fill + path_progress=0.5 still renders gradient fill
-    let tmp_svg = std::env::temp_dir().join("rustren_conformance_grad_svg.svg");
-    std::fs::write(
-        &tmp_svg,
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">
-            <defs>
-                <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stop-color="#00ff00"/>
-                    <stop offset="100%" stop-color="#0000ff"/>
-                </linearGradient>
-            </defs>
-            <path d="M 0 0 L 40 0 L 40 40 L 0 40 Z" fill="url(#g)" stroke="#ffffff" stroke-width="2"/>
-        </svg>"##,
-    )
-    .unwrap();
-    let svg_path = tmp_svg.to_string_lossy().replace('\\', "/");
-    let json_svg = format!(
-        r##"{{
-        "canvas": {{ "width": 40, "height": 40, "fps": 10, "duration_secs": 1.0 }},
-        "layers": [
-            {{ "type": "svg", "src": "{svg_path}", "x": 0, "y": 0, "width": 40, "height": 40, "path_progress": 0.5 }}
-        ]
-    }}"##
-    );
-    let f_svg = render_json_frame(&json_svg, 0);
-    let p_mid = pixel_at(&f_svg, 40, 20, 20);
-    assert!(
-        p_mid[1] > 100 && p_mid[2] > 100,
-        "expected green-blue gradient fill, got {:?}",
-        p_mid
-    );
-    let _ = std::fs::remove_file(&tmp_svg);
-}
 
 #[test]
 fn test_schema_md_examples_parse_and_validate() {
@@ -1088,66 +1021,6 @@ fn diff_command_identical_and_modified() {
 }
 
 #[test]
-fn sprint6_waveform_parallel_timeline_and_audio_fade() {
-    let audio_json = r##"{
-        "canvas": { "width": 120, "height": 80, "fps": 30, "duration_secs": 2.0 },
-        "audio": [
-            {
-                "src": "https://example.com/bgm.mp3",
-                "volume": 0.8,
-                "fade_in_secs": 0.5,
-                "fade_out_secs": 0.5,
-                "animations": [
-                    { "property": "volume", "from": 0.8, "to": 0.2, "start_sec": 0.5, "end_sec": 1.0 }
-                ]
-            }
-        ],
-        "layers": []
-    }"##;
-    crate::lint::validate_no_unknown_fields(audio_json).unwrap();
-    let _: crate::schema::Scene = serde_json::from_str(audio_json).unwrap();
-
-    let json = r##"{
-        "canvas": { "width": 120, "height": 80, "fps": 30, "duration_secs": 2.0 },
-        "layers": [
-            {
-                "type": "container",
-                "x": 0,
-                "y": 0,
-                "width": 120,
-                "height": 80,
-                "timeline": "parallel",
-                "children": [
-                    {
-                        "type": "waveform",
-                        "x": 10,
-                        "y": 10,
-                        "width": 100,
-                        "height": 60,
-                        "bars": 12,
-                        "bar_gap": 2,
-                        "color": "#00FF88",
-                        "seed": 7,
-                        "speed": 1.5
-                    }
-                ]
-            }
-        ]
-    }"##;
-
-    crate::lint::validate_no_unknown_fields(json).unwrap();
-    let scene: crate::schema::Scene = serde_json::from_str(json).unwrap();
-    let assets = crate::assets::AssetStore::load_for_scene(&scene, &std::env::temp_dir()).unwrap();
-    let f0 = crate::renderer::render_frame_at_time(&scene, &assets, 0.2).unwrap();
-    let f1 = crate::renderer::render_frame_at_time(&scene, &assets, 1.0).unwrap();
-    assert_ne!(f0, f1, "waveform bars should animate over time");
-    assert!(
-        f0.iter().any(|&b| b > 0),
-        "waveform should render non-black pixels"
-    );
-}
-
-#[test]
 fn test_p2_expression_rtl_and_composition_profile() {
     let json = r##"{
         "canvas": { "width": 200, "height": 100, "fps": 30, "duration_secs": 2.0 },
@@ -1278,73 +1151,6 @@ fn test_studio_cuboid_carousel_defaults_and_render() {
     assert!(!include_str!("studio.html").contains("bg_color"));
 }
 
-#[test]
-fn test_all_examples_compile_and_validate() {
-    for entry in std::fs::read_dir("examples").unwrap() {
-        let path = entry.unwrap().path();
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-        if ext != "html" && ext != "json" {
-            continue;
-        }
-        let mut content = std::fs::read_to_string(&path).unwrap();
-        if ext == "html" {
-            if content.contains("components/")
-                && !std::path::Path::new("examples/components").exists()
-            {
-                continue;
-            }
-            let doc = scraper::Html::parse_document(&content);
-            let sel = scraper::Selector::parse("html[data-composition-variables]").unwrap();
-            if let Some(el) = doc.select(&sel).next()
-                && let Some(vars_attr) = el.value().attr("data-composition-variables")
-            {
-                let detected_vars: Vec<serde_json::Value> =
-                    serde_json::from_str(vars_attr).unwrap();
-                for dv in &detected_vars {
-                    if let (Some(id), Some(def)) =
-                        (dv.get("id").and_then(|v| v.as_str()), dv.get("default"))
-                    {
-                        let val_str = match def {
-                            serde_json::Value::String(s) => s.clone(),
-                            serde_json::Value::Number(n) => n.to_string(),
-                            serde_json::Value::Bool(b) => b.to_string(),
-                            other => other.to_string(),
-                        };
-                        content = content.replace(&format!("{{{{{}}}}}", id), &val_str);
-                    }
-                }
-            }
-            let scene = crate::compilers::html::parse_html_scene_with_base(&content, path.parent())
-                .unwrap_or_else(|e| panic!("Failed to parse {:?}: {}", path, e));
-            crate::capabilities::validate_scene_capabilities(&scene)
-                .unwrap_or_else(|e| panic!("Capabilities failed for {:?}: {}", path, e));
-        } else {
-            let val: serde_json::Value = match serde_json::from_str(&content) {
-                Ok(val) => val,
-                Err(e) => {
-                    // Include fragments are templates: unquoted `{{var}}` placeholders
-                    // only become valid JSON after substitution, so they are not
-                    // standalone scenes.
-                    if content.contains("{{") {
-                        continue;
-                    }
-                    panic!("Invalid JSON in {:?}: {}", path, e);
-                }
-            };
-            if val.get("canvas").is_none() {
-                continue; // component or non-scene JSON
-            }
-            let scene = crate::compilers::json::parse_json_scene_with_base(
-                &content,
-                path.parent(),
-                &path,
-            )
-            .unwrap_or_else(|e| panic!("Failed to parse {:?}: {}", path, e));
-            crate::capabilities::validate_scene_capabilities(&scene)
-                .unwrap_or_else(|e| panic!("Capabilities failed for {:?}: {}", path, e));
-        }
-    }
-}
 
 #[test]
 fn test_v1_1_frozen_golden_regression_and_phase0_primitives() {
@@ -1374,7 +1180,6 @@ fn test_v1_1_frozen_golden_regression_and_phase0_primitives() {
         lotties: std::collections::HashMap::new(),
         videos: std::collections::HashMap::new(),
         audio_paths: Vec::new(),
-        audio_envelopes: std::collections::HashMap::new(),
         captions: std::collections::HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
     };

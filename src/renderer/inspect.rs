@@ -377,46 +377,6 @@ fn inspect_layer_layout(
                 children: Vec::new(),
             }
         }
-        LayerKind::Circle {
-            cx,
-            cy,
-            r,
-            opacity,
-            scale,
-            ..
-        } => {
-            let cx_base_offset = layout_override
-                .map(|b| b.x + b.w * 0.5 - *cx)
-                .unwrap_or(0.0);
-            let cy_base_offset = layout_override
-                .map(|b| b.y + b.h * 0.5 - *cy)
-                .unwrap_or(0.0);
-            let eff_cx = cx_base_offset
-                + eval_property(&layer.animations, AnimProperty::Cx, local_t, *cx)
-                + eval_property(&layer.animations, AnimProperty::X, local_t, 0.0);
-            let eff_cy = cy_base_offset
-                + eval_property(&layer.animations, AnimProperty::Cy, local_t, *cy)
-                + eval_property(&layer.animations, AnimProperty::Y, local_t, 0.0);
-            let s = eval_property(&layer.animations, AnimProperty::Scale, local_t, *scale);
-            let eff_r = eval_property(&layer.animations, AnimProperty::R, local_t, *r) * s;
-            let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
-                * parent_opacity;
-            let (bx, by, bw, bh) = (eff_cx - eff_r, eff_cy - eff_r, eff_r * 2.0, eff_r * 2.0);
-            LayerLayoutInfo {
-                path: path.to_string(),
-                name: layer.name.clone(),
-                layer_type: "circle".to_string(),
-                x: bx,
-                y: by,
-                w: bw,
-                h: bh,
-                opacity: op,
-                in_canvas: boxes_intersect_canvas(bx, by, bw, bh),
-                clipped_by_canvas: boxes_clipped_by_canvas(bx, by, bw, bh),
-                text_measured: None,
-                children: Vec::new(),
-            }
-        }
         LayerKind::Text {
             x,
             y,
@@ -513,70 +473,6 @@ fn inspect_layer_layout(
                 children: Vec::new(),
             }
         }
-        LayerKind::Waveform {
-            x,
-            y,
-            width,
-            height,
-            opacity,
-            scale,
-            ..
-        } => {
-            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, local_t);
-            let base_w = layout_override.map(|b| b.w).unwrap_or(*width);
-            let base_h = layout_override.map(|b| b.h).unwrap_or(*height);
-            let s = eval_property(&layer.animations, AnimProperty::Scale, local_t, *scale);
-            let w = eval_property(&layer.animations, AnimProperty::Width, local_t, base_w) * s;
-            let h = eval_property(&layer.animations, AnimProperty::Height, local_t, base_h) * s;
-            let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
-                * parent_opacity;
-            LayerLayoutInfo {
-                path: path.to_string(),
-                name: layer.name.clone(),
-                layer_type: "waveform".to_string(),
-                x: rx,
-                y: ry,
-                w,
-                h,
-                opacity: op,
-                in_canvas: boxes_intersect_canvas(rx, ry, w, h),
-                clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
-                text_measured: None,
-                children: Vec::new(),
-            }
-        }
-        LayerKind::Particles {
-            x,
-            y,
-            width,
-            height,
-            opacity,
-            scale,
-            ..
-        } => {
-            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, local_t);
-            let base_w = layout_override.map(|b| b.w).unwrap_or(*width);
-            let base_h = layout_override.map(|b| b.h).unwrap_or(*height);
-            let s = eval_property(&layer.animations, AnimProperty::Scale, local_t, *scale);
-            let w = eval_property(&layer.animations, AnimProperty::Width, local_t, base_w) * s;
-            let h = eval_property(&layer.animations, AnimProperty::Height, local_t, base_h) * s;
-            let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
-                * parent_opacity;
-            LayerLayoutInfo {
-                path: path.to_string(),
-                name: layer.name.clone(),
-                layer_type: "particles".to_string(),
-                x: rx,
-                y: ry,
-                w,
-                h,
-                opacity: op,
-                in_canvas: boxes_intersect_canvas(rx, ry, w, h),
-                clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
-                text_measured: None,
-                children: Vec::new(),
-            }
-        }
         LayerKind::Caption {
             x,
             y,
@@ -596,46 +492,6 @@ fn inspect_layer_layout(
                 path: path.to_string(),
                 name: layer.name.clone(),
                 layer_type: "caption".to_string(),
-                x: rx,
-                y: ry,
-                w,
-                h,
-                opacity: op,
-                in_canvas: boxes_intersect_canvas(rx, ry, w, h),
-                clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
-                text_measured: None,
-                children: Vec::new(),
-            }
-        }
-        LayerKind::Path {
-            x,
-            y,
-            points,
-            opacity,
-            scale,
-            ..
-        } => {
-            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, local_t);
-            let s = eval_property(&layer.animations, AnimProperty::Scale, local_t, *scale);
-            let (w, h) = if points.is_empty() {
-                (0.0, 0.0)
-            } else {
-                let (mut min_x, mut min_y, mut max_x, mut max_y) =
-                    (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-                for pt in points {
-                    min_x = min_x.min(pt[0]);
-                    min_y = min_y.min(pt[1]);
-                    max_x = max_x.max(pt[0]);
-                    max_y = max_y.max(pt[1]);
-                }
-                ((max_x - min_x) * s, (max_y - min_y) * s)
-            };
-            let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
-                * parent_opacity;
-            LayerLayoutInfo {
-                path: path.to_string(),
-                name: layer.name.clone(),
-                layer_type: "path".to_string(),
                 x: rx,
                 y: ry,
                 w,

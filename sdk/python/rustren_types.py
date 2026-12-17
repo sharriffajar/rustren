@@ -164,6 +164,8 @@ class BaseLayer(TypedDict, total=False):
     blur: float
     motion_blur: float
     shadow: Shadow
+    x: float
+    y: float
     opacity: float
     scale: float
     anchor: Literal["top_left", "top_center", "top_right", "center_left", "center", "center_right", "bottom_left", "bottom_center", "bottom_right"]
@@ -202,8 +204,6 @@ class BaseLayer(TypedDict, total=False):
 class ContainerLayer(TypedDict, total=False):
     """ContainerLayer."""
     type: Literal["container"]
-    x: float
-    y: float
     width: float
     height: float
     radius: float
@@ -223,8 +223,6 @@ class ContainerLayer(TypedDict, total=False):
 class RectLayer(TypedDict, total=False):
     """RectLayer. Required: width, height, color."""
     type: Literal["rect"]
-    x: float
-    y: float
     width: float
     height: float
     radius: float
@@ -236,24 +234,9 @@ class RectLayer(TypedDict, total=False):
     path_progress: float
     stroke_dashoffset: float
 
-class CircleLayer(TypedDict, total=False):
-    """CircleLayer. Required: r, color."""
-    type: Literal["circle"]
-    cx: float
-    cy: float
-    r: float
-    color: str
-    gradient: LinearGradient
-    border_color: str
-    border_width: float
-    path_progress: float
-    stroke_dashoffset: float
-
 class TextLayer(TypedDict, total=False):
     """TextLayer."""
     type: Literal["text"]
-    x: float
-    y: float
     content: str
     dynamic: dict[str, Any]
     spans: list[TextSpan]
@@ -273,8 +256,6 @@ class TextLayer(TypedDict, total=False):
 class SvgLayer(TypedDict, total=False):
     """SvgLayer. Required: src."""
     type: Literal["svg"]
-    x: float
-    y: float
     width: float
     height: float
     src: str
@@ -286,8 +267,6 @@ class SvgLayer(TypedDict, total=False):
 class ImageLayer(TypedDict, total=False):
     """ImageLayer. Required: src."""
     type: Literal["image"]
-    x: float
-    y: float
     width: float
     height: float
     src: str
@@ -297,8 +276,6 @@ class ImageLayer(TypedDict, total=False):
 class VideoLayer(TypedDict, total=False):
     """VideoLayer. Required: src."""
     type: Literal["video"]
-    x: float
-    y: float
     width: float
     height: float
     src: str
@@ -315,28 +292,9 @@ class VideoLayer(TypedDict, total=False):
     muted: bool
     rotation: float
 
-class WaveformLayer(TypedDict, total=False):
-    """WaveformLayer. Required: width, height."""
-    type: Literal["waveform"]
-    x: float
-    y: float
-    width: float
-    height: float
-    bars: int
-    bar_gap: float
-    color: str
-    seed: int
-    speed: float
-    rotation: float
-    audio_src: str
-    audio_offset_sec: float
-    sensitivity: float
-
 class LottieLayer(TypedDict, total=False):
     """LottieLayer. Required: src."""
     type: Literal["lottie"]
-    x: float
-    y: float
     width: float
     height: float
     src: str
@@ -346,30 +304,9 @@ class LottieLayer(TypedDict, total=False):
     color_overrides: dict[str, Any]
     rotation: float
 
-class ParticlesLayer(TypedDict, total=False):
-    """ParticlesLayer."""
-    type: Literal["particles"]
-    x: float
-    y: float
-    width: float
-    height: float
-    count: int
-    seed: int
-    speed: float
-    gravity: float
-    spread: float
-    angle: float
-    size: float
-    color: str
-    colors: list[str]
-    shape: Literal["circle", "rect", "confetti"]
-    rotation: float
-
 class Scene3dLayer(TypedDict, total=False):
     """Scene3dLayer."""
     type: Literal["scene3d"]
-    x: float
-    y: float
     width: float
     height: float
     src: str
@@ -389,8 +326,6 @@ class Scene3dLayer(TypedDict, total=False):
 class CaptionLayer(TypedDict, total=False):
     """CaptionLayer."""
     type: Literal["caption"]
-    x: float
-    y: float
     src: str
     cues: list[dict[str, Any]]
     preset: str
@@ -407,21 +342,6 @@ class CaptionLayer(TypedDict, total=False):
     outline: dict[str, Any]
     max_width: float
 
-class PathLayer(TypedDict, total=False):
-    """PathLayer."""
-    type: Literal["path"]
-    x: float
-    y: float
-    points: list[list[float]]
-    morph_keyframes: list[dict[str, Any]]
-    closed: bool
-    smooth: bool
-    color: str
-    gradient: LinearGradient
-    border_color: str
-    border_width: float
-    rotation: float
-
 class IncludeLayer(TypedDict, total=False):
     """Reusable component. Required: src."""
     type: Literal["include"]
@@ -430,7 +350,7 @@ class IncludeLayer(TypedDict, total=False):
     variables: dict[str, str]
     animations: list[Animation]
 
-Layer = Union[ContainerLayer, RectLayer, CircleLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, WaveformLayer, LottieLayer, ParticlesLayer, Scene3dLayer, CaptionLayer, PathLayer, IncludeLayer]
+Layer = Union[ContainerLayer, RectLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, LottieLayer, Scene3dLayer, CaptionLayer, IncludeLayer]
 
 class Canvas(TypedDict, total=False):
     """Required: width, height, fps, duration_secs."""

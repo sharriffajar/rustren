@@ -82,7 +82,6 @@ pub(super) fn render_layer_scoped(
         let is_vector_transform_native = matches!(
             layer.kind,
             LayerKind::Rect { .. }
-                | LayerKind::Circle { .. }
                 | LayerKind::Container { .. }
                 | LayerKind::Lottie { .. }
         );

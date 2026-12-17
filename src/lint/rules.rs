@@ -315,16 +315,6 @@ fn lint_layers(
             LayerKind::Container { children, .. } => {
                 lint_layers(children, ctx, true, &format!("{path}.children"), groups);
             }
-            LayerKind::Circle { .. } => {
-                if layer.animations.iter().any(|a| matches!(a.property, AnimProperty::X | AnimProperty::Y)) {
-                    push_group(
-                        groups,
-                        "CIRCLE_XY_ANIMATION",
-                        &path,
-                        format!("{path} (Circle) animates `x`/`y`, which acts as an additive offset on `cx`/`cy` rather than setting the absolute circle center"),
-                    );
-                }
-            }
             LayerKind::Svg { src, width, height, .. } => {
                 if (width.is_some() || height.is_some()) && inline_svg_missing_viewbox(src) {
                     push_group(
@@ -379,14 +369,11 @@ fn check_position_origin_keyframes(
     if in_container && layer.position == PositionSpec::Relative {
         return;
     }
-    let is_circle = matches!(layer.kind, LayerKind::Circle { .. });
     let (sx, sy) = layer.xy();
     for anim in &layer.animations {
         let (name, base) = match anim.property {
-            AnimProperty::X if !is_circle => ("x", sx),
-            AnimProperty::Y if !is_circle => ("y", sy),
-            AnimProperty::Cx if is_circle => ("cx", sx),
-            AnimProperty::Cy if is_circle => ("cy", sy),
+            AnimProperty::X => ("x", sx),
+            AnimProperty::Y => ("y", sy),
             _ => continue,
         };
         if anim.expr.is_some() || base.abs() <= POSITION_ORIGIN_SNAP_PX {
@@ -450,11 +437,8 @@ fn inline_svg_missing_viewbox(src: &str) -> bool {
 
 fn static_layer_bounds(layer: &Layer) -> Option<(f32, f32, f32, f32)> {
     match &layer.kind {
-        LayerKind::Rect { x, y, width, height, .. }
-        | LayerKind::Waveform { x, y, width, height, .. }
-        | LayerKind::Particles { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
+        LayerKind::Rect { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
         LayerKind::Scene3d { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
-        LayerKind::Circle { cx, cy, r, .. } => Some((*cx - *r, *cy - *r, *r * 2.0, *r * 2.0)),
         LayerKind::Svg { x, y, width: Some(w), height: Some(h), .. }
         | LayerKind::Image { x, y, width: Some(w), height: Some(h), .. }
         | LayerKind::Video { x, y, width: Some(w), height: Some(h), .. }

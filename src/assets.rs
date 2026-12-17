@@ -376,8 +376,6 @@ pub struct AssetStore {
     pub lotties: HashMap<String, serde_json::Value>,
     pub videos: HashMap<String, VideoAsset>,
     pub audio_paths: Vec<PathBuf>,
-    /// Decoded 8kHz mono PCM buffers keyed by `Waveform.audio_src` for real audio-reactive bars.
-    pub audio_envelopes: HashMap<String, Vec<f32>>,
     /// Parsed SRT/VTT/JSON cues keyed by `Caption.src`.
     pub captions: HashMap<String, Vec<crate::schema::CaptionCue>>,
     /// Resolved local paths for `scene3d` (Jolteon) layers keyed by layer `src`.
@@ -637,11 +635,9 @@ impl AssetStore {
         let mut svgs = HashMap::new();
         let mut lotties = HashMap::new();
         let mut videos = HashMap::new();
-        let mut audio_envelopes = HashMap::new();
         let mut captions = HashMap::new();
         collect_layer_assets(
             &scene.layers,
-            &scene.canvas,
             cache_dir,
             base_dir,
             video_cache_bytes,
@@ -649,7 +645,6 @@ impl AssetStore {
             &mut svgs,
             &mut lotties,
             &mut videos,
-            &mut audio_envelopes,
             &mut captions,
         )?;
 
@@ -668,7 +663,6 @@ impl AssetStore {
             lotties,
             videos,
             audio_paths,
-            audio_envelopes,
             captions,
             scene3d_paths,
         })
@@ -719,7 +713,6 @@ fn collect_scene3d_paths(
 #[allow(clippy::too_many_arguments)]
 fn collect_layer_assets(
     layers: &[Layer],
-    canvas: &crate::schema::Canvas,
     cache_dir: &Path,
     base_dir: Option<&Path>,
     video_cache_bytes: usize,
@@ -727,14 +720,12 @@ fn collect_layer_assets(
     svgs: &mut HashMap<String, Vec<u8>>,
     lotties: &mut HashMap<String, serde_json::Value>,
     videos: &mut HashMap<String, VideoAsset>,
-    audio_envelopes: &mut HashMap<String, Vec<f32>>,
     captions: &mut HashMap<String, Vec<crate::schema::CaptionCue>>,
 ) -> Result<()> {
     for layer in layers {
         if let Some(ref matte) = layer.matte_layer {
             collect_layer_assets(
                 std::slice::from_ref(matte.as_ref()),
-                canvas,
                 cache_dir,
                 base_dir,
                 video_cache_bytes,
@@ -742,8 +733,7 @@ fn collect_layer_assets(
                 svgs,
                 lotties,
                 videos,
-                audio_envelopes,
-                captions,
+                    captions,
             )?;
         }
         for extra_src in [
@@ -797,19 +787,6 @@ fn collect_layer_assets(
                     videos.insert(src.clone(), asset);
                 }
             }
-            LayerKind::Waveform {
-                audio_src: Some(src),
-                audio_offset_sec,
-                ..
-            } => {
-                if !src.is_empty() && !audio_envelopes.contains_key(src) {
-                    let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
-                    let max_dur =
-                        (canvas.duration_secs + audio_offset_sec.max(0.0) + 1.0).min(600.0);
-                    let pcm = crate::encoder::decode_audio_pcm_mono(&path, 8000, Some(max_dur))?;
-                    audio_envelopes.insert(src.clone(), pcm);
-                }
-            }
             LayerKind::Caption { src: Some(src), .. } => {
                 if !src.is_empty() && !captions.contains_key(src) {
                     let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
@@ -834,7 +811,6 @@ fn collect_layer_assets(
             LayerKind::Container { children, .. } => {
                 collect_layer_assets(
                     children,
-                    canvas,
                     cache_dir,
                     base_dir,
                     video_cache_bytes,
@@ -842,8 +818,7 @@ fn collect_layer_assets(
                     svgs,
                     lotties,
                     videos,
-                    audio_envelopes,
-                    captions,
+                            captions,
                 )?;
             }
             _ => {}

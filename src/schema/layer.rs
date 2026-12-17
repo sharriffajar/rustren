@@ -14,15 +14,6 @@ def_fns! {
     fn default_caption_bg() -> Option<String> = Some("#000000B3".to_string());
     fn default_caption_padding() -> f32 = 16.0;
     fn default_caption_radius() -> f32 = 14.0;
-    fn default_particles_box() -> f32 = 400.0;
-    fn default_particles_count() -> usize = 40;
-    fn default_particles_gravity() -> f32 = 120.0;
-    fn default_particles_spread() -> f32 = 360.0;
-    fn default_particles_angle() -> f32 = -90.0;
-    fn default_particles_size() -> f32 = 8.0;
-    fn default_waveform_bars() -> usize = 24;
-    fn default_waveform_gap() -> f32 = 4.0;
-    fn default_waveform_seed() -> u64 = 42;
     fn default_font_size() -> f32 = 48.0;
 }
 
@@ -203,13 +194,9 @@ impl Layer {
             LayerKind::Text { .. } => "text",
             LayerKind::Image { .. } => "image",
             LayerKind::Rect { .. } => "rect",
-            LayerKind::Circle { .. } => "circle",
             LayerKind::Video { .. } => "video",
-            LayerKind::Waveform { .. } => "waveform",
             LayerKind::Lottie { .. } => "lottie",
-            LayerKind::Particles { .. } => "particles",
             LayerKind::Caption { .. } => "caption",
-            LayerKind::Path { .. } => "path",
             LayerKind::Svg { .. } => "svg",
             LayerKind::Container { .. } => "container",
             LayerKind::Scene3d { .. } => "scene3d",
@@ -219,16 +206,12 @@ impl Layer {
     /// Static position (`(cx, cy)` for Circle, `(x, y)` for all other kinds).
     pub(crate) fn xy(&self) -> (f32, f32) {
         match &self.kind {
-            LayerKind::Circle { cx, cy, .. } => (*cx, *cy),
             LayerKind::Rect { x, y, .. }
             | LayerKind::Text { x, y, .. }
             | LayerKind::Image { x, y, .. }
             | LayerKind::Svg { x, y, .. }
             | LayerKind::Video { x, y, .. }
-            | LayerKind::Waveform { x, y, .. }
-            | LayerKind::Particles { x, y, .. }
             | LayerKind::Caption { x, y, .. }
-            | LayerKind::Path { x, y, .. }
             | LayerKind::Lottie { x, y, .. }
             | LayerKind::Container { x, y, .. } => (*x, *y),
             LayerKind::Scene3d { x, y, .. } => (*x, *y),
@@ -238,20 +221,13 @@ impl Layer {
     #[cfg(feature = "server")]
     pub(crate) fn translate(&mut self, dx: f32, dy: f32) {
         match &mut self.kind {
-            LayerKind::Circle { cx, cy, .. } => {
-                *cx += dx;
-                *cy += dy;
-            }
             LayerKind::Rect { x, y, .. }
             | LayerKind::Text { x, y, .. }
             | LayerKind::Image { x, y, .. }
             | LayerKind::Svg { x, y, .. }
             | LayerKind::Video { x, y, .. }
-            | LayerKind::Waveform { x, y, .. }
             | LayerKind::Lottie { x, y, .. }
-            | LayerKind::Particles { x, y, .. }
             | LayerKind::Caption { x, y, .. }
-            | LayerKind::Path { x, y, .. }
             | LayerKind::Container { x, y, .. } => {
                 *x += dx;
                 *y += dy;
@@ -267,15 +243,11 @@ impl Layer {
     pub(crate) fn scale_by(&mut self, factor: f32) {
         match &mut self.kind {
             LayerKind::Rect { scale, .. }
-            | LayerKind::Circle { scale, .. }
             | LayerKind::Text { scale, .. }
             | LayerKind::Image { scale, .. }
             | LayerKind::Video { scale, .. }
-            | LayerKind::Waveform { scale, .. }
             | LayerKind::Lottie { scale, .. }
-            | LayerKind::Particles { scale, .. }
             | LayerKind::Caption { scale, .. }
-            | LayerKind::Path { scale, .. }
             | LayerKind::Container { scale, .. } => *scale *= factor,
             LayerKind::Scene3d { scale, .. } => *scale *= factor,
             _ => {}
@@ -289,8 +261,6 @@ impl Layer {
             | LayerKind::Image { rotation, .. }
             | LayerKind::Svg { rotation, .. }
             | LayerKind::Video { rotation, .. }
-            | LayerKind::Particles { rotation, .. }
-            | LayerKind::Path { rotation, .. }
             | LayerKind::Container { rotation, .. } => *rotation += deg,
             _ => {}
         }
@@ -391,14 +361,6 @@ pub enum FitSpec {
     Contain,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct PathKeyframe {
-    pub time: f32,
-    pub points: Vec<[f32; 2]>,
-    #[serde(default)]
-    pub easing: Easing,
-}
-
 #[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AnchorSpec {
@@ -497,28 +459,6 @@ pub enum LayerKind {
         scale: f32,
         #[serde(default)]
         rotation: f32,
-    },
-    Circle {
-        #[serde(default)]
-        cx: f32,
-        #[serde(default)]
-        cy: f32,
-        r: f32,
-        color: String,
-        #[serde(default)]
-        gradient: Option<LinearGradientSpec>,
-        #[serde(default)]
-        border_color: Option<String>,
-        #[serde(default)]
-        border_width: f32,
-        #[serde(default = "default_one")]
-        path_progress: f32,
-        #[serde(default)]
-        stroke_dashoffset: Option<f32>,
-        #[serde(default = "default_one")]
-        opacity: f32,
-        #[serde(default = "default_one")]
-        scale: f32,
     },
     Text {
         #[serde(default)]
@@ -633,36 +573,6 @@ pub enum LayerKind {
         #[serde(default = "default_one")]
         scale: f32,
     },
-    Waveform {
-        #[serde(default)]
-        x: f32,
-        #[serde(default)]
-        y: f32,
-        width: f32,
-        height: f32,
-        #[serde(default = "default_waveform_bars")]
-        bars: usize,
-        #[serde(default = "default_waveform_gap")]
-        bar_gap: f32,
-        #[serde(default = "default_white")]
-        color: String,
-        #[serde(default = "default_waveform_seed")]
-        seed: u64,
-        #[serde(default = "default_one")]
-        speed: f32,
-        #[serde(default)]
-        audio_src: Option<String>,
-        #[serde(default)]
-        audio_offset_sec: f32,
-        #[serde(default = "default_one")]
-        sensitivity: f32,
-        #[serde(default = "default_one")]
-        opacity: f32,
-        #[serde(default)]
-        rotation: f32,
-        #[serde(default = "default_one")]
-        scale: f32,
-    },
     Lottie {
         #[serde(default)]
         x: f32,
@@ -679,42 +589,6 @@ pub enum LayerKind {
         progress: Option<f32>,
         #[serde(default)]
         color_overrides: Option<std::collections::HashMap<String, String>>,
-        #[serde(default = "default_one")]
-        opacity: f32,
-        #[serde(default)]
-        rotation: f32,
-        #[serde(default = "default_one")]
-        scale: f32,
-    },
-    Particles {
-        #[serde(default)]
-        x: f32,
-        #[serde(default)]
-        y: f32,
-        #[serde(default = "default_particles_box")]
-        width: f32,
-        #[serde(default = "default_particles_box")]
-        height: f32,
-        #[serde(default = "default_particles_count")]
-        count: usize,
-        #[serde(default = "default_waveform_seed")]
-        seed: u64,
-        #[serde(default = "default_one")]
-        speed: f32,
-        #[serde(default = "default_particles_gravity")]
-        gravity: f32,
-        #[serde(default = "default_particles_spread")]
-        spread: f32,
-        #[serde(default = "default_particles_angle")]
-        angle: f32,
-        #[serde(default = "default_particles_size")]
-        size: f32,
-        #[serde(default = "default_white")]
-        color: String,
-        #[serde(default)]
-        colors: Vec<String>,
-        #[serde(default)]
-        shape: ParticleShapeSpec,
         #[serde(default = "default_one")]
         opacity: f32,
         #[serde(default)]
@@ -759,34 +633,6 @@ pub enum LayerKind {
         max_width: Option<f32>,
         #[serde(default = "default_one")]
         opacity: f32,
-        #[serde(default = "default_one")]
-        scale: f32,
-    },
-    Path {
-        #[serde(default)]
-        x: f32,
-        #[serde(default)]
-        y: f32,
-        #[serde(default)]
-        points: Vec<[f32; 2]>,
-        #[serde(default)]
-        morph_keyframes: Vec<PathKeyframe>,
-        #[serde(default)]
-        closed: bool,
-        #[serde(default)]
-        smooth: bool,
-        #[serde(default)]
-        color: Option<String>,
-        #[serde(default)]
-        gradient: Option<LinearGradientSpec>,
-        #[serde(default)]
-        border_color: Option<String>,
-        #[serde(default)]
-        border_width: f32,
-        #[serde(default = "default_one")]
-        opacity: f32,
-        #[serde(default)]
-        rotation: f32,
         #[serde(default = "default_one")]
         scale: f32,
     },
@@ -927,14 +773,5 @@ pub enum AlignSpec {
     SpaceBetween,
     SpaceAround,
     Stretch,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ParticleShapeSpec {
-    #[default]
-    Circle,
-    Rect,
-    Confetti,
 }
 

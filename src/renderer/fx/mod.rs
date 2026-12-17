@@ -16,7 +16,7 @@ pub(super) use pose::{
     can_use_blur_cache, finished_cursor_blink_signature, is_extrinsic_pose_prop,
     layer_base_opacity, layer_pose_offset_and_scale, set_layer_base_scale, set_layer_opacity,
 };
-pub(super) use surface::{apply_surface_effects_cropped, splitmix64};
+pub(super) use surface::apply_surface_effects_cropped;
 pub(super) use warp::{apply_wave_warp, warp_perspective_3d_cropped};
 
 pub(super) fn map_blend_mode(mode: BlendModeSpec) -> SkiaBlendMode {

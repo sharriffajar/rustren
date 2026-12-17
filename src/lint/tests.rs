@@ -5,39 +5,6 @@ fn parse_scene(json: &str) -> Scene {
     serde_json::from_str(json).expect("valid test scene json")
 }
 
-#[test]
-fn test_circle_xy_animation_warning_and_clean() {
-    let bad = parse_scene(
-        r##"{
-        "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
-        "layers": [{
-            "type": "circle",
-            "cx": 200, "cy": 200, "r": 40, "color": "#FFFFFF",
-            "animations": [{ "property": "x", "from": 0, "to": 300, "start_sec": 0, "end_sec": 2 }]
-        }]
-    }"##,
-    );
-    let ws = collect_lint_warnings_structured(&bad);
-    let w = ws
-        .iter()
-        .find(|w| w.code == "CIRCLE_XY_ANIMATION")
-        .expect("expected CIRCLE_XY_ANIMATION");
-    assert!(w.message.contains("additive offset"));
-    assert!(w.fix.as_deref().unwrap_or("").contains("cx"));
-
-    let clean = parse_scene(
-        r##"{
-        "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
-        "layers": [{
-            "type": "circle",
-            "cx": 200, "cy": 200, "r": 40, "color": "#FFFFFF",
-            "animations": [{ "property": "cx", "from": 200, "to": 500, "start_sec": 0, "end_sec": 2 }]
-        }]
-    }"##,
-    );
-    let ws_clean = collect_lint_warnings_structured(&clean);
-    assert!(!ws_clean.iter().any(|w| w.code == "CIRCLE_XY_ANIMATION"));
-}
 
 #[test]
 fn test_position_keyframe_at_origin_warning_and_clean() {
@@ -80,37 +47,7 @@ fn test_position_keyframe_at_origin_warning_and_clean() {
             .any(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN")
     );
 
-    // Circle `x`/`y` are additive offsets -> not this rule's business.
-    let circle_offset = parse_scene(
-        r##"{
-        "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
-        "layers": [{
-            "type": "circle", "cx": 200, "cy": 200, "r": 40, "color": "#FFFFFF",
-            "animations": [{ "property": "x", "from": 0, "to": 20, "start_sec": 0, "end_sec": 0.2 }]
-        }]
-    }"##,
-    );
-    assert!(
-        !collect_lint_warnings_structured(&circle_offset)
-            .iter()
-            .any(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN")
-    );
 
-    // Circle `cx`/`cy` are absolute -> same trap, same warning.
-    let circle_center = parse_scene(
-        r##"{
-        "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
-        "layers": [{
-            "type": "circle", "cx": 200, "cy": 200, "r": 40, "color": "#FFFFFF",
-            "animations": [{ "property": "cy", "from": 6, "to": 0, "start_sec": 0, "end_sec": 0.2 }]
-        }]
-    }"##,
-    );
-    assert!(
-        collect_lint_warnings_structured(&circle_center)
-            .iter()
-            .any(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN")
-    );
 }
 
 #[test]
@@ -152,24 +89,6 @@ fn test_flex_child_xy_ignored_warning_and_clean() {
     assert!(
         ws.iter()
             .any(|w| w.code == "FLEX_CHILD_XY_IGNORED" && w.fix.is_some())
-    );
-
-    // Relative circle child with static cx/cy -> warn
-    let bad_circle = parse_scene(
-        r##"{
-        "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0 },
-        "layers": [{
-            "type": "container", "x": 0, "y": 0, "width": 800, "height": 400,
-            "children": [{
-                "type": "circle", "cx": 150, "cy": 80, "r": 30, "color": "#FFFFFF"
-            }]
-        }]
-    }"##,
-    );
-    assert!(
-        collect_lint_warnings_structured(&bad_circle)
-            .iter()
-            .any(|w| w.code == "FLEX_CHILD_XY_IGNORED")
     );
 
     // Absolute child with static x/y -> clean

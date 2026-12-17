@@ -7,6 +7,7 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ### Removed
 - **Headless Chromium / Three.js integration**: removed the `<three>` layer kind, MCP `snapshot_three` tool, `scripts/render_three.mjs` / `preview_three.mjs` runtime, `three-kit/`, `starter-mocap` assets, `three-3d` skill, `init --template three`, and Node/Chromium doctor checks. `scene3d` (Jolteon CPU) is now the sole 3D path.
+- **Legacy 2D primitives**: removed `circle`, `waveform`, `particles`, and `path` layers (and their `circle`/`path` schema/SDK/capability entries, waveform audio-envelope loader, and particle security limit). Core 2D layers are now `rect`, `text`, `image`, `video`, `svg`, `lottie`, `caption`, `container`, plus `scene3d`.
 - **Legacy `mesh3d` / `exp-3d` CPU rasterizer**: removed the duplicate `mesh3d` layer, the `exp-3d` feature, and `glam`/`gltf` dependencies; `.glb` rendering is handled by `scene3d` through Jolteon.
 
 ### Added (Jolteon 3D)

@@ -788,87 +788,6 @@ fn build_audio_filter_complex_with_offset(
     }
 }
 
-/// Decode an audio/video file to mono f32 PCM samples at `sample_rate` Hz via FFmpeg.
-/// Bounded by `max_duration_secs` (hard-capped at 600s) to prevent unbounded RAM allocation.
-pub fn decode_audio_pcm_mono(
-    audio_path: &Path,
-    sample_rate: u32,
-    max_duration_secs: Option<f32>,
-) -> Result<Vec<f32>> {
-    let cap_secs = max_duration_secs.unwrap_or(600.0).clamp(0.1, 600.0);
-    let output = Command::new("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-i",
-            &audio_path.to_string_lossy(),
-            "-t",
-            &format!("{cap_secs:.3}"),
-            "-ac",
-            "1",
-            "-ar",
-            &sample_rate.to_string(),
-            "-f",
-            "f32le",
-            "-",
-        ])
-        .output()
-        .context("Failed to run ffmpeg for audio PCM decode")?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("ffmpeg audio PCM decode failed: {}", stderr);
-    }
-
-    let mut samples = Vec::with_capacity(output.stdout.len() / 4);
-    for chunk in output.stdout.as_chunks::<4>().0 {
-        samples.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-    }
-    Ok(samples)
-}
-
-/// Sample `num_bars` normalized RMS amplitudes (`0.05..=1.0`) around `time_sec` from mono PCM.
-pub fn sample_waveform_bars(
-    samples: &[f32],
-    sample_rate: u32,
-    time_sec: f32,
-    num_bars: usize,
-    sensitivity: f32,
-) -> Vec<f32> {
-    let n = num_bars.max(1);
-    if samples.is_empty() || sample_rate == 0 {
-        return vec![0.08; n];
-    }
-    let window_secs = 0.16f32;
-    let half_samples = ((window_secs * 0.5) * sample_rate as f32) as isize;
-    let center = (time_sec.max(0.0) * sample_rate as f32) as isize;
-    let total_window = (half_samples * 2).max(n as isize);
-    let step = (total_window as f32 / n as f32).max(1.0);
-    let gain = sensitivity.max(0.05) * 3.2;
-
-    (0..n)
-        .map(|i| {
-            let start = center - half_samples + (i as f32 * step) as isize;
-            let end = (start + step.ceil() as isize).max(start + 1);
-            let mut sum_sq = 0.0f32;
-            let mut count = 0usize;
-            for idx in start..end {
-                if idx >= 0 && (idx as usize) < samples.len() {
-                    let v = samples[idx as usize];
-                    sum_sq += v * v;
-                    count += 1;
-                }
-            }
-            if count == 0 {
-                0.05
-            } else {
-                let rms = (sum_sq / count as f32).sqrt();
-                (0.06 + (rms * gain).powf(0.75) * 0.94).clamp(0.06, 1.0)
-            }
-        })
-        .collect()
-}
-
 /// Detect audio beat timestamps (in seconds) from an audio/video file using FFmpeg mono PCM + energy peak detection.
 #[allow(dead_code)]
 pub fn detect_audio_beats(audio_path: &Path, sensitivity: f32) -> Result<Vec<f32>> {
@@ -1021,22 +940,5 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_sample_waveform_bars_distinguishes_silence_and_signal() {
-        let sr = 8000u32;
-        let mut pcm = vec![0.0f32; (sr * 2) as usize];
-        // Loud 440 Hz tone from t=1.0s..2.0s
-        for i in (sr as usize)..((sr * 2) as usize) {
-            pcm[i] = 0.7 * (2.0 * std::f32::consts::PI * 440.0 * (i as f32 / sr as f32)).sin();
-        }
-        let quiet = sample_waveform_bars(&pcm, sr, 0.25, 16, 1.0);
-        let loud = sample_waveform_bars(&pcm, sr, 1.5, 16, 1.0);
-        let avg_quiet: f32 = quiet.iter().sum::<f32>() / quiet.len() as f32;
-        let avg_loud: f32 = loud.iter().sum::<f32>() / loud.len() as f32;
-        assert!(
-            avg_quiet < 0.1,
-            "expected quiet bars < 0.1, got {avg_quiet}"
-        );
-        assert!(avg_loud > 0.7, "expected loud bars > 0.7, got {avg_loud}");
-    }
+
 }

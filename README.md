@@ -140,7 +140,7 @@ rustren diff before.json after.json --structural
 ## Multi-Format Input (JSON & HTML)
 `rustren` compiles both declarative formats to one shared Intermediate Representation (IR) — JSON is the canonical form, and conformance tests guard HTML parity:
 - **JSON (`.json`)**: Compact declarative scene schema for AI generation and programmatic pipelines.
-- **HTML (`.html`, `.htm`)**: Declarative tag subset (`<scene>`, `<container>`, `<rect>`, `<circle>`, `<text>`, `<animate>`, `<profiles>`).
+- **HTML (`.html`, `.htm`)**: Declarative tag subset (`<scene>`, `<container>`, `<rect>`, `<text>`, `<animate>`, `<profiles>`).
 
 ```bash
 # Render from JSON or declarative HTML:
