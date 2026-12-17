@@ -1665,16 +1665,25 @@ pub(super) fn render_mesh3d_layer(
                 None => None,
             };
 
-            // GPU fast-path for GLB layers when `gpu-3d` is enabled (CPU
-            // rasterizer remains the fallback for primitives, wireframes, etc.).
+            // GPU fast-path for GLB and procedural primitive layers when `gpu-3d`
+            // is enabled (CPU rasterizer remains the fallback for wireframes, tiny
+            // rects, or hosts without a usable GPU adapter).
             #[cfg(feature = "gpu-3d")]
-            if !*wireframe
-                && let Some(path) = src.as_deref().filter(|p| !p.trim().is_empty())
-                && crate::renderer::wgpu3d::layer::try_render_mesh3d(
+            if !*wireframe && {
+                let gpu_key = src
+                    .as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                    .unwrap_or(match primitive {
+                        Mesh3dPrimitive::Cube => "primitive:cube",
+                        Mesh3dPrimitive::Sphere => "primitive:sphere",
+                        Mesh3dPrimitive::Pyramid => "primitive:pyramid",
+                        Mesh3dPrimitive::Torus => "primitive:torus",
+                    });
+                crate::renderer::wgpu3d::layer::try_render_mesh3d(
                     pixmap,
                     &mesh,
                     &crate::renderer::wgpu3d::layer::GpuMeshLayerParams {
-                        src: path,
+                        src: gpu_key,
                         texture: texture_path.zip(mesh_texture.as_deref()),
                         x: rx,
                         y: ry,
@@ -1695,7 +1704,7 @@ pub(super) fn render_mesh3d_layer(
                         bloom_strength: *bloom_strength,
                     },
                 )
-            {
+            } {
                 return Ok(());
             }
 
