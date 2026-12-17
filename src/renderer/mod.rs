@@ -70,6 +70,8 @@ use crate::schema::{
 /// alongside `clear_render_caches()`.
 pub fn clear_extra_render_caches() {
     media::clear_svg_raster_cache();
+    #[cfg(feature = "gpu-3d")]
+    wgpu3d::layer::clear_cache();
 }
 
 /// Fast SIMD-accelerated BT.601 planar YUV420p conversion (bit-identical to

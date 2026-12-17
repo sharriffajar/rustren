@@ -1650,6 +1650,33 @@ pub(super) fn render_mesh3d_layer(
                 }),
             };
 
+            // GPU fast-path for GLB layers when `gpu-3d` is enabled (CPU
+            // rasterizer remains the fallback for primitives, textures, wireframes, etc.).
+            #[cfg(feature = "gpu-3d")]
+            if !*wireframe
+                && texture
+                    .as_deref()
+                    .is_none_or(|t| t.trim().is_empty())
+                && let Some(path) = src.as_deref().filter(|p| !p.trim().is_empty())
+                && crate::renderer::wgpu3d::layer::try_render_mesh3d(
+                    pixmap,
+                    &mesh,
+                    path,
+                    rx,
+                    ry,
+                    w,
+                    h,
+                    *fov,
+                    color,
+                    op,
+                    rot_x,
+                    rot_y,
+                    rot_z,
+                )
+            {
+                return Ok(());
+            }
+
             // Texture is resolved lazily by path and cached in a `OnceLock`, so
             // repeated frames reuse one decoded RGBA buffer.
             let mesh_texture = match texture {

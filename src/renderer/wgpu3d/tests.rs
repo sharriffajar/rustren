@@ -99,6 +99,35 @@ fn test_scene_validation_rejects_bad_configs() {
 }
 
 #[test]
+fn test_mesh3d_layer_uses_gpu_path_for_glb() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let model = root.join("assets/mesh_cube.glb");
+    if !model.exists() || probe_adapter().is_err() {
+        return;
+    }
+    crate::renderer::clear_extra_render_caches();
+    let model_src = model.display().to_string().replace('\\', "/");
+    let html = format!(
+        r##"<scene width="320" height="320" fps="30" duration="1.0" background="#070B14">
+            <mesh3d x="40" y="40" width="240" height="240" src="{model_src}"
+                    color="#FFFFFF" rotate-x="20" rotate-y="30" />
+        </scene>"##
+    );
+    let scene = crate::compilers::html::parse_html_scene(&html).unwrap();
+    let assets = crate::assets::AssetStore::load_for_scene(&scene, &root.join(".rustren_cache"))
+        .expect("AssetStore must preload the GLB model");
+    assert!(assets.mesh3d.contains_key(&model_src));
+    let frame = crate::renderer::render_frame_at_time(&scene, &assets, 0.0).unwrap();
+    let mut opaque = 0usize;
+    for px in frame.chunks_exact(4) {
+        if px[3] > 0 {
+            opaque += 1;
+        }
+    }
+    assert!(opaque > 1000, "GPU mesh3d layer produced too few pixels: {opaque}");
+}
+
+#[test]
 fn test_headless_wgpu_alpha_cel_ink_and_bloom() {
     let glb = format!("{}/assets/mesh_cube.glb", env!("CARGO_MANIFEST_DIR"));
     if !std::path::Path::new(&glb).exists() {

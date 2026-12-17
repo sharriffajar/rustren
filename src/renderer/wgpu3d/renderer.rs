@@ -156,6 +156,32 @@ fn create_rgba_texture_bg(
 impl RustrenWgpuRenderer {
     pub fn new(spec: SceneSpec, base_dir: Option<&Path>) -> Result<Self, String> {
         spec.validate()?;
+        let mut loaded_meshes = Vec::with_capacity(spec.objects.len());
+        for obj in &spec.objects {
+            let resolved_path = if Path::new(&obj.glb).is_absolute() {
+                obj.glb.clone()
+            } else if let Some(dir) = base_dir {
+                dir.join(&obj.glb).to_string_lossy().to_string()
+            } else {
+                obj.glb.clone()
+            };
+            loaded_meshes.push(load_glb_mesh(&resolved_path, obj.auto_normalize)?);
+        }
+        Self::new_with_meshes(spec, loaded_meshes)
+    }
+
+    pub fn new_with_meshes(
+        spec: SceneSpec,
+        loaded_meshes: Vec<LoadedMesh>,
+    ) -> Result<Self, String> {
+        spec.validate()?;
+        if loaded_meshes.len() != spec.objects.len() {
+            return Err(format!(
+                "Expected {} loaded mesh(es) for scene objects, got {}",
+                spec.objects.len(),
+                loaded_meshes.len()
+            ));
+        }
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
@@ -423,16 +449,7 @@ impl RustrenWgpuRenderer {
             extra: [0.22, 0.65, 0.95, 0.0],
         };
         let mut objects = Vec::with_capacity(spec.objects.len());
-        for obj in &spec.objects {
-            let resolved_path = if Path::new(&obj.glb).is_absolute() {
-                obj.glb.clone()
-            } else if let Some(dir) = base_dir {
-                dir.join(&obj.glb).to_string_lossy().to_string()
-            } else {
-                obj.glb.clone()
-            };
-            let loaded: LoadedMesh = load_glb_mesh(&resolved_path, obj.auto_normalize)?;
-
+        for (obj, loaded) in spec.objects.iter().zip(loaded_meshes) {
             let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("vb-{}", obj.name)),
                 contents: bytemuck::cast_slice(&loaded.vertices),
