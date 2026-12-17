@@ -1,5 +1,5 @@
 use super::bridge::{Scene3dBridge, Scene3dOptions};
-use crate::schema::{Layer, LayerKind, Scene};
+use crate::schema::{Layer, LayerKind, Scene, parse_hex_linear};
 use serde::Serialize;
 use std::path::Path;
 
@@ -52,8 +52,21 @@ fn walk_layers(
                 camera_el,
                 camera_fill,
                 camera_fov,
+                camera_dist,
+                camera_target,
                 frame_scene,
                 studio_cyclorama,
+                studio_preset,
+                cyclorama_color,
+                cyclorama_roughness,
+                cyclorama_metallic,
+                key_intensity,
+                rim_intensity,
+                key_color,
+                rim_color,
+                node_transforms,
+                node_visible,
+                node_emissive,
                 ..
             } => {
                 if src.trim().is_empty() {
@@ -105,10 +118,23 @@ fn walk_layers(
                     camera_el: *camera_el,
                     camera_fill: *camera_fill,
                     camera_fov: *camera_fov,
+                    camera_dist: *camera_dist,
+                    camera_target: *camera_target,
                     frame_scene: *frame_scene,
                     strict: true,
                     seed: 42,
                     studio_cyclorama: *studio_cyclorama,
+                    studio_preset: studio_preset.clone(),
+                    cyclorama_color: cyclorama_color.as_deref().and_then(parse_hex_linear),
+                    cyclorama_roughness: *cyclorama_roughness,
+                    cyclorama_metallic: *cyclorama_metallic,
+                    key_intensity: *key_intensity,
+                    rim_intensity: *rim_intensity,
+                    key_color: key_color.as_deref().and_then(parse_hex_linear),
+                    rim_color: rim_color.as_deref().and_then(parse_hex_linear),
+                    node_transforms: node_transforms.clone(),
+                    node_visible: node_visible.clone(),
+                    node_emissive: node_emissive.clone(),
                 };
                 let audit = match Scene3dBridge::load(&resolved, opts)
                     .and_then(|mut bridge| bridge.render_at(0.0))

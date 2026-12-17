@@ -1,7 +1,7 @@
 //! 16-bin Centroid SAH BVH2 + Karras-Aila pre-splits -> uncompressed 128-byte `BVH4` + WiVe
 //! octant traversal permutations (`Fuetterling et al. 2017`).
 
-use crate::{F32x4, Tri4SoA, TriHit, WoopRay};
+use crate::{F32x4, Tri4SoA, TriHit, WoopRay, INVALID_PRIM};
 use jolteon_ir::{Aabb, Mat4, Onb, Ray, Scene, Vec2, Vec3};
 
 const NUM_BINS: usize = 16;
@@ -294,9 +294,15 @@ impl Bvh2Node {
 impl SceneBvh {
     /// Build `BVH4` + `Tri4SoA` from all visible scene objects (respecting collision-hull and LOD filters).
     pub fn build(scene: &Scene, include_hulls: bool, lod_level: u8) -> Self {
+        Self::build_filtered(scene, include_hulls, lod_level, false)
+    }
+
+    /// Build BVH topology. When `include_hidden` is true, currently invisible objects are included so
+    /// later visibility toggles can be handled by `refit` without rebuilding topology.
+    pub fn build_filtered(scene: &Scene, include_hulls: bool, lod_level: u8, include_hidden: bool) -> Self {
         let mut est_tris = 0usize;
         for obj in &scene.objects {
-            if !obj.visible || (obj.is_collision_hull && !include_hulls) || obj.lod_level != lod_level {
+            if (!obj.visible && !include_hidden) || (obj.is_collision_hull && !include_hulls) || obj.lod_level != lod_level {
                 continue;
             }
             if let Some(m) = scene.meshes.get(obj.mesh_idx) {
@@ -318,7 +324,7 @@ impl SceneBvh {
         let mut scene_bounds = Aabb::EMPTY;
 
         for (obj_idx, obj) in scene.objects.iter().enumerate() {
-            if !obj.visible { continue; }
+            if !obj.visible && !include_hidden { continue; }
             if obj.is_collision_hull && !include_hulls { continue; }
             if obj.lod_level != lod_level { continue; }
             let Some(mesh) = scene.meshes.get(obj.mesh_idx) else { continue };
@@ -373,7 +379,7 @@ impl SceneBvh {
             };
         }
 
-        let (edge_nodes, edge_segs) = build_edge_seg_bvh(scene, include_hulls, lod_level);
+        let (edge_nodes, edge_segs) = build_edge_seg_bvh(scene, include_hulls, lod_level, include_hidden);
 
         let (pre_split_added, root2, bvh2_nodes, leaf_prims) = if large_scene {
             // Parallel in-place >500K-tri builder: partitions `prim_ids` directly with precomputed
@@ -543,6 +549,122 @@ impl SceneBvh {
     }
 
     #[inline]
+    /// Refit world-space triangle data and node bounds after object transforms/visibility change,
+    /// keeping the existing BVH topology (no rebuild; `bvh_rebuilds` stays at one).
+    pub fn refit(&mut self, scene: &Scene) {
+        if self.tris.is_empty() {
+            return;
+        }
+        for t4 in &mut self.tri4s {
+            for lane in 0..4 {
+                let pid = t4.prim_id[lane];
+                if pid == INVALID_PRIM {
+                    continue;
+                }
+                let wt = &mut self.tris[pid as usize];
+                let Some(obj) = scene.objects.get(wt.obj_idx as usize) else {
+                    continue;
+                };
+                let (p0, p1, p2) = if obj.visible {
+                    let pts = wt.positions(scene);
+                    let cross = (pts.1 - pts.0).cross(pts.2 - pts.0);
+                    let area2 = cross.len();
+                    if area2 >= 1e-12 {
+                        wt.geom_n_oct = oct_encode_normal(cross * (1.0 / area2));
+                    }
+                    pts
+                } else {
+                    let p = obj.transform.transform_point(Vec3::ZERO);
+                    (p, p, p)
+                };
+                t4.set_lane(lane, p0, p1, p2, pid);
+            }
+        }
+        let leaf_bounds = |t4s: &[Tri4SoA], leaf_ref: u32| -> Aabb {
+            let payload = leaf_ref & !LEAF_BIT;
+            let offset = (payload >> 8) as usize;
+            let count = (payload & 0xFF) as usize;
+            let mut b = Aabb::EMPTY;
+            for t4 in t4s.iter().skip(offset).take(count) {
+                for lane in 0..4 {
+                    if t4.prim_id[lane] == INVALID_PRIM {
+                        continue;
+                    }
+                    b.grow_point(Vec3::new(t4.v0x[lane], t4.v0y[lane], t4.v0z[lane]));
+                    b.grow_point(Vec3::new(t4.v1x[lane], t4.v1y[lane], t4.v1z[lane]));
+                    b.grow_point(Vec3::new(t4.v2x[lane], t4.v2y[lane], t4.v2z[lane]));
+                }
+            }
+            b
+        };
+        if (self.root & LEAF_BIT) != 0 {
+            self.bounds = leaf_bounds(&self.tri4s, self.root);
+            return;
+        }
+        let node_bounds = |n: &Bvh4Node| -> Aabb {
+            let mut b = Aabb::EMPTY;
+            for slot in 0..4 {
+                if n.child[slot] != EMPTY_CHILD
+                    && n.min_x[slot].is_finite()
+                    && n.min_y[slot].is_finite()
+                    && n.min_z[slot].is_finite()
+                {
+                    b.grow_point(Vec3::new(n.min_x[slot], n.min_y[slot], n.min_z[slot]));
+                    b.grow_point(Vec3::new(n.max_x[slot], n.max_y[slot], n.max_z[slot]));
+                }
+            }
+            b
+        };
+        for ni in (0..self.nodes.len()).rev() {
+            let child = self.nodes[ni].child;
+            let mut centers = [Vec3::ZERO; 4];
+            let mut n_ch = 0usize;
+            for slot in 0..4 {
+                let ch = child[slot];
+                if ch == EMPTY_CHILD {
+                    continue;
+                }
+                let cb = if (ch & LEAF_BIT) != 0 {
+                    leaf_bounds(&self.tri4s, ch)
+                } else {
+                    node_bounds(&self.nodes[ch as usize])
+                };
+                if !cb.is_valid() {
+                    continue;
+                }
+                self.nodes[ni].min_x[slot] = cb.min.x;
+                self.nodes[ni].max_x[slot] = cb.max.x;
+                self.nodes[ni].min_y[slot] = cb.min.y;
+                self.nodes[ni].max_y[slot] = cb.max.y;
+                self.nodes[ni].min_z[slot] = cb.min.z;
+                self.nodes[ni].max_z[slot] = cb.max.z;
+                centers[slot] = cb.center();
+                n_ch = n_ch.max(slot + 1);
+            }
+            let mut octant_perm = [0b11_10_01_00u8; 8];
+            if n_ch > 0 {
+                let order_base = [0usize, 1, 2, 3];
+                for oct in 0..8usize {
+                    let dir = Vec3::new(
+                        if (oct & 4) != 0 { -1.0 } else { 1.0 },
+                        if (oct & 2) != 0 { -1.0 } else { 1.0 },
+                        if (oct & 1) != 0 { -1.0 } else { 1.0 },
+                    );
+                    let mut order = order_base;
+                    order[..n_ch].sort_by(|&a, &b| {
+                        centers[a].dot(dir).partial_cmp(&centers[b].dot(dir)).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    octant_perm[oct] = (order[0] as u8)
+                        | ((order[1] as u8) << 2)
+                        | ((order[2] as u8) << 4)
+                        | ((order[3] as u8) << 6);
+                }
+            }
+            self.nodes[ni].octant_perm = octant_perm;
+        }
+        self.bounds = node_bounds(&self.nodes[self.root as usize]);
+    }
+
     pub fn intersect_closest(&self, ray: &Ray) -> Option<SceneHit> {
         if self.root == EMPTY_CHILD { return None; }
         let wr = WoopRay::from_ray(ray);
@@ -1214,10 +1336,11 @@ fn build_edge_seg_bvh(
     scene: &Scene,
     include_hulls: bool,
     lod_level: u8,
+    include_hidden: bool,
 ) -> (Vec<EdgeBvhNode>, Vec<WorldEdgeSeg>) {
     let mut raw_segs: Vec<WorldEdgeSeg> = Vec::new();
     for (obj_idx, obj) in scene.objects.iter().enumerate() {
-        if !obj.visible
+        if (!obj.visible && !include_hidden)
             || !obj.is_hero
             || (obj.is_collision_hull && !include_hulls)
             || obj.lod_level != lod_level

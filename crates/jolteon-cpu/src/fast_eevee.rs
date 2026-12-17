@@ -255,7 +255,8 @@ pub fn render_fast_eevee(scene: &Scene, bvh: &SceneBvh, env: &BakedEnv, cfg: &Re
 
         for ti in start..end {
             let tri = &bvh.tris[ti];
-            if !scene.objects[tri.obj_idx as usize].visible_camera {
+            let obj = &scene.objects[tri.obj_idx as usize];
+            if !obj.visible_camera || !obj.visible {
                 continue;
             }
             let mat = &scene.materials[tri.mat_idx as usize];

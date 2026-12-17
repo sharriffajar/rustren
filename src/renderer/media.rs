@@ -18,7 +18,7 @@ use super::temporal::hash_bytes_fnv1a;
 use crate::animation::eval_property;
 use crate::assets::AssetStore;
 use crate::scene3d::{Scene3dOptions, cache as scene3d_cache};
-use crate::schema::{AnimProperty, BlendModeSpec, FitSpec, Layer, LayerKind, TrackMatteMode};
+use crate::schema::{AnimProperty, BlendModeSpec, FitSpec, Layer, LayerKind, TrackMatteMode, parse_hex_linear};
 
 /// Rasterized SVG cropped to its tight non-zero alpha bounding box (plus a 1px
 /// transparent safety border on cropped edges so bilinear edge clamping matches
@@ -1510,9 +1510,22 @@ pub(super) fn render_scene3d_layer(
             camera_el,
             camera_fill,
             camera_fov,
+            camera_dist,
+            camera_target,
             frame_scene,
             strict,
             studio_cyclorama,
+            studio_preset,
+            cyclorama_color,
+            cyclorama_roughness,
+            cyclorama_metallic,
+            key_intensity,
+            rim_intensity,
+            key_color,
+            rim_color,
+            node_transforms,
+            node_visible,
+            node_emissive,
         } => {
             let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
             let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
@@ -1576,10 +1589,23 @@ pub(super) fn render_scene3d_layer(
                 camera_el: *camera_el,
                 camera_fill: *camera_fill,
                 camera_fov: *camera_fov,
+                camera_dist: *camera_dist,
+                camera_target: *camera_target,
                 frame_scene: *frame_scene,
                 strict: *strict,
                 seed: 42,
                 studio_cyclorama: *studio_cyclorama,
+                studio_preset: studio_preset.clone(),
+                cyclorama_color: cyclorama_color.as_deref().and_then(parse_hex_linear),
+                cyclorama_roughness: *cyclorama_roughness,
+                cyclorama_metallic: *cyclorama_metallic,
+                key_intensity: *key_intensity,
+                rim_intensity: *rim_intensity,
+                key_color: key_color.as_deref().and_then(parse_hex_linear),
+                rim_color: rim_color.as_deref().and_then(parse_hex_linear),
+                node_transforms: node_transforms.clone(),
+                node_visible: node_visible.clone(),
+                node_emissive: node_emissive.clone(),
             };
             let t_load = std::time::Instant::now();
             let key = scene3d_cache::Scene3dCacheKey::new(&path, env, &opts);
@@ -1587,18 +1613,43 @@ pub(super) fn render_scene3d_layer(
                 .map_err(anyhow::Error::msg)?;
             let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
             let mut bridge = entry.lock().unwrap_or_else(|e| e.into_inner());
-            // Animate the 3D camera with the layer's common rotate_y (azimuth) and
-            // rotate_x (elevation) channels; the cached BVH/IBL is reused.
+            // Animate the 3D camera with first-class camera_* channels plus the legacy
+            // layer rotate_y (azimuth) / rotate_x (elevation) orbit channels; BVH/IBL stay cached.
             let orbit_y = eval_property(&layer.animations, AnimProperty::RotateY, time_sec, layer.rotate_y);
             let orbit_x = eval_property(&layer.animations, AnimProperty::RotateX, time_sec, layer.rotate_x);
-            if orbit_x.abs() > 1e-6 || orbit_y.abs() > 1e-6 {
-                bridge.frame_camera(
-                    *camera_az + orbit_y,
-                    (*camera_el + orbit_x).clamp(-85.0, 85.0),
-                    *camera_fill,
-                    *frame_scene,
-                );
-            }
+            let eff_az = eval_property(&layer.animations, AnimProperty::CameraAz, time_sec, *camera_az) + orbit_y;
+            let eff_el = (eval_property(&layer.animations, AnimProperty::CameraEl, time_sec, *camera_el) + orbit_x)
+                .clamp(-85.0, 85.0);
+            let eff_fov = eval_property(&layer.animations, AnimProperty::CameraFov, time_sec, *camera_fov);
+            let has_dist = camera_dist.is_some()
+                || layer.animations.iter().any(|a| a.property == AnimProperty::CameraDist);
+            let eff_dist = has_dist.then(|| {
+                eval_property(&layer.animations, AnimProperty::CameraDist, time_sec, camera_dist.unwrap_or(0.0))
+            });
+            let has_target = camera_target.is_some()
+                || layer.animations.iter().any(|a| {
+                    matches!(
+                        a.property,
+                        AnimProperty::CameraTargetX | AnimProperty::CameraTargetY | AnimProperty::CameraTargetZ
+                    )
+                });
+            let target_base = camera_target.unwrap_or([0.0; 3]);
+            let eff_target = has_target.then(|| {
+                [
+                    eval_property(&layer.animations, AnimProperty::CameraTargetX, time_sec, target_base[0]),
+                    eval_property(&layer.animations, AnimProperty::CameraTargetY, time_sec, target_base[1]),
+                    eval_property(&layer.animations, AnimProperty::CameraTargetZ, time_sec, target_base[2]),
+                ]
+            });
+            bridge.set_camera(
+                eff_az,
+                eff_el,
+                *camera_fill,
+                eff_fov,
+                eff_dist,
+                eff_target,
+                *frame_scene,
+            );
             let local_t = (time_sec - layer.start_sec).max(0.0);
             let frame = bridge.render_at(local_t).map_err(anyhow::Error::msg)?;
             let t_composite = std::time::Instant::now();

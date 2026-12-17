@@ -551,7 +551,14 @@
             "path_progress",
             "progress",
             "stroke_dashoffset",
-            "volume"
+            "volume",
+            "camera_az",
+            "camera_el",
+            "camera_fov",
+            "camera_dist",
+            "camera_target_x",
+            "camera_target_y",
+            "camera_target_z"
           ],
           "description": "Animatable layer property."
         },
@@ -3291,6 +3298,97 @@
         "strict": {
           "type": "boolean",
           "default": true
+        },
+        "camera_dist": {
+          "type": "number",
+          "description": "Explicit camera distance from target (overrides auto framing); animatable via camera_dist."
+        },
+        "camera_target": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Explicit [x,y,z] camera look-at target; animatable via camera_target_x/y/z."
+        },
+        "studio_preset": {
+          "type": "string",
+          "enum": [
+            "dark_studio",
+            "clean_white"
+          ],
+          "default": "dark_studio",
+          "description": "Built-in studio lighting/cyclorama mood preset; explicit fields override it."
+        },
+        "cyclorama_color": {
+          "type": "string",
+          "description": "Hex sRGB cyclorama base color."
+        },
+        "cyclorama_roughness": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "description": "Cyclorama roughness (matte 0.88-0.92 recommended)."
+        },
+        "cyclorama_metallic": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "description": "Cyclorama metallic (0.0 for matte)."
+        },
+        "key_intensity": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Warm key light intensity multiplier (default 1.0)."
+        },
+        "rim_intensity": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Cool rim light intensity multiplier (default 1.0)."
+        },
+        "key_color": {
+          "type": "string",
+          "description": "Hex sRGB key light color override (default 5200K)."
+        },
+        "rim_color": {
+          "type": "string",
+          "description": "Hex sRGB rim light color override (default 8200K)."
+        },
+        "node_transforms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeTransformSpec"
+          },
+          "description": "Per-node GLB transform deltas/keyframes; BVH topology built once and refit."
+        },
+        "node_visible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeVisibleSpec"
+          },
+          "description": "Per-node GLB visibility tracks (alias: visible)."
+        },
+        "visible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeVisibleSpec"
+          },
+          "description": "Alias for node_visible."
+        },
+        "node_emissive": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeEmissiveSpec"
+          },
+          "description": "Per-node GLB emissive color/intensity tracks (alias: emissive)."
+        },
+        "emissive": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeEmissiveSpec"
+          },
+          "description": "Alias for node_emissive."
         }
       }
     },
@@ -3681,6 +3779,227 @@
         "scale": {
           "type": "number",
           "default": 1.0
+        }
+      }
+    },
+    "NodeTransformKeyframe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "time"
+      ],
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "t": {
+          "type": "number",
+          "minimum": 0
+        },
+        "translation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "translate": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotate": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scale": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "easing": {
+          "$ref": "#/$defs/Easing"
+        }
+      }
+    },
+    "NodeTransformSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node"
+      ],
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "translation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "translate": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotate": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scale": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "keyframes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeTransformKeyframe"
+          }
+        }
+      }
+    },
+    "NodeVisibleKeyframe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "time",
+        "visible"
+      ],
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "t": {
+          "type": "number",
+          "minimum": 0
+        },
+        "visible": {
+          "type": "boolean"
+        }
+      }
+    },
+    "NodeVisibleSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node"
+      ],
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "visible": {
+          "type": "boolean",
+          "default": true
+        },
+        "keyframes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeVisibleKeyframe"
+          }
+        }
+      }
+    },
+    "NodeEmissiveKeyframe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "time"
+      ],
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "t": {
+          "type": "number",
+          "minimum": 0
+        },
+        "color": {
+          "type": "string"
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0
+        },
+        "luminance": {
+          "type": "number",
+          "minimum": 0
+        },
+        "easing": {
+          "$ref": "#/$defs/Easing"
+        }
+      }
+    },
+    "NodeEmissiveSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node"
+      ],
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0
+        },
+        "luminance": {
+          "type": "number",
+          "minimum": 0
+        },
+        "keyframes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeEmissiveKeyframe"
+          }
         }
       }
     }

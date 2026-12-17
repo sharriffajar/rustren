@@ -104,6 +104,8 @@ pub const ANIM_PROPERTY_NAMES: &[&str] = &[
     "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "rotate_z", "perspective",
     "z_index", "cx", "cy", "r", "radius", "color", "border_color", "path_progress", "progress",
     "stroke_dashoffset",
+    "camera_az", "camera_el", "camera_fov", "camera_dist",
+    "camera_target_x", "camera_target_y", "camera_target_z",
 ];
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -139,6 +141,13 @@ pub enum AnimProperty {
     PathProgress,
     Progress,
     StrokeDashoffset,
+    CameraAz,
+    CameraEl,
+    CameraFov,
+    CameraDist,
+    CameraTargetX,
+    CameraTargetY,
+    CameraTargetZ,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default)]

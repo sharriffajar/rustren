@@ -1,10 +1,12 @@
 mod animation;
 mod draft;
 mod layer;
+mod scene3d;
 mod text;
 
 pub use animation::*;
 pub use layer::*;
+pub use scene3d::*;
 pub use text::*;
 
 use serde::Deserialize;

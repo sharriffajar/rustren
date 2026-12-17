@@ -18,7 +18,7 @@ FitMode = Literal["fill", "cover", "contain"]
 
 Easing = Literal["linear", "ease_in", "ease_out", "ease_in_out", "ease_in_quad", "ease_out_quad", "ease_in_out_quad", "ease_in_expo", "ease_out_expo", "ease_in_out_expo", "ease_in_back", "ease_out_back", "ease_in_out_back", "ease_out_bounce", "cubic_bezier", "spring"]
 
-AnimProperty = Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume"]
+AnimProperty = Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume", "camera_az", "camera_el", "camera_fov", "camera_dist", "camera_target_x", "camera_target_y", "camera_target_z"]
 
 TextAnimatorMode = Literal["char", "word"]
 
@@ -131,7 +131,7 @@ class WaveWarp(TypedDict, total=False):
 Animation = TypedDict(
     "Animation",
     {
-        "property": Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume"],
+        "property": Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume", "camera_az", "camera_el", "camera_fov", "camera_dist", "camera_target_x", "camera_target_y", "camera_target_z"],
         "expr": str,
         "from": Union[float, str],
         "to": Union[float, str],
@@ -324,6 +324,21 @@ class Scene3dLayer(TypedDict, total=False):
     camera_fov: float
     frame_scene: bool
     strict: bool
+    camera_dist: float
+    camera_target: list[float]
+    studio_preset: Literal["dark_studio", "clean_white"]
+    cyclorama_color: str
+    cyclorama_roughness: float
+    cyclorama_metallic: float
+    key_intensity: float
+    rim_intensity: float
+    key_color: str
+    rim_color: str
+    node_transforms: list[NodeTransformSpec]
+    node_visible: list[NodeVisibleSpec]
+    visible: list[NodeVisibleSpec]
+    node_emissive: list[NodeEmissiveSpec]
+    emissive: list[NodeEmissiveSpec]
 
 class CaptionLayer(TypedDict, total=False):
     """CaptionLayer."""

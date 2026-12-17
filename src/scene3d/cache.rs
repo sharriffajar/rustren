@@ -22,9 +22,13 @@ pub struct Scene3dCacheKey {
     pub camera_az_bits: u32,
     pub camera_el_bits: u32,
     pub camera_fill_bits: u32,
+    pub camera_fov_bits: u32,
+    pub camera_dist_bits: Option<u32>,
+    pub camera_target_bits: Option<[u32; 3]>,
     pub frame_scene: bool,
     pub strict: bool,
     pub seed: u32,
+    pub extra_hash: u64,
 }
 
 impl Scene3dCacheKey {
@@ -48,11 +52,82 @@ impl Scene3dCacheKey {
             camera_az_bits: opts.camera_az.to_bits(),
             camera_el_bits: opts.camera_el.to_bits(),
             camera_fill_bits: opts.camera_fill.to_bits(),
+            camera_fov_bits: opts.camera_fov.to_bits(),
+            camera_dist_bits: opts.camera_dist.map(f32::to_bits),
+            camera_target_bits: opts.camera_target.map(|t| [t[0].to_bits(), t[1].to_bits(), t[2].to_bits()]),
             frame_scene: opts.frame_scene,
             strict: opts.strict,
             seed: opts.seed,
+            extra_hash: options_extra_hash(opts),
         }
     }
+}
+
+fn hash_f32(h: &mut std::collections::hash_map::DefaultHasher, v: f32) {
+    use std::hash::Hash;
+    v.to_bits().hash(h);
+}
+
+fn hash_str(h: &mut std::collections::hash_map::DefaultHasher, s: &str) {
+    use std::hash::Hash;
+    s.hash(h);
+}
+
+fn hash_opt3(h: &mut std::collections::hash_map::DefaultHasher, v: Option<[f32; 3]>) {
+    use std::hash::Hash;
+    v.is_some().hash(h);
+    if let Some(v) = v {
+        for c in v {
+            hash_f32(h, c);
+        }
+    }
+}
+
+fn options_extra_hash(opts: &Scene3dOptions) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    hash_str(&mut h, &opts.studio_preset);
+    hash_opt3(&mut h, opts.cyclorama_color);
+    if let Some(v) = opts.cyclorama_roughness { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
+    if let Some(v) = opts.cyclorama_metallic { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
+    if let Some(v) = opts.key_intensity { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
+    if let Some(v) = opts.rim_intensity { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
+    hash_opt3(&mut h, opts.key_color);
+    hash_opt3(&mut h, opts.rim_color);
+    for spec in &opts.node_transforms {
+        hash_str(&mut h, &spec.node);
+        hash_opt3(&mut h, spec.translation);
+        hash_opt3(&mut h, spec.rotation);
+        hash_opt3(&mut h, spec.scale);
+        for k in &spec.keyframes {
+            hash_f32(&mut h, k.time);
+            hash_opt3(&mut h, k.translation);
+            hash_opt3(&mut h, k.rotation);
+            hash_opt3(&mut h, k.scale);
+            (k.easing as u8).hash(&mut h);
+        }
+    }
+    for spec in &opts.node_visible {
+        hash_str(&mut h, &spec.node);
+        spec.visible.hash(&mut h);
+        for k in &spec.keyframes {
+            hash_f32(&mut h, k.time);
+            k.visible.hash(&mut h);
+        }
+    }
+    for spec in &opts.node_emissive {
+        hash_str(&mut h, &spec.node);
+        hash_str(&mut h, spec.color.as_deref().unwrap_or(""));
+        if let Some(v) = spec.intensity { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
+        for k in &spec.keyframes {
+            hash_f32(&mut h, k.time);
+            hash_str(&mut h, k.color.as_deref().unwrap_or(""));
+            if let Some(v) = k.intensity { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
+            (k.easing as u8).hash(&mut h);
+        }
+    }
+    h.finish()
 }
 
 static CACHE: LazyLock<Mutex<HashMap<Scene3dCacheKey, Arc<Mutex<Scene3dBridge>>>>> =

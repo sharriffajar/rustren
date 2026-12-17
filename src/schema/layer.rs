@@ -27,6 +27,7 @@ def_fns! {
     fn default_scene3d_camera_el() -> f32 = 22.0;
     fn default_scene3d_camera_fill() -> f32 = 0.72;
     fn default_scene3d_camera_fov() -> f32 = 40.0;
+    fn default_scene3d_studio_preset() -> String = "dark_studio".to_string();
 }
 
 
@@ -662,12 +663,38 @@ pub enum LayerKind {
         camera_fill: f32,
         #[serde(default = "default_scene3d_camera_fov")]
         camera_fov: f32,
+        #[serde(default)]
+        camera_dist: Option<f32>,
+        #[serde(default)]
+        camera_target: Option<[f32; 3]>,
         #[serde(default = "default_true")]
         frame_scene: bool,
         #[serde(default = "default_true")]
         strict: bool,
         #[serde(default)]
         studio_cyclorama: bool,
+        #[serde(default = "default_scene3d_studio_preset")]
+        studio_preset: String,
+        #[serde(default)]
+        cyclorama_color: Option<String>,
+        #[serde(default)]
+        cyclorama_roughness: Option<f32>,
+        #[serde(default)]
+        cyclorama_metallic: Option<f32>,
+        #[serde(default)]
+        key_intensity: Option<f32>,
+        #[serde(default)]
+        rim_intensity: Option<f32>,
+        #[serde(default)]
+        key_color: Option<String>,
+        #[serde(default)]
+        rim_color: Option<String>,
+        #[serde(default)]
+        node_transforms: Vec<NodeTransformSpec>,
+        #[serde(default, alias = "visible")]
+        node_visible: Vec<NodeVisibleSpec>,
+        #[serde(default, alias = "emissive")]
+        node_emissive: Vec<NodeEmissiveSpec>,
     },
 }
 

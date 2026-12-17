@@ -68,7 +68,14 @@ export type AnimProperty =
   | "path_progress"
   | "progress"
   | "stroke_dashoffset"
-  | "volume";
+  | "volume"
+  | "camera_az"
+  | "camera_el"
+  | "camera_fov"
+  | "camera_dist"
+  | "camera_target_x"
+  | "camera_target_y"
+  | "camera_target_z";
 
 export type Anchor =
   | "top_left"
@@ -231,7 +238,7 @@ export interface WaveWarp {
 
 export interface Animation {
   /** Animatable layer property */
-  property: "x" | "y" | "width" | "height" | "opacity" | "scale" | "scale_x" | "scale_y" | "focal_x" | "focal_y" | "rotation" | "skew_x" | "skew_y" | "rotate_x" | "rotate_y" | "perspective" | "z" | "rotate_z" | "z_index" | "cx" | "cy" | "r" | "radius" | "color" | "background" | "border_color" | "path_progress" | "progress" | "stroke_dashoffset" | "volume";
+  property: "x" | "y" | "width" | "height" | "opacity" | "scale" | "scale_x" | "scale_y" | "focal_x" | "focal_y" | "rotation" | "skew_x" | "skew_y" | "rotate_x" | "rotate_y" | "perspective" | "z" | "rotate_z" | "z_index" | "cx" | "cy" | "r" | "radius" | "color" | "background" | "border_color" | "path_progress" | "progress" | "stroke_dashoffset" | "volume" | "camera_az" | "camera_el" | "camera_fov" | "camera_dist" | "camera_target_x" | "camera_target_y" | "camera_target_z";
   /** Mathematical expression evaluated per frame (e.g. 'sin(t*2.0)*50 + val') */
   expr?: string;
   from?: number | HexColor;
@@ -529,6 +536,36 @@ export interface Scene3dLayer extends BaseLayer {
   frame_scene?: boolean;
   /** default: true */
   strict?: boolean;
+  /** Explicit camera distance from target (overrides auto framing); animatable via camera_dist */
+  camera_dist?: number;
+  /** Explicit [x,y,z] camera look-at target; animatable via camera_target_x/y/z */
+  camera_target?: number[];
+  /** Built-in studio lighting/cyclorama mood preset; explicit fields override it; default: "dark_studio" */
+  studio_preset?: "dark_studio" | "clean_white";
+  /** Hex sRGB cyclorama base color */
+  cyclorama_color?: string;
+  /** Cyclorama roughness (matte 0.88-0.92 recommended); min: 0.0; max: 1.0 */
+  cyclorama_roughness?: number;
+  /** Cyclorama metallic (0.0 for matte); min: 0.0; max: 1.0 */
+  cyclorama_metallic?: number;
+  /** Warm key light intensity multiplier (default 1.0); min: 0.0 */
+  key_intensity?: number;
+  /** Cool rim light intensity multiplier (default 1.0); min: 0.0 */
+  rim_intensity?: number;
+  /** Hex sRGB key light color override (default 5200K) */
+  key_color?: string;
+  /** Hex sRGB rim light color override (default 8200K) */
+  rim_color?: string;
+  /** Per-node GLB transform deltas/keyframes; BVH topology built once and refit */
+  node_transforms?: NodeTransformSpec[];
+  /** Per-node GLB visibility tracks (alias: visible) */
+  node_visible?: NodeVisibleSpec[];
+  /** Alias for node_visible */
+  visible?: NodeVisibleSpec[];
+  /** Per-node GLB emissive color/intensity tracks (alias: emissive) */
+  node_emissive?: NodeEmissiveSpec[];
+  /** Alias for node_emissive */
+  emissive?: NodeEmissiveSpec[];
 }
 
 export interface CaptionLayer extends BaseLayer {

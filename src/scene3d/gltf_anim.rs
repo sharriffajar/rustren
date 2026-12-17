@@ -25,6 +25,7 @@ enum PathKind {
 }
 
 struct NodeBase {
+    name: String,
     translation: Vec3,
     rotation: [f32; 4],
     scale: Vec3,
@@ -40,6 +41,13 @@ struct ChannelSampler {
     values: Vec<f32>,
     comps: usize,
     interp: Interp,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NodeDelta {
+    pub translation: Vec3,
+    pub rotation_deg: Vec3,
+    pub scale: Vec3,
 }
 
 pub struct GltfAnimator {
@@ -149,7 +157,13 @@ impl GltfAnimator {
                 })
                 .unwrap_or_default();
             let has_mesh = nj.get("mesh").and_then(Value::as_u64).is_some();
+            let name = nj
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             nodes.push(NodeBase {
+                name,
                 translation,
                 rotation,
                 scale,
@@ -286,8 +300,38 @@ impl GltfAnimator {
         self.object_nodes.len()
     }
 
-    /// Compute Jolteon-space (`Z-up`) world transforms for each node at `time_sec`.
-    pub fn node_world_matrices(&self, time_sec: f32) -> Vec<Mat4> {
+    pub fn find_node(&self, name: &str) -> Option<usize> {
+        self.nodes.iter().position(|n| n.name == name)
+    }
+
+    /// All loader-created object indices belonging to `node_idx` or any of its descendants.
+    pub fn descendant_object_indices(&self, node_idx: usize) -> Vec<usize> {
+        let mut stack = vec![node_idx];
+        let mut visited = vec![false; self.nodes.len()];
+        let mut nodes_in_subtree = Vec::new();
+        while let Some(ni) = stack.pop() {
+            if ni >= self.nodes.len() || visited[ni] {
+                continue;
+            }
+            visited[ni] = true;
+            nodes_in_subtree.push(ni);
+            for &c in &self.nodes[ni].children {
+                stack.push(c);
+            }
+        }
+        self.object_nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(obj_idx, &ni)| nodes_in_subtree.contains(&ni).then_some(obj_idx))
+            .collect()
+    }
+
+    /// Compute world matrices including per-node local delta transforms (offset rotation/translation/scale).
+    pub fn node_world_matrices_with_deltas(
+        &self,
+        time_sec: f32,
+        deltas: &[(usize, NodeDelta)],
+    ) -> Vec<Mat4> {
         let mut translation: Vec<Vec3> = self.nodes.iter().map(|n| n.translation).collect();
         let mut rotation: Vec<[f32; 4]> = self.nodes.iter().map(|n| n.rotation).collect();
         let mut scale: Vec<Vec3> = self.nodes.iter().map(|n| n.scale).collect();
@@ -313,14 +357,22 @@ impl GltfAnimator {
 
         let local_mats: Vec<Mat4> = (0..self.nodes.len())
             .map(|i| {
-                if let Some(matrix) = self.nodes[i].matrix
+                let mut local = if let Some(matrix) = self.nodes[i].matrix
                     && !overridden[i]
                 {
-                    return matrix;
+                    matrix
+                } else {
+                    Mat4::from_translation(translation[i])
+                        * Mat4::from_quat(rotation[i])
+                        * Mat4::from_scale(scale[i])
+                };
+                if let Some(&(_, d)) = deltas.iter().find(|(ni, _)| *ni == i) {
+                    local = local
+                        * Mat4::from_translation(d.translation)
+                        * Mat4::from_euler_deg(d.rotation_deg.x, d.rotation_deg.y, d.rotation_deg.z)
+                        * Mat4::from_scale(d.scale);
                 }
-                Mat4::from_translation(translation[i])
-                    * Mat4::from_quat(rotation[i])
-                    * Mat4::from_scale(scale[i])
+                local
             })
             .collect();
 
@@ -352,8 +404,17 @@ impl GltfAnimator {
     }
 
     /// Compute transforms for objects in the same order as `jolteon_cpu` created them.
+    #[cfg(test)]
     pub fn object_world_matrices(&self, time_sec: f32) -> Vec<Mat4> {
-        let worlds = self.node_world_matrices(time_sec);
+        self.object_world_matrices_with_deltas(time_sec, &[])
+    }
+
+    pub fn object_world_matrices_with_deltas(
+        &self,
+        time_sec: f32,
+        deltas: &[(usize, NodeDelta)],
+    ) -> Vec<Mat4> {
+        let worlds = self.node_world_matrices_with_deltas(time_sec, deltas);
         self.object_nodes
             .iter()
             .map(|&ni| worlds.get(ni).copied().unwrap_or(Mat4::IDENTITY))
