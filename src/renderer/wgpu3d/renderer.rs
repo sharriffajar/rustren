@@ -104,6 +104,8 @@ pub struct RustrenWgpuRenderer {
     hw_depth_view: wgpu::TextureView,
     // Pass 2 Final RGBA8 output target + readback
     post_u_buf: wgpu::Buffer,
+    post_bgl: wgpu::BindGroupLayout,
+    clamp_sampler: wgpu::Sampler,
     post_bg: wgpu::BindGroup,
     final_tex: wgpu::Texture,
     final_view: wgpu::TextureView,
@@ -914,6 +916,8 @@ impl RustrenWgpuRenderer {
             scene_depth_mask_view,
             hw_depth_view,
             post_u_buf,
+            post_bgl,
+            clamp_sampler,
             post_bg,
             final_tex,
             final_view,
@@ -921,6 +925,148 @@ impl RustrenWgpuRenderer {
             padded_bpr,
             unpadded_bpr,
         })
+    }
+
+    /// Reallocate render targets/readback buffers when the output resolution changes,
+    /// reusing the compiled pipelines, shaders, and uploaded mesh buffers.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+        if width == 0 || height == 0 {
+            return Err(format!("Invalid resolution {}x{}", width, height));
+        }
+        if width == self.spec.width && height == self.spec.height {
+            return Ok(());
+        }
+        let hdr_format = wgpu::TextureFormat::Rgba16Float;
+        let depth_format = wgpu::TextureFormat::Depth32Float;
+        let final_format = wgpu::TextureFormat::Rgba8Unorm;
+        let sz = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let scene_color_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scene-color-hdr"),
+            size: sz,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: hdr_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let scene_color_view = scene_color_tex.create_view(&Default::default());
+        let scene_depth_mask_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scene-depth-mask"),
+            size: sz,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: hdr_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let scene_depth_mask_view = scene_depth_mask_tex.create_view(&Default::default());
+
+        let (msaa_color_view, msaa_depth_mask_view) = if self.spec.msaa > 1 {
+            let mc = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("msaa-color"),
+                size: sz,
+                mip_level_count: 1,
+                sample_count: self.spec.msaa,
+                dimension: wgpu::TextureDimension::D2,
+                format: hdr_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let md = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("msaa-depth-mask"),
+                size: sz,
+                mip_level_count: 1,
+                sample_count: self.spec.msaa,
+                dimension: wgpu::TextureDimension::D2,
+                format: hdr_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            (
+                Some(mc.create_view(&Default::default())),
+                Some(md.create_view(&Default::default())),
+            )
+        } else {
+            (None, None)
+        };
+
+        let hw_depth_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hw-depth"),
+            size: sz,
+            mip_level_count: 1,
+            sample_count: self.spec.msaa,
+            dimension: wgpu::TextureDimension::D2,
+            format: depth_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let hw_depth_view = hw_depth_tex.create_view(&Default::default());
+
+        let final_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("final-rgba8"),
+            size: sz,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: final_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let final_view = final_tex.create_view(&Default::default());
+
+        let post_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("post-bg"),
+            layout: &self.post_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.post_u_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&scene_color_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&scene_depth_mask_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.clamp_sampler),
+                },
+            ],
+        });
+
+        let unpadded_bpr = width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+        let readback_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: (padded_bpr * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        self.spec.width = width;
+        self.spec.height = height;
+        self.msaa_color_view = msaa_color_view;
+        self.msaa_depth_mask_view = msaa_depth_mask_view;
+        self.scene_color_view = scene_color_view;
+        self.scene_depth_mask_view = scene_depth_mask_view;
+        self.hw_depth_view = hw_depth_view;
+        self.post_bg = post_bg;
+        self.final_tex = final_tex;
+        self.final_view = final_view;
+        self.readback_buf = readback_buf;
+        self.padded_bpr = padded_bpr;
+        self.unpadded_bpr = unpadded_bpr;
+        Ok(())
     }
 
     pub fn camera_matrices(&self, t: f32) -> (Vec3, Mat4) {

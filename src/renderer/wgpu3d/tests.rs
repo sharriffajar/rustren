@@ -168,6 +168,65 @@ fn test_gpu_mesh3d_wireframe_layer() {
 }
 
 #[test]
+fn test_gpu_renderer_resize_reuses_pipeline() {
+    let glb = format!("{}/assets/mesh_cube.glb", env!("CARGO_MANIFEST_DIR"));
+    if !std::path::Path::new(&glb).exists() || probe_adapter().is_err() {
+        return;
+    }
+    let spec = SceneSpec {
+        width: 96,
+        height: 64,
+        fps: 30,
+        duration: 0.1,
+        msaa: 1,
+        alpha: true,
+        background: [0.0, 0.0, 0.0, 0.0],
+        cull_backface: true,
+        floor: FloorSpec::default(),
+        camera: CameraSpec {
+            target: [0.0, 1.0, 0.0],
+            height: 1.5,
+            distance: 6.0,
+            orbit_deg: 0.0,
+            ..Default::default()
+        },
+        post: PostSpec {
+            ink_outline: false,
+            bloom: false,
+            ..Default::default()
+        },
+        objects: vec![ObjectSpec {
+            name: "cube".into(),
+            glb,
+            pos: [0.0; 3],
+            rot_deg: [0.0; 3],
+            scale: 1.0,
+            auto_normalize: true,
+            tint: [1.0; 4],
+            explode_offset: [0.0; 3],
+            explode_start_s: 0.0,
+            spin_y_deg_per_s: 0.0,
+            hop_amp: 0.0,
+            hop_freq: 4.2,
+            instances: 1,
+            instance_spacing: 2.4,
+            wireframe: false,
+        }],
+    };
+    let mut renderer = RustrenWgpuRenderer::new(spec, None).expect("wgpu init failed");
+    let a = renderer.render_frame_rgba(0.0);
+    assert_eq!(a.len(), 96 * 64 * 4);
+    renderer.resize(128, 96).expect("resize failed");
+    let b = renderer.render_frame_rgba(0.0);
+    assert_eq!(b.len(), 128 * 96 * 4);
+    assert!(b.chunks_exact(4).any(|p| p[3] > 0));
+    renderer.resize(96, 64).expect("resize back failed");
+    let c = renderer.render_frame_rgba(0.0);
+    assert_eq!(c.len(), a.len());
+    assert!(c.chunks_exact(4).any(|p| p[3] > 0));
+}
+
+#[test]
 fn test_webm_alpha_preserves_transparency() {
     let glb = format!("{}/assets/mesh_cube.glb", env!("CARGO_MANIFEST_DIR"));
     if !std::path::Path::new(&glb).exists() || probe_adapter().is_err() {

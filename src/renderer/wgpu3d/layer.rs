@@ -14,8 +14,6 @@ const MAX_GPU_MESH_CACHE_ENTRIES: usize = 8;
 struct GpuMeshCacheKey {
     src: String,
     texture: Option<(String, u32, u32, usize)>,
-    width: u32,
-    height: u32,
     vertex_count: usize,
     index_count: usize,
     wireframe: bool,
@@ -94,8 +92,6 @@ pub(crate) fn try_render_mesh3d(
         texture: params
             .texture
             .map(|(path, tex)| (path.to_string(), tex.width, tex.height, tex.pixels.len())),
-        width: region_w,
-        height: region_h,
         vertex_count: mesh.vertices.len(),
         index_count: mesh.indices.len(),
         wireframe: params.wireframe,
@@ -121,6 +117,11 @@ pub(crate) fn try_render_mesh3d(
     };
 
     let mut guard = entry.lock().unwrap_or_else(|e| e.into_inner());
+    if (guard.renderer.spec.width != region_w || guard.renderer.spec.height != region_h)
+        && guard.renderer.resize(region_w, region_h).is_err()
+    {
+        return false;
+    }
     let safe_fov = if params.fov.is_finite() {
         params.fov.clamp(1.0, 179.0)
     } else {
