@@ -5,6 +5,16 @@ This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+### Added
+- **Opt-in wgpu GPU 3D (`--features gpu-3d`)**: merged the standalone `rustren_wgpu` renderer into `rustren` as an internal module with 2-pass HDR PBR/Anime cel shading, depth discontinuity ink outline, bright-pass bloom, ACES tonemapping, transparent RGBA/WebM VP9 alpha, and layout QA anchors.
+  - `mesh3d` layers (GLB and procedural primitives) automatically use the GPU fast-path when `gpu-3d` is enabled, including embedded glTF materials/textures, sidecar `texture`, `wireframe`, and per-layer post controls (`cel_blend`, `ink_outline`, `ink_threshold`, `ink_color`, `bloom`, `bloom_threshold`, `bloom_strength`). Layers fall back to the CPU software rasterizer when no GPU adapter is available or the layer rect is smaller than 64px.
+  - Added `rustren gpu3d info|qa|render <scene.json>` subcommands, `gpu_3d` capability reporting, and a `wgpu_adapter` check in `rustren doctor`.
+  - GPU layer renderers are cached across frames and resized in place for animated `scale`; generated TypeScript/Python SDK types include the new `mesh3d` fields.
+  - CI now runs `cargo clippy --all-targets --features gpu-3d -- -D warnings` and `cargo test --features gpu-3d`.
+
+### Changed
+- **MCP `snapshot_three` test hygiene**: the real-Chromium assertion now skips cleanly when the local browser cannot launch (missing Chromium/sandbox), while mock-script assertions and non-environment failures still run.
+
 ## [0.7.2] - 2026-12-16
 
 ### Added
