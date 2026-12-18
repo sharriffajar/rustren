@@ -30,3 +30,8 @@ description: Engineering verification, cross-platform CI safety, and release dis
 - NEVER run a full-resolution (`1080p`) or production-quality (`spp >= 2`, full TAA/CSM) `rustren render` during drafting or while checking layout/camera/piston positions. Only run full quality after the user explicitly says "render final" / "final render".
 - Limit visual iteration to at most 3 loops per task. After that, inspect a representative still or ask before spending another full pass.
 
+## 5. Integration Gotchas (scene3d / vector2d / strict JSON)
+- **Sculta Z-up -> GLB Y-up**: `scene3d.node_transforms` deltas are in glTF local axes. For a Sculta Z-up model, vertical up/down is `[0, dz, 0]` (Y), and rotation around the front/back axis is `[0, 0, -theta]` (Z). Convert a world delta `(dx, dy, dz)` to glTF as `(dx, dz, -dy)`.
+- **vector2d animation sync**: `vars.<key>` keyframes interpolate linearly per segment; drawing graph curves with `curve_through` (spline) from sparse keyframes will drift off the animated points. Compute positions directly from `t` / `progress` inside the Clipen script, or use `polyline` whose segments match the keyframes 1:1.
+- **Strict JSON schema**: layer objects reject an `id` property (use `name`); root audio uses `"audio": [...]` tracks (each with optional `"id"`, `"src"`, `"trim_start_sec"`, `"trim_end_sec"`); `rustren snapshot` timestamps use `-t` / `--t` (not `--time`). Run `rustren validate scene.json` early to fail fast before rendering.
+
