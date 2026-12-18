@@ -24,6 +24,7 @@ impl Scene {
         self.canvas.fps = self.canvas.fps.clamp(1, max_fps.max(1));
         for layer in &mut self.layers {
             strip_grain(layer);
+            apply_draft_scene3d(layer);
         }
 
         let (w, h) = (self.canvas.width, self.canvas.height);
@@ -47,6 +48,31 @@ impl Scene {
         for layer in &mut self.layers {
             scale_layer_spatial(layer, eff_scale);
         }
+    }
+}
+
+fn apply_draft_scene3d(layer: &mut Layer) {
+    match &mut layer.kind {
+        LayerKind::Scene3d {
+            spp,
+            taa_frames,
+            csm_cascades,
+            rt_render_scale,
+            strict,
+            ..
+        } => {
+            *spp = 1;
+            *taa_frames = 1;
+            *csm_cascades = Some(1);
+            *rt_render_scale = Some(0.5);
+            *strict = false;
+        }
+        LayerKind::Container { children, .. } => {
+            for child in children {
+                apply_draft_scene3d(child);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -227,6 +253,28 @@ mod draft_preview_tests {
             r#"{{"canvas": {{"width": {w}, "height": {h}, "fps": {fps}, "duration_secs": 3.0}}, "layers": []}}"#
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn test_apply_draft_preview_forces_scene3d_draft_quality() {
+        let mut sc: Scene = serde_json::from_str(r#"{
+            "canvas": { "width": 1920, "height": 1080, "fps": 24, "duration_secs": 1.0 },
+            "layers": [{
+                "type": "scene3d", "width": 1920, "height": 1080, "src": "model.glb",
+                "spp": 4, "taa_frames": 4, "csm_cascades": 3, "rt_render_scale": 1.0, "strict": true
+            }]
+        }"#).unwrap();
+        sc.apply_draft_preview(480, 12);
+        match &sc.layers[0].kind {
+            LayerKind::Scene3d { spp, taa_frames, csm_cascades, rt_render_scale, strict, .. } => {
+                assert_eq!(*spp, 1);
+                assert_eq!(*taa_frames, 1);
+                assert_eq!(*csm_cascades, Some(1));
+                assert_eq!(*rt_render_scale, Some(0.5));
+                assert!(!*strict);
+            }
+            _ => panic!("expected scene3d layer"),
+        }
     }
 
     #[test]

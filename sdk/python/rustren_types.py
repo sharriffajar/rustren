@@ -315,6 +315,8 @@ class Scene3dLayer(TypedDict, total=False):
     engine: Literal["fast", "realtime", "path"]
     spp: int
     taa_frames: int
+    csm_cascades: int
+    rt_render_scale: float
     tonemap: str
     exposure_ev: float
     env: str

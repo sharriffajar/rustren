@@ -1503,6 +1503,8 @@ pub(super) fn render_scene3d_layer(
             engine,
             spp,
             taa_frames,
+            csm_cascades,
+            rt_render_scale,
             tonemap,
             exposure_ev,
             env,
@@ -1578,6 +1580,8 @@ pub(super) fn render_scene3d_layer(
                 engine: engine_kind,
                 spp: *spp,
                 taa_frames: *taa_frames,
+                csm_cascades: *csm_cascades,
+                rt_render_scale: *rt_render_scale,
                 tonemap: tone,
                 exposure_ev: *exposure_ev,
                 env: jolteon_ir::EnvConfig {

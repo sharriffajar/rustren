@@ -649,6 +649,10 @@ pub enum LayerKind {
         spp: u32,
         #[serde(default = "default_scene3d_taa_frames")]
         taa_frames: u32,
+        #[serde(default)]
+        csm_cascades: Option<u32>,
+        #[serde(default)]
+        rt_render_scale: Option<f32>,
         #[serde(default = "default_scene3d_tonemap")]
         tonemap: String,
         #[serde(default)]

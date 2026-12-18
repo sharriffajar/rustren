@@ -29,6 +29,8 @@ pub struct Scene3dOptions {
     pub engine: RenderEngineKind,
     pub spp: u32,
     pub taa_frames: u32,
+    pub csm_cascades: Option<u32>,
+    pub rt_render_scale: Option<f32>,
     pub tonemap: ToneMapper,
     pub exposure_ev: f32,
     pub env: EnvConfig,
@@ -67,6 +69,8 @@ impl Default for Scene3dOptions {
             engine: RenderEngineKind::Fast,
             spp: 16,
             taa_frames: 1,
+            csm_cascades: None,
+            rt_render_scale: None,
             tonemap: ToneMapper::Agx,
             exposure_ev: 0.0,
             env: EnvConfig {
@@ -224,6 +228,8 @@ impl Scene3dBridge {
             transparent_bg: opts.transparent,
             strict: opts.strict,
             taa_frames: opts.taa_frames.clamp(1, 32),
+            csm_cascades: opts.csm_cascades.unwrap_or(3).clamp(1, 4),
+            rt_render_scale: opts.rt_render_scale.unwrap_or(1.0).clamp(0.5, 1.0),
             seed: opts.seed,
             ..Default::default()
         };
@@ -648,8 +654,8 @@ fn eval_visible(spec: &NodeVisibleSpec, time_sec: f32) -> bool {
         return spec.visible;
     }
     kfs.sort_by(|a, b| a.time.total_cmp(&b.time));
-    if time_sec <= kfs[0].time {
-        return kfs[0].visible;
+    if time_sec < kfs[0].time {
+        return spec.visible;
     }
     for win in kfs.windows(2) {
         let (k0, k1) = (win[0], win[1]);

@@ -518,6 +518,10 @@ export interface Scene3dLayer extends BaseLayer {
   spp?: number;
   /** default: 1; min: 1; max: 32 */
   taa_frames?: number;
+  /** Realtime CSM shadow cascade count (default 3; draft forces 1); min: 1; max: 4 */
+  csm_cascades?: number;
+  /** Realtime internal 3D render scale (default 1.0; draft forces 0.5); min: 0.5; max: 1.0 */
+  rt_render_scale?: number;
   /** default: "agx_punchy" */
   tonemap?: string;
   /** default: 0.0 */

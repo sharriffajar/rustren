@@ -3263,6 +3263,18 @@
           "maximum": 32,
           "default": 1
         },
+        "csm_cascades": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Realtime CSM shadow cascade count (default 3; draft forces 1)."
+        },
+        "rt_render_scale": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1.0,
+          "description": "Realtime internal 3D render scale (default 1.0; draft forces 0.5)."
+        },
         "tonemap": {
           "type": "string",
           "default": "agx_punchy"

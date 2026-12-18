@@ -45,6 +45,8 @@ fn walk_layers(
                 src,
                 transparent,
                 spp,
+                csm_cascades,
+                rt_render_scale,
                 tonemap,
                 exposure_ev,
                 env,
@@ -107,6 +109,8 @@ fn walk_layers(
                     engine: jolteon_ir::RenderEngineKind::Fast,
                     spp: (*spp).clamp(1, 4),
                     taa_frames: 1,
+                    csm_cascades: *csm_cascades,
+                    rt_render_scale: *rt_render_scale,
                     tonemap: tone,
                     exposure_ev: *exposure_ev,
                     env: jolteon_ir::EnvConfig {
