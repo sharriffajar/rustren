@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, anyhow};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, RwLock};
 use tiny_skia::{
@@ -15,9 +15,10 @@ use super::layout::{LayoutBox, apply_anchor, build_pivot_transform_with_skew, re
 use super::lottie;
 use super::svg_draw::render_usvg_group_animated;
 use super::temporal::hash_bytes_fnv1a;
-use crate::animation::eval_property;
+use crate::animation::{eval_property, eval_var_property};
 use crate::assets::AssetStore;
 use crate::scene3d::{Scene3dOptions, cache as scene3d_cache};
+use crate::vector2d::{bridge as vector2d_bridge, cache as vector2d_cache};
 use crate::schema::{AnimProperty, BlendModeSpec, FitSpec, Layer, LayerKind, TrackMatteMode, parse_hex_linear};
 
 /// Rasterized SVG cropped to its tight non-zero alpha bounding box (plus a 1px
@@ -1696,6 +1697,146 @@ pub(super) fn render_scene3d_layer(
                 frame.timings.ibl_setup_ms,
                 frame.timings.render_pixels_ms,
                 composite_ms,
+            );
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
+}
+
+
+pub(super) fn render_vector2d_layer(
+    layer: &Layer,
+    scene_duration: f32,
+    time_sec: f32,
+    assets: &AssetStore,
+    pixmap: &mut Pixmap,
+    layout_override: Option<LayoutBox>,
+    parent_opacity: f32,
+    _parent_transform: Transform,
+) -> Result<()> {
+    match &layer.kind {
+        LayerKind::Vector2d {
+            x,
+            y,
+            width,
+            height,
+            src,
+            script,
+            transparent,
+            strict,
+            vars,
+            opacity,
+            scale,
+            draft,
+        } => {
+            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
+            let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
+                .clamp(0.0, 1.0)
+                * parent_opacity;
+            let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+            let w = *width * s;
+            let h = *height * s;
+            if op <= 0.0 || w <= 0.0 || h <= 0.0 {
+                return Ok(());
+            }
+            let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
+            let x0 = rx as i32;
+            let y0 = ry as i32;
+            let region_w = ((rx + w) as i32 - x0).max(1) as u32;
+            let region_h = ((ry + h) as i32 - y0).max(1) as u32;
+
+            let source = if !script.trim().is_empty() {
+                script.clone()
+            } else if !src.trim().is_empty() {
+                assets
+                    .vector2d_scripts
+                    .get(src)
+                    .cloned()
+                    .ok_or_else(|| anyhow!("Vector2d script asset not preloaded: {src}"))?
+            } else {
+                return Err(anyhow!("Vector2d layer requires either 'src' or 'script'"));
+            };
+
+            let mut env_vars: BTreeMap<String, f64> =
+                vars.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            // Resolve keyframed `vars.<key>` tracks on top of static defaults.
+            for anim in &layer.animations {
+                if anim.property == AnimProperty::Vars
+                    && let Some(key) = &anim.var_key
+                {
+                    let base = env_vars.get(key).copied().unwrap_or(0.0);
+                    let val = eval_var_property(&layer.animations, key, time_sec, base as f32) as f64;
+                    env_vars.insert(key.clone(), val);
+                }
+            }
+            env_vars.insert("t".into(), time_sec as f64);
+            let progress = if scene_duration > 0.0 {
+                (time_sec / scene_duration).clamp(0.0, 1.0) as f64
+            } else {
+                0.0
+            };
+            env_vars.insert("progress".into(), progress);
+
+            let (raster_w, raster_h) = if *draft {
+                (
+                    ((region_w as f32) * 0.5).ceil().max(1.0) as u32,
+                    ((region_h as f32) * 0.5).ceil().max(1.0) as u32,
+                )
+            } else {
+                (region_w, region_h)
+            };
+            let opts = vector2d_bridge::Vector2dOptions {
+                width: raster_w,
+                height: raster_h,
+                transparent: *transparent,
+                strict: *strict,
+                vars: env_vars,
+            };
+            let frame = vector2d_cache::render_cached(&source, &opts).map_err(anyhow::Error::msg)?;
+            if frame.width != raster_w || frame.height != raster_h {
+                return Err(anyhow!(
+                    "Vector2d renderer returned {}x{} for raster {}x{}",
+                    frame.width,
+                    frame.height,
+                    raster_w,
+                    raster_h
+                ));
+            }
+            let mut rgba = if raster_w != region_w || raster_h != region_h {
+                vector2d_bridge::upscale_rgba_bilinear(
+                    &frame.rgba8,
+                    raster_w,
+                    raster_h,
+                    region_w,
+                    region_h,
+                )
+            } else {
+                frame.rgba8.clone()
+            };
+            for px in rgba.chunks_exact_mut(4) {
+                let a = px[3] as u32;
+                px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
+                px[1] = ((px[1] as u32 * a + 127) / 255) as u8;
+                px[2] = ((px[2] as u32 * a + 127) / 255) as u8;
+            }
+            let Some(size) = IntSize::from_wh(region_w, region_h) else {
+                return Ok(());
+            };
+            let Some(source_pm) = Pixmap::from_vec(rgba, size) else {
+                return Ok(());
+            };
+            let paint = PixmapPaint {
+                opacity: op,
+                ..Default::default()
+            };
+            pixmap.draw_pixmap(
+                x0,
+                y0,
+                source_pm.as_ref(),
+                &paint,
+                Transform::identity(),
+                None,
             );
             Ok(())
         }

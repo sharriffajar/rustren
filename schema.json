@@ -558,9 +558,10 @@
             "camera_dist",
             "camera_target_x",
             "camera_target_y",
-            "camera_target_z"
+            "camera_target_z",
+            "vars"
           ],
-          "description": "Animatable layer property."
+          "description": "Animatable layer property. Use 'vars.<key>' for vector2d numeric variables."
         },
         "expr": {
           "type": "string",
@@ -693,6 +694,9 @@
         },
         {
           "$ref": "#/$defs/Scene3dLayer"
+        },
+        {
+          "$ref": "#/$defs/Vector2dLayer"
         },
         {
           "$ref": "#/$defs/IncludeLayer"
@@ -4012,6 +4016,290 @@
           "items": {
             "$ref": "#/$defs/NodeEmissiveKeyframe"
           }
+        }
+      }
+    },
+    "Vector2dLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "width",
+        "height"
+      ],
+      "description": "native Clipen 2D vector layer (Clipen-Pipe DSL rasterized to transparent RGBA)",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "const": "vector2d"
+        },
+        "position": {
+          "enum": [
+            "relative",
+            "absolute"
+          ],
+          "default": "relative"
+        },
+        "parent": {
+          "type": "string",
+          "description": "Optional name of another root layer in the same space whose transform this layer inherits."
+        },
+        "start_sec": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "end_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "duration_secs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "overlap_secs": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "flex_grow": {
+          "type": "number"
+        },
+        "margin": {
+          "type": "number"
+        },
+        "margin_top": {
+          "type": "number"
+        },
+        "margin_right": {
+          "type": "number"
+        },
+        "margin_bottom": {
+          "type": "number"
+        },
+        "margin_left": {
+          "type": "number"
+        },
+        "blend_mode": {
+          "$ref": "#/$defs/BlendMode"
+        },
+        "blur": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "motion_blur": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "shadow": {
+          "$ref": "#/$defs/Shadow"
+        },
+        "anchor": {
+          "enum": [
+            "top_left",
+            "top_center",
+            "top_right",
+            "center_left",
+            "center",
+            "center_right",
+            "bottom_left",
+            "bottom_center",
+            "bottom_right"
+          ],
+          "default": "top_left"
+        },
+        "scale_x": {
+          "type": "number",
+          "default": 1.0,
+          "description": "Horizontal scale multiplier composed with scale"
+        },
+        "scale_y": {
+          "type": "number",
+          "default": 1.0,
+          "description": "Vertical scale multiplier composed with scale"
+        },
+        "pivot_x": {
+          "type": "number",
+          "default": 0.5,
+          "description": "Normalized horizontal transform pivot (0 = left, 1 = right)"
+        },
+        "pivot_y": {
+          "type": "number",
+          "default": 0.5,
+          "description": "Normalized vertical transform pivot (0 = top, 1 = bottom)"
+        },
+        "skew_x": {
+          "type": "number",
+          "default": 0.0
+        },
+        "skew_y": {
+          "type": "number",
+          "default": 0.0
+        },
+        "rotate_x": {
+          "type": "number",
+          "default": 0.0
+        },
+        "rotate_y": {
+          "type": "number",
+          "default": 0.0
+        },
+        "perspective": {
+          "type": "number",
+          "default": 800.0,
+          "description": "Focal distance (px) for 2.5D ray-plane homography"
+        },
+        "backface_visible": {
+          "type": "boolean",
+          "default": true,
+          "description": "Cull the layer when it faces away from the camera"
+        },
+        "z_index": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Painter's depth sort order within root or parent container"
+        },
+        "z": {
+          "type": "number",
+          "description": "Alias of z_index"
+        },
+        "grain": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.0,
+          "description": "Deterministic film grain intensity (0.0 - 1.0)"
+        },
+        "grain_mode": {
+          "type": "string",
+          "enum": [
+            "fine",
+            "film"
+          ],
+          "default": "film"
+        },
+        "vignette": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.0,
+          "description": "Radial edge darkening (0.0 - 1.0)"
+        },
+        "halftone": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0,
+          "description": "45-degree halftone dot screen intensity"
+        },
+        "wave_warp": {
+          "$ref": "#/$defs/WaveWarp"
+        },
+        "track_matte": {
+          "enum": [
+            "none",
+            "alpha",
+            "alpha_inverted",
+            "luma",
+            "luma_inverted"
+          ],
+          "default": "none"
+        },
+        "matte_layer": {
+          "$ref": "#/$defs/Layer"
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "screen",
+            "world"
+          ],
+          "default": "screen"
+        },
+        "depth_slot": {
+          "type": "string",
+          "enum": [
+            "backdrop",
+            "far",
+            "mid",
+            "subject",
+            "foreground"
+          ]
+        },
+        "depth_z": {
+          "type": "number"
+        },
+        "uv_warp": {
+          "type": "object",
+          "description": "Rigidity-masked procedural UV warp (v1.2)"
+        },
+        "relight": {
+          "type": "object",
+          "description": "Half-res 2D normal & emission relighting (v1.2)"
+        },
+        "echo": {
+          "$ref": "#/$defs/Echo"
+        },
+        "animations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Animation"
+          }
+        },
+        "x": {
+          "type": "number",
+          "default": 0.0
+        },
+        "y": {
+          "type": "number",
+          "default": 0.0
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0
+        },
+        "src": {
+          "type": "string",
+          "description": "Local .clipen Clipen-Pipe source file (optional when script is set)"
+        },
+        "script": {
+          "type": "string",
+          "description": "Inline Clipen-Pipe DSL source (optional when src is set)"
+        },
+        "transparent": {
+          "type": "boolean",
+          "default": true,
+          "description": "Transparent RGBA output (forces Clipen artboard background to none)"
+        },
+        "strict": {
+          "type": "boolean",
+          "default": false,
+          "description": "Clipen strict lint evaluation"
+        },
+        "vars": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "default": {},
+          "description": "Numeric variables injected into Clipen evaluator env.vars; t (seconds) and progress (0..1) are injected automatically; animate with property vars.<key>"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1.0
+        },
+        "scale": {
+          "type": "number",
+          "default": 1.0
         }
       }
     }

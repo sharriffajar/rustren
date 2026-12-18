@@ -380,6 +380,8 @@ pub struct AssetStore {
     pub captions: HashMap<String, Vec<crate::schema::CaptionCue>>,
     /// Resolved local paths for `scene3d` (Jolteon) layers keyed by layer `src`.
     pub scene3d_paths: HashMap<String, PathBuf>,
+    /// Preloaded Clipen-Pipe source files for `vector2d` layers keyed by layer `src`.
+    pub vector2d_scripts: HashMap<String, String>,
 }
 
 impl Drop for AssetStore {
@@ -655,6 +657,7 @@ impl AssetStore {
         }
 
         let scene3d_paths = collect_scene3d_paths(&scene.layers, cache_dir, base_dir)?;
+        let vector2d_scripts = collect_vector2d_scripts(&scene.layers, cache_dir, base_dir)?;
 
         Ok(Self {
             fonts,
@@ -665,6 +668,7 @@ impl AssetStore {
             audio_paths,
             captions,
             scene3d_paths,
+            vector2d_scripts,
         })
     }
 
@@ -674,6 +678,40 @@ impl AssetStore {
     pub fn load_for_scene(scene: &Scene, cache_dir: &Path) -> Result<Self> {
         Self::load_for_scene_with_base(scene, cache_dir, None)
     }
+}
+
+fn collect_vector2d_scripts(
+    layers: &[Layer],
+    cache_dir: &Path,
+    base_dir: Option<&Path>,
+) -> Result<HashMap<String, String>> {
+    fn walk(
+        layers: &[Layer],
+        cache_dir: &Path,
+        base_dir: Option<&Path>,
+        out: &mut HashMap<String, String>,
+    ) -> Result<()> {
+        for layer in layers {
+            match &layer.kind {
+                LayerKind::Vector2d { src, .. } if !src.trim().is_empty() => {
+                    if !out.contains_key(src) {
+                        let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
+                        let source = fs::read_to_string(&path)
+                            .with_context(|| format!("Failed to read vector2d Clipen script: {}", path.display()))?;
+                        out.insert(src.clone(), source);
+                    }
+                }
+                LayerKind::Container { children, .. } => {
+                    walk(children, cache_dir, base_dir, out)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    let mut out = HashMap::new();
+    walk(layers, cache_dir, base_dir, &mut out)?;
+    Ok(out)
 }
 
 fn collect_scene3d_paths(

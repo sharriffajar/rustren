@@ -252,7 +252,7 @@ pub(super) fn build_taffy_child_node(
                 | LayerKind::Caption { x, y, .. }
                 | LayerKind::Svg { x, y, .. }
                 | LayerKind::Container { x, y, .. } => (*x, *y),
-                LayerKind::Scene3d { x, y, .. } => (*x, *y),
+                LayerKind::Scene3d { x, y, .. } | LayerKind::Vector2d { x, y, .. } => (*x, *y),
             };
             (
                 Position::Absolute,
@@ -351,7 +351,8 @@ pub(super) fn build_taffy_child_node(
             width.map(Dimension::Length).unwrap_or(Dimension::Auto),
             height.map(Dimension::Length).unwrap_or(Dimension::Auto),
         ),
-        LayerKind::Scene3d { width, height, .. } => {
+        LayerKind::Scene3d { width, height, .. }
+        | LayerKind::Vector2d { width, height, .. } => {
             (Dimension::Length(*width), Dimension::Length(*height))
         }
         LayerKind::Text {

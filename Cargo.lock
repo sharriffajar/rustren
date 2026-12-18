@@ -395,6 +395,65 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "clipen-dsl"
+version = "0.6.0"
+dependencies = [
+ "clipen-export",
+ "clipen-geom",
+ "clipen-render",
+ "clipen-scene",
+ "clipen-text",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-export"
+version = "0.6.0"
+dependencies = [
+ "clipen-geom",
+ "clipen-render",
+ "clipen-scene",
+ "clipen-text",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-geom"
+version = "0.6.0"
+
+[[package]]
+name = "clipen-render"
+version = "0.6.0"
+dependencies = [
+ "clipen-geom",
+ "clipen-scene",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-scene"
+version = "0.6.0"
+dependencies = [
+ "clipen-geom",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-text"
+version = "0.6.0"
+dependencies = [
+ "clipen-geom",
+ "clipen-topo",
+]
+
+[[package]]
+name = "clipen-topo"
+version = "0.6.0"
+dependencies = [
+ "clipen-geom",
+]
+
+[[package]]
 name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1949,6 +2008,9 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "clipen-dsl",
+ "clipen-render",
+ "clipen-scene",
  "cosmic-text",
  "evalexpr",
  "fast_image_resize",

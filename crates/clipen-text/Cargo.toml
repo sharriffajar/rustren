@@ -1,0 +1,11 @@
+[package]
+name = "clipen-text"
+version = "0.6.0"
+edition = "2021"
+rust-version = "1.81"
+license = "MIT OR Apache-2.0"
+description = "Built-in geometric/mono vector font, text-on-path, and pure-Rust TTF outline extraction"
+
+[dependencies]
+clipen-geom = { path = "../clipen-geom" }
+clipen-topo = { path = "../clipen-topo" }

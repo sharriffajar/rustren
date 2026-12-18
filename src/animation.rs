@@ -394,7 +394,29 @@ pub fn eval_property(
     time_sec: f32,
     default: f32,
 ) -> f32 {
-    let mut matched: Vec<&Animation> = animations.iter().filter(|a| a.property == prop).collect();
+    let matched: Vec<&Animation> = animations.iter().filter(|a| a.property == prop).collect();
+    eval_property_matched(matched, time_sec, default)
+}
+
+/// Evaluate an animation keyed to a specific `vars.<key>` track.
+pub fn eval_var_property(
+    animations: &[Animation],
+    key: &str,
+    time_sec: f32,
+    default: f32,
+) -> f32 {
+    let matched: Vec<&Animation> = animations
+        .iter()
+        .filter(|a| a.property == AnimProperty::Vars && a.var_key.as_deref() == Some(key))
+        .collect();
+    eval_property_matched(matched, time_sec, default)
+}
+
+fn eval_property_matched(
+    mut matched: Vec<&Animation>,
+    time_sec: f32,
+    default: f32,
+) -> f32 {
     if matched.is_empty() {
         return default;
     }
@@ -592,6 +614,7 @@ mod tests {
     fn test_eval_linear_and_clamping() {
         let anims = vec![Animation {
             property: AnimProperty::X,
+            var_key: None,
             expr: None,
             from: 100.0.into(),
             to: 200.0.into(),
@@ -634,6 +657,7 @@ mod tests {
     fn test_repeat_and_yoyo() {
         let anims = vec![Animation {
             property: AnimProperty::Scale,
+            var_key: None,
             expr: None,
             from: 0.5.into(),
             to: 1.5.into(),
@@ -655,6 +679,7 @@ mod tests {
     fn test_color_interpolation_and_cubic_bezier() {
         let anims = vec![Animation {
             property: AnimProperty::Color,
+            var_key: None,
             expr: None,
             from: AnimValue::Color("#ff0000".to_string()),
             to: AnimValue::Color("#0000ff".to_string()),
@@ -676,5 +701,17 @@ mod tests {
         assert!((b0 - 0.0).abs() < 1e-4);
         assert!((b1 - 1.0).abs() < 1e-4);
         assert!((b_mid - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_vars_property_deserializes_and_evaluates() {
+        let anims: Vec<Animation> = serde_json::from_str(
+            r#"[{"property":"vars.spin","from":0,"to":360,"start_sec":0,"end_sec":2}]"#,
+        )
+        .unwrap();
+        assert_eq!(anims[0].property, AnimProperty::Vars);
+        assert_eq!(anims[0].var_key.as_deref(), Some("spin"));
+        assert!((eval_var_property(&anims, "spin", 1.0, 0.0) - 180.0).abs() < 1e-3);
+        assert_eq!(eval_var_property(&anims, "other", 1.0, 7.0), 7.0);
     }
 }

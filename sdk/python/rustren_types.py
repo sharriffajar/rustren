@@ -18,7 +18,7 @@ FitMode = Literal["fill", "cover", "contain"]
 
 Easing = Literal["linear", "ease_in", "ease_out", "ease_in_out", "ease_in_quad", "ease_out_quad", "ease_in_out_quad", "ease_in_expo", "ease_out_expo", "ease_in_out_expo", "ease_in_back", "ease_out_back", "ease_in_out_back", "ease_out_bounce", "cubic_bezier", "spring"]
 
-AnimProperty = Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume", "camera_az", "camera_el", "camera_fov", "camera_dist", "camera_target_x", "camera_target_y", "camera_target_z"]
+AnimProperty = Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume", "camera_az", "camera_el", "camera_fov", "camera_dist", "camera_target_x", "camera_target_y", "camera_target_z", "vars"]
 
 TextAnimatorMode = Literal["char", "word"]
 
@@ -131,7 +131,7 @@ class WaveWarp(TypedDict, total=False):
 Animation = TypedDict(
     "Animation",
     {
-        "property": Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume", "camera_az", "camera_el", "camera_fov", "camera_dist", "camera_target_x", "camera_target_y", "camera_target_z"],
+        "property": Literal["x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x", "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "perspective", "z", "rotate_z", "z_index", "cx", "cy", "r", "radius", "color", "background", "border_color", "path_progress", "progress", "stroke_dashoffset", "volume", "camera_az", "camera_el", "camera_fov", "camera_dist", "camera_target_x", "camera_target_y", "camera_target_z", "vars"],
         "expr": str,
         "from": Union[float, str],
         "to": Union[float, str],
@@ -361,6 +361,17 @@ class CaptionLayer(TypedDict, total=False):
     outline: dict[str, Any]
     max_width: float
 
+class Vector2dLayer(TypedDict, total=False):
+    """Vector2dLayer. Required: width, height."""
+    type: Literal["vector2d"]
+    width: float
+    height: float
+    src: str
+    script: str
+    transparent: bool
+    strict: bool
+    vars: dict[str, str]
+
 class IncludeLayer(TypedDict, total=False):
     """Reusable component. Required: src."""
     type: Literal["include"]
@@ -369,7 +380,7 @@ class IncludeLayer(TypedDict, total=False):
     variables: dict[str, str]
     animations: list[Animation]
 
-Layer = Union[ContainerLayer, RectLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, LottieLayer, Scene3dLayer, CaptionLayer, IncludeLayer]
+Layer = Union[ContainerLayer, RectLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, LottieLayer, Scene3dLayer, CaptionLayer, Vector2dLayer, IncludeLayer]
 
 class Canvas(TypedDict, total=False):
     """Required: width, height, fps, duration_secs."""

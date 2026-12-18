@@ -59,6 +59,7 @@ pub struct ElementCapabilities {
     pub lottie: bool,
     pub caption: bool,
     pub scene3d: bool,
+    pub vector2d: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -145,6 +146,7 @@ impl CapabilityRegistry {
                     lottie: true,
                     caption: true,
                     scene3d: true,
+                    vector2d: true,
                 },
                 styles: StyleCapabilities {
                     solid_color: true,
@@ -192,6 +194,7 @@ impl CapabilityRegistry {
                         "path_progress",
                         "progress",
                         "stroke_dashoffset",
+                        "vars",
                     ],
                     easings: &[
                         "linear",

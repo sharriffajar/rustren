@@ -438,7 +438,8 @@ fn inline_svg_missing_viewbox(src: &str) -> bool {
 fn static_layer_bounds(layer: &Layer) -> Option<(f32, f32, f32, f32)> {
     match &layer.kind {
         LayerKind::Rect { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
-        LayerKind::Scene3d { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
+        LayerKind::Scene3d { x, y, width, height, .. }
+        | LayerKind::Vector2d { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
         LayerKind::Svg { x, y, width: Some(w), height: Some(h), .. }
         | LayerKind::Image { x, y, width: Some(w), height: Some(h), .. }
         | LayerKind::Video { x, y, width: Some(w), height: Some(h), .. }

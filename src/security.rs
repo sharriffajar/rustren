@@ -423,6 +423,14 @@ fn validate_layers_assets(
                 }
                 validate_asset_ref(src, allow_local_paths, true)?;
             }
+            LayerKind::Vector2d { src, script, .. } => {
+                if !src.trim().is_empty() {
+                    validate_asset_ref(src, allow_local_paths, false)?;
+                }
+                if !script.trim().is_empty() && script.len() > MAX_INLINE_SVG_BYTES * 16 {
+                    bail!("Inline vector2d script size exceeds maximum allowed");
+                }
+            }
             LayerKind::Container { children, .. } => {
                 validate_layers_assets(children, allow_local_paths, depth + 1, layer_count)?;
             }

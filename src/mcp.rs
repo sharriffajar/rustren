@@ -33,6 +33,7 @@ const LAYER_TYPES: &[&str] = &[
     "caption",
     "container",
     "scene3d",
+    "vector2d",
 ];
 
 const FFMPEG_PRESETS: &[&str] = &[
@@ -168,6 +169,17 @@ fn hash_layer_assets(
             LayerKind::Scene3d { src, .. } => {
                 "scene3d".hash(hasher);
                 hash_asset_path_meta(hasher, base_dir, src);
+            }
+            LayerKind::Vector2d { src, script, vars, transparent, strict, .. } => {
+                "vector2d".hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+                script.hash(hasher);
+                transparent.hash(hasher);
+                strict.hash(hasher);
+                for (k, v) in vars {
+                    k.hash(hasher);
+                    v.to_bits().hash(hasher);
+                }
             }
             LayerKind::Caption { src: Some(src), .. } => {
                 "cap".hash(hasher);

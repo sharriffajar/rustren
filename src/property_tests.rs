@@ -187,6 +187,7 @@ fn empty_assets() -> AssetStore {
         audio_paths: Vec::new(),
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
+        vector2d_scripts: std::collections::HashMap::new(),
     }
 }
 
@@ -230,6 +231,7 @@ fn mk_anim(
 ) -> Animation {
     Animation {
         property,
+        var_key: None,
         expr: None,
         from: AnimValue::Number(from),
         to: AnimValue::Number(to),
@@ -1095,6 +1097,7 @@ fn prop_animation_eval_property_clamping_repeat_yoyo() {
         let v2 = rng.range_f32(-100.0, 100.0);
         let kf_anim = Animation {
             property: AnimProperty::Scale,
+            var_key: None,
             expr: None,
             from: AnimValue::Number(0.0),
             to: AnimValue::Number(0.0),
@@ -1275,6 +1278,7 @@ fn prop_math_expression_and_hex_color_parsing() {
         let c_to = if rng.next_bool() { rng.hex3() } else { rng.hex6() };
         let col_anim = Animation {
             property: AnimProperty::Color,
+            var_key: None,
             expr: None,
             from: AnimValue::Color(c_from),
             to: AnimValue::Color(c_to),

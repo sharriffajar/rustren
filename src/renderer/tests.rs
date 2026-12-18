@@ -62,6 +62,7 @@ fn test_render_frame_with_container_and_absolute() {
         audio_paths: vec![],
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
+        vector2d_scripts: std::collections::HashMap::new(),
     };
     let frame = render_frame(&scene, &assets, 0).unwrap();
     assert_eq!(frame.len(), 320 * 240 * 4);
@@ -95,6 +96,7 @@ fn test_track_matte_alpha_and_inverted() {
         audio_paths: vec![],
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
+        vector2d_scripts: std::collections::HashMap::new(),
     };
     let frame = render_frame(&scene, &assets, 0).unwrap();
     // Pixel at (10, 10) is outside matte -> should be black (0, 0, 0)
@@ -142,6 +144,7 @@ fn test_track_matte_inside_25d_container() {
         audio_paths: vec![],
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
+        vector2d_scripts: std::collections::HashMap::new(),
     };
     let frame = render_frame(&scene, &assets, 0).unwrap();
     let green_pixels = frame
@@ -182,6 +185,7 @@ fn test_echo_smear_renders_trail() {
         audio_paths: vec![],
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
+        vector2d_scripts: std::collections::HashMap::new(),
     };
     // At frame 15 (t = 0.5s), main rect is at x = 75..95, echo 1 (t=0.4s) is at x = 60..80
     let frame = render_frame(&scene, &assets, 15).unwrap();
@@ -372,6 +376,7 @@ fn test_assets() -> AssetStore {
         audio_paths: vec![],
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
+        vector2d_scripts: std::collections::HashMap::new(),
     }
 }
 

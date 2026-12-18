@@ -75,7 +75,8 @@ export type AnimProperty =
   | "camera_dist"
   | "camera_target_x"
   | "camera_target_y"
-  | "camera_target_z";
+  | "camera_target_z"
+  | "vars";
 
 export type Anchor =
   | "top_left"
@@ -237,8 +238,8 @@ export interface WaveWarp {
 }
 
 export interface Animation {
-  /** Animatable layer property */
-  property: "x" | "y" | "width" | "height" | "opacity" | "scale" | "scale_x" | "scale_y" | "focal_x" | "focal_y" | "rotation" | "skew_x" | "skew_y" | "rotate_x" | "rotate_y" | "perspective" | "z" | "rotate_z" | "z_index" | "cx" | "cy" | "r" | "radius" | "color" | "background" | "border_color" | "path_progress" | "progress" | "stroke_dashoffset" | "volume" | "camera_az" | "camera_el" | "camera_fov" | "camera_dist" | "camera_target_x" | "camera_target_y" | "camera_target_z";
+  /** Animatable layer property. Use 'vars.<key>' for vector2d numeric variables */
+  property: "x" | "y" | "width" | "height" | "opacity" | "scale" | "scale_x" | "scale_y" | "focal_x" | "focal_y" | "rotation" | "skew_x" | "skew_y" | "rotate_x" | "rotate_y" | "perspective" | "z" | "rotate_z" | "z_index" | "cx" | "cy" | "r" | "radius" | "color" | "background" | "border_color" | "path_progress" | "progress" | "stroke_dashoffset" | "volume" | "camera_az" | "camera_el" | "camera_fov" | "camera_dist" | "camera_target_x" | "camera_target_y" | "camera_target_z" | "vars";
   /** Mathematical expression evaluated per frame (e.g. 'sin(t*2.0)*50 + val') */
   expr?: string;
   from?: number | HexColor;
@@ -602,6 +603,24 @@ export interface CaptionLayer extends BaseLayer {
   max_width?: number;
 }
 
+export interface Vector2dLayer extends BaseLayer {
+  type: "vector2d";
+  /** min: 0 */
+  width: number;
+  /** min: 0 */
+  height: number;
+  /** Local .clipen Clipen-Pipe source file (optional when script is set) */
+  src?: string;
+  /** Inline Clipen-Pipe DSL source (optional when src is set) */
+  script?: string;
+  /** Transparent RGBA output (forces Clipen artboard background to none); default: true */
+  transparent?: boolean;
+  /** Clipen strict lint evaluation; default: false */
+  strict?: boolean;
+  /** Numeric variables injected into Clipen evaluator env.vars; t (seconds) and progress (0..1) are injected automatically; animate with property vars.<key>; default: {} */
+  vars?: Record<string, unknown>;
+}
+
 export interface IncludeLayer {
   type: "include";
   src: string;
@@ -620,6 +639,7 @@ export type Layer =
   | LottieLayer
   | Scene3dLayer
   | CaptionLayer
+  | Vector2dLayer
   | IncludeLayer;
 
 // Canvas and top-level scene fields.

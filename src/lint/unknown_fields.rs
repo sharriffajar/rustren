@@ -106,6 +106,7 @@ pub(crate) const LAYER_KIND_FIELDS: &[(&str, &[&str])] = &[
     ("lottie", &["x", "y", "width", "height", "src", "loop_animation", "speed", "progress", "color_overrides", "opacity", "rotation", "scale"]),
     ("caption", &["x", "y", "src", "cues", "preset", "font_size", "line_height", "font_family", "font_weight", "text_align", "color", "highlight_color", "background", "padding", "radius", "outline", "max_width", "opacity", "scale"]),
     ("scene3d", &["x", "y", "width", "height", "src", "opacity", "scale", "transparent", "engine", "spp", "taa_frames", "csm_cascades", "rt_render_scale", "tonemap", "exposure_ev", "env", "camera_az", "camera_el", "camera_fill", "camera_fov", "camera_dist", "camera_target", "frame_scene", "strict", "studio_cyclorama", "studio_preset", "cyclorama_color", "cyclorama_roughness", "cyclorama_metallic", "key_intensity", "rim_intensity", "key_color", "rim_color", "node_transforms", "node_visible", "visible", "node_emissive", "emissive"]),
+    ("vector2d", &["x", "y", "width", "height", "src", "script", "transparent", "strict", "vars", "opacity", "scale"]),
     ("include", &["src", "vars", "variables"]),
     ("container", &["x", "y", "width", "height", "layout", "background", "gradient", "border_color", "border_width", "radius", "opacity", "scale", "rotation", "clip", "clip_feather", "cascade_opacity", "timeline", "stagger_secs", "children"]),
 ];

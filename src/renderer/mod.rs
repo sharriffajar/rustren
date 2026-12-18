@@ -66,6 +66,7 @@ use crate::schema::{
 pub fn clear_extra_render_caches() {
     media::clear_svg_raster_cache();
     crate::scene3d::clear_cache();
+    crate::vector2d::cache::clear_cache();
 }
 
 /// Fast SIMD-accelerated BT.601 planar YUV420p conversion (bit-identical to
@@ -1555,7 +1556,7 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
         LayerKind::Text { x, y, scale, .. } | LayerKind::Caption { x, y, scale, .. } => {
             (*x, *y, 0.0, *scale)
         }
-        LayerKind::Scene3d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
+        LayerKind::Scene3d { x, y, scale, .. } | LayerKind::Vector2d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
     };
     let (tx, ty) = (
         eval_property(&layer.animations, AnimProperty::X, time_sec, bx),
@@ -1924,6 +1925,16 @@ fn render_layer_inner(
             parent_opacity,
             parent_transform,
         ),
+        LayerKind::Vector2d { .. } => media::render_vector2d_layer(
+            layer,
+            scene_duration,
+            time_sec,
+            assets,
+            pixmap,
+            layout_override,
+            parent_opacity,
+            parent_transform,
+        ),
     }
 }
 
@@ -2005,6 +2016,7 @@ mod perf_unit_tests {
             audio_paths: Vec::new(),
             captions: std::collections::HashMap::new(),
             scene3d_paths: std::collections::HashMap::new(),
+        vector2d_scripts: std::collections::HashMap::new(),
         };
         assets.videos.insert(
             "bg.mp4".to_string(),
@@ -2117,6 +2129,7 @@ mod perf_unit_tests {
             audio_paths: Vec::new(),
             captions: std::collections::HashMap::new(),
             scene3d_paths: std::collections::HashMap::new(),
+        vector2d_scripts: std::collections::HashMap::new(),
         };
         assets.videos.insert(
             "bg.mp4".to_string(),

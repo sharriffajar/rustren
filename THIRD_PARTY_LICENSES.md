@@ -24,3 +24,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Clipen (`crates/clipen-geom`, `crates/clipen-topo`, `crates/clipen-scene`, `crates/clipen-text`, `crates/clipen-export`, `crates/clipen-dsl`, `crates/clipen-render`)
+
+Licensed under MIT OR Apache-2.0.
+
+Copyright (c) 2026 Clipen contributors
+Source: https://github.com/wrong-nebula/clipen
+
+MIT License text is in `crates/LICENSE-MIT`; Apache License 2.0 text is in `crates/LICENSE-APACHE`.

@@ -137,6 +137,7 @@ fn check_layer_assets(
             LayerKind::Lottie { src, .. } => Some((src.as_str(), "lottie")),
             LayerKind::Caption { src: Some(src), .. } => Some((src.as_str(), "caption")),
             LayerKind::Scene3d { src, .. } => Some((src.as_str(), "3D scene")),
+            LayerKind::Vector2d { src, .. } if !src.trim().is_empty() => Some((src.as_str(), "2D vector")),
             LayerKind::Container { children, .. } => {
                 check_layer_assets(children, &format!("{path}.children"), base_dir, out);
                 None

@@ -22,7 +22,7 @@ exclude = [
 
 [workspace]
 members = ["."]
-exclude = ["crates/jolteon-ir", "crates/jolteon-bvh", "crates/jolteon-cpu"]
+exclude = ["crates/jolteon-ir", "crates/jolteon-bvh", "crates/jolteon-cpu", "crates/clipen-geom", "crates/clipen-topo", "crates/clipen-scene", "crates/clipen-text", "crates/clipen-export", "crates/clipen-dsl", "crates/clipen-render"]
 resolver = "2"
 
 [features]
@@ -54,6 +54,9 @@ serde_path_to_error = "0.1.20"
 jolteon-ir = { path = "crates/jolteon-ir" }
 jolteon-bvh = { path = "crates/jolteon-bvh" }
 jolteon-cpu = { path = "crates/jolteon-cpu" }
+clipen-scene = { path = "crates/clipen-scene" }
+clipen-dsl = { path = "crates/clipen-dsl" }
+clipen-render = { path = "crates/clipen-render" }
 
 [profile.dev.package."*"]
 opt-level = 3

@@ -53,6 +53,9 @@ impl Scene {
 
 fn apply_draft_scene3d(layer: &mut Layer) {
     match &mut layer.kind {
+        LayerKind::Vector2d { draft, .. } => {
+            *draft = true;
+        }
         LayerKind::Scene3d {
             spp,
             taa_frames,
@@ -238,7 +241,8 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
             }
             for child in children { scale_layer_spatial(child, s); }
         }
-        LayerKind::Scene3d { x, y, width, height, .. } => {
+        LayerKind::Scene3d { x, y, width, height, .. }
+        | LayerKind::Vector2d { x, y, width, height, .. } => {
             for v in [x, y, width, height] { *v *= s; }
         }
     }
@@ -274,6 +278,26 @@ mod draft_preview_tests {
                 assert!(!*strict);
             }
             _ => panic!("expected scene3d layer"),
+        }
+    }
+
+    #[test]
+    fn test_apply_draft_preview_marks_vector2d_half_raster_draft() {
+        let mut sc: Scene = serde_json::from_str(r##"{
+            "canvas": { "width": 1920, "height": 1080, "fps": 24, "duration_secs": 1.0 },
+            "layers": [{
+                "type": "vector2d", "x": 100, "y": 50, "width": 800, "height": 400,
+                "script": "artboard(w=800,h=400); r = rect(100,50,at=(10,10)) | fill('#fff');"
+            }]
+        }"##).unwrap();
+        sc.apply_draft_preview(480, 12);
+        match &sc.layers[0].kind {
+            LayerKind::Vector2d { x, y, width, height, draft, .. } => {
+                assert!(*draft);
+                assert!(*width < 400.0 && *height < 200.0 && *x > 0.0 && *y > 0.0);
+                assert!((*width / 800.0 - *height / 400.0).abs() < 1e-4);
+            }
+            _ => panic!("expected vector2d layer"),
         }
     }
 
