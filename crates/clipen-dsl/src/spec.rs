@@ -3,7 +3,9 @@
 /// Compact agent-first language reference emitted by `clipen spec`.
 pub const SPEC_TEXT: &str = r##"# Clipen-Pipe v0.6 (NURBS/Conics × Vector Design × CNC Drafting × .ai/.svg/PNG Trace)
 Default coords: Illustrator/SVG (Y-down, top-left). Use coords("cad") for Y-up, origin("center") for centered.
-Syntax: name = stage(args) | op(args) | ...   (math: + - * / sqrt sin cos tan abs min max pi tau deg rad)
+Syntax: name = stage(args) | op(args) | ...   or   name = scalar/list expression (e.g. h0 = 4 + grow * 48)
+Math: + - * / sqrt sin cos tan abs floor ceil round pow clamp min max pi tau deg rad
+Helpers: names starting with `_` (e.g. `_mask = rect(...)`) are local and NOT emitted; use `clip(_mask)` for mask helpers without a stray shape.
 
 ## Directives
 artboard(["name",] w=800, h=600, at=(0,0), units="px"|"mm"|"pt"|"in", bleed=0, bg="#ffffff"|"none")  // repeat for multi-artboard
@@ -21,8 +23,8 @@ arc(center=, r= | rx=, ry=, start=, end= | sweep= | length=, rot=0)
 arc_3pt(p1, p2, p3, style="start_on_end"|"start_end_on")  arc_cont(start, tan, end)
 ellipse(rx, ry, rot=0, at=)                 ellipse_corners(p0, p1)  gear(teeth, module=2, pressure=20, at=)
 slot(p0, p1, w=10)                          tangent_line(c1, r1, c2, r2, side="left"|"right"|"cross_left"|"cross_right")
-text("TXT", size=24, at=, tracking=0, align="left"|"center"|"right", outlines=false, weight=1)
-text_box("LONG TXT", w=160, size=14, leading=1.35, tracking=0, align=, outlines=true, at=)
+text("TXT", size=24, at=, tracking=0, align="left"|"center"|"right", outlines=true, weight=1.3)
+text_box("LONG TXT", w=160, size=14, leading=1.35, tracking=0, align=, outlines=true, weight=1.3, at=)
 text_on_path("TXT", curve, size=18, tracking=0, outlines=false, rigid=true)
 dim_linear(p0, p1, offset=-14, arrow=3.5, size=7)  dim_radial(center, r, angle=-45)  dim_diameter(center, r, angle=-45)  dim_angle(v, p1, p2, r=22)
 centermark(center, r, ext=3)  callout("M3 THRU", target=, elbow=, shoulder=22)  load("artwork.ai" | "icon.svg")  trace("logo.png", colors=4, tol=1.5)
@@ -46,6 +48,7 @@ move(dx, dy)  rot(deg, pivot=)  scale(sx, sy=, pivot=)  mirror(x|y | p0, p1)
 simplify(tol)  smooth(iter=2)  pucker_bloat(amt)  zig_zag(amp, ridges=4, smooth=false)  roughen(amp, detail=4)  blend_steps(other, steps=5)
 
 ## Appearance Stack, Perceptual/Freeform Paint, 16 Blend Modes & Queries
+Text primitives have no implicit stroke; use fill(...) and/or stroke(...) explicitly. outline=false text starts with fill=none.
 fill(paint, rule="nonzero"|"evenodd")  add_fill(paint)  // hex | oklch(l,c,h) | linear(p0,p1,c0,c1,interp="perceptual") | radial(c,r,c0,c1,focal=) | freeform([(x,y,col,spread),...])
 stroke(color, width=1, cap=, join=, dash=[], align="center"|"inside"|"outside", arrow_start=, arrow_end=, arrow_scale=1)  add_stroke(...)
 no_fill()  no_stroke()  opacity(0..1)  blend_mode("normal"|"multiply"|"screen"|"overlay"|"darken"|"lighten"|"color_dodge"|"color_burn"|"hard_light"|"soft_light"|"difference"|"exclusion"|"hue"|"saturation"|"color"|"luminosity")

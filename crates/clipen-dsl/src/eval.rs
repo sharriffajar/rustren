@@ -210,8 +210,24 @@ pub fn eval_script_with_vars(
             Stmt::Binding { name, stages } => {
                 let mut shape = env.eval_pipeline(&name, &stages)?;
                 shape.name.clone_from(&name);
-                env.vars.insert(name, Val::Shape(Box::new(shape.clone())));
-                env.doc.upsert_shape(shape);
+                env.vars.insert(name.clone(), Val::Shape(Box::new(shape.clone())));
+                // Names prefixed with `_` are local helper geometry (e.g. clip masks) and are not emitted.
+                if !name.starts_with('_') {
+                    env.doc.upsert_shape(shape);
+                }
+            }
+            Stmt::ValueBinding { name, expr } => {
+                let val = env.eval_expr(&expr)?;
+                if let Val::Shape(shape) = val {
+                    let mut shape = *shape;
+                    shape.name.clone_from(&name);
+                    env.vars.insert(name.clone(), Val::Shape(Box::new(shape.clone())));
+                    if !name.starts_with('_') {
+                        env.doc.upsert_shape(shape);
+                    }
+                } else {
+                    env.vars.insert(name.clone(), val);
+                }
             }
             Stmt::Pipeline { stages } => {
                 if stages.len() == 1 && env.try_directive_or_query(&stages[0])? {
@@ -652,8 +668,8 @@ impl Env<'_> {
                     let txt = pos.first().ok_or_else(|| req("text", "string"))?.as_str()?;
                     let size = kw.get("size").or_else(|| pos.get(1)).map(Val::as_num).transpose()?.unwrap_or(24.0);
                     let tracking = kw.get("tracking").map(Val::as_num).transpose()?.unwrap_or(0.0);
-                    let outlines = kw.get("outlines").map(Val::as_bool).transpose()?.unwrap_or(false);
-                    let weight = kw.get("weight").map(Val::as_num).transpose()?.unwrap_or(1.0);
+                    let outlines = kw.get("outlines").map(Val::as_bool).transpose()?.unwrap_or(true);
+                    let weight = kw.get("weight").map(Val::as_num).transpose()?.unwrap_or(1.3);
                     let align = match kw.get("align").map(Val::as_str).transpose()?.unwrap_or("left") {
                         "center" => TextAlign::Center,
                         "right" => TextAlign::Right,
@@ -675,7 +691,7 @@ impl Env<'_> {
                     let leading = kw.get("leading").map(Val::as_num).transpose()?.unwrap_or(1.35);
                     let tracking = kw.get("tracking").map(Val::as_num).transpose()?.unwrap_or(0.0);
                     let outlines = kw.get("outlines").map(Val::as_bool).transpose()?.unwrap_or(true);
-                    let weight = kw.get("weight").map(Val::as_num).transpose()?.unwrap_or(1.0);
+                    let weight = kw.get("weight").map(Val::as_num).transpose()?.unwrap_or(1.3);
                     let align = match kw.get("align").map(Val::as_str).transpose()?.unwrap_or("left") {
                         "center" => TextAlign::Center,
                         "right" => TextAlign::Right,
@@ -882,7 +898,20 @@ impl Env<'_> {
         for at in at_pts {
             combined.extend(build_single(at)?);
         }
-        Ok(Shape::new(name, combined))
+        let mut shape = Shape::new(name, combined);
+        if matches!(call.name.as_str(), "text" | "text_box" | "text_on_path") {
+            // Text primitives must never inherit Shape::new's implicit black stroke:
+            // filled outline text would get a black outline/black counters, and stroke-font
+            // text would turn black instead of staying transparent-fill. Callers opt in via
+            // `| fill(...)` and/or `| stroke(...)`.
+            shape.stroke = None;
+            if !matches!(call.name.as_str(), "text" | "text_box")
+                || !kw.get("outlines").map(Val::as_bool).transpose()?.unwrap_or(true)
+            {
+                shape.fill = clipen_scene::Paint::None;
+            }
+        }
+        Ok(shape)
     }
 
     fn eval_op(&mut self, mut shape: Shape, call: &Call) -> Result<Shape, EvalError> {
@@ -1435,6 +1464,20 @@ impl Env<'_> {
                 let (pos, kw) = self.eval_args(&c.args)?;
                 match c.name.as_str() {
                     "sqrt" => Ok(Val::Num(pos.first().ok_or_else(|| req("sqrt", "x"))?.as_num()?.sqrt())),
+                    "floor" => Ok(Val::Num(pos.first().ok_or_else(|| req("floor", "x"))?.as_num()?.floor())),
+                    "ceil" => Ok(Val::Num(pos.first().ok_or_else(|| req("ceil", "x"))?.as_num()?.ceil())),
+                    "round" => Ok(Val::Num(pos.first().ok_or_else(|| req("round", "x"))?.as_num()?.round())),
+                    "pow" => Ok(Val::Num(
+                        pos.first().ok_or_else(|| req("pow", "x"))?.as_num()?.powf(
+                            pos.get(1).ok_or_else(|| req("pow", "y"))?.as_num()?,
+                        ),
+                    )),
+                    "clamp" => Ok(Val::Num(
+                        pos.first().ok_or_else(|| req("clamp", "x"))?.as_num()?.clamp(
+                            pos.get(1).ok_or_else(|| req("clamp", "lo"))?.as_num()?,
+                            pos.get(2).ok_or_else(|| req("clamp", "hi"))?.as_num()?,
+                        ),
+                    )),
                     "sin" => Ok(Val::Num(pos.first().ok_or_else(|| req("sin", "x"))?.as_num()?.sin())),
                     "cos" => Ok(Val::Num(pos.first().ok_or_else(|| req("cos", "x"))?.as_num()?.cos())),
                     "tan" => Ok(Val::Num(pos.first().ok_or_else(|| req("tan", "x"))?.as_num()?.tan())),

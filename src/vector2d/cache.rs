@@ -13,6 +13,8 @@ const MAX_VECTOR2D_CACHE_ENTRIES: usize = 64;
 
 static CACHE: LazyLock<Mutex<HashMap<[u8; 32], Arc<Vector2dFrame>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+#[cfg(test)]
+pub(crate) static VECTOR2D_CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
 static CACHE_HITS: AtomicU64 = AtomicU64::new(0);
 static CACHE_MISSES: AtomicU64 = AtomicU64::new(0);
 
@@ -108,6 +110,7 @@ mod tests {
 
     #[test]
     fn static_script_cache_hits_for_identical_content() {
+        let _guard = VECTOR2D_CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear_cache();
         let script = r##"artboard(w=64, h=64, bg="#000000"); dot = circle(12, at=(32, 32)) | fill("#22ccff");"##;
         let mut o = Vector2dOptions {
@@ -119,9 +122,10 @@ mod tests {
         };
         o.vars.insert("t".into(), 0.0);
         o.vars.insert("progress".into(), 0.0);
+        let (_, misses_before_first) = cache_stats();
         let first = render_cached(script, &o).unwrap();
         let (hits0, misses0) = cache_stats();
-        assert_eq!(misses0, 1);
+        assert_eq!(misses0, misses_before_first + 1);
         let second = render_cached(script, &o).unwrap();
         let (hits1, misses1) = cache_stats();
         assert_eq!(hits1, hits0 + 1);

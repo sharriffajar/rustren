@@ -21,6 +21,7 @@ impl std::error::Error for ParseError {}
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     Binding { name: String, stages: Vec<Call> },
+    ValueBinding { name: String, expr: Expr },
     Pipeline { stages: Vec<Call> },
 }
 
@@ -327,15 +328,35 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
-        // Check `ident = pipeline`
+        // Check `ident = pipeline` or `ident = scalar/list expression`
         if let TokKind::Ident(name) = &self.peek().kind {
             if self.pos + 1 < self.tokens.len() && matches!(self.tokens[self.pos + 1].kind, TokKind::Eq) {
                 let name = name.clone();
                 self.bump(); // ident
                 self.bump(); // =
                 self.skip_newlines();
-                let stages = self.parse_pipeline()?;
-                return Ok(Stmt::Binding { name, stages });
+                let expr = self.parse_expr()?;
+                if matches!(self.peek_non_nl().kind, TokKind::Pipe) {
+                    let first = match expr {
+                        Expr::Call(call) => call,
+                        Expr::Ident(id) => Call {
+                            name: "__ref".to_owned(),
+                            args: vec![Arg { name: None, expr: Expr::Ident(id) }],
+                        },
+                        other => {
+                            let t = self.peek();
+                            return Err(ParseError {
+                                line: t.line,
+                                col: t.col,
+                                message: format!("expected stage name before '|', found {other:?}"),
+                            });
+                        }
+                    };
+                    let mut stages = vec![first];
+                    self.parse_pipe_tail(&mut stages)?;
+                    return Ok(Stmt::Binding { name, stages });
+                }
+                return Ok(Stmt::ValueBinding { name, expr });
             }
         }
         let stages = self.parse_pipeline()?;
@@ -344,13 +365,18 @@ impl Parser {
 
     fn parse_pipeline(&mut self) -> Result<Vec<Call>, ParseError> {
         let mut stages = vec![self.parse_stage_call()?];
+        self.parse_pipe_tail(&mut stages)?;
+        Ok(stages)
+    }
+
+    fn parse_pipe_tail(&mut self, stages: &mut Vec<Call>) -> Result<(), ParseError> {
         while matches!(self.peek_non_nl().kind, TokKind::Pipe) {
             self.skip_newlines();
             self.bump(); // |
             self.skip_newlines();
             stages.push(self.parse_stage_call()?);
         }
-        Ok(stages)
+        Ok(())
     }
 
     fn parse_stage_call(&mut self) -> Result<Call, ParseError> {

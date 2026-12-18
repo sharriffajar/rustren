@@ -1655,8 +1655,7 @@ pub(super) fn render_scene3d_layer(
                 eff_target,
                 *frame_scene,
             );
-            let local_t = (time_sec - layer.start_sec).max(0.0);
-            let frame = bridge.render_at(local_t).map_err(anyhow::Error::msg)?;
+            let frame = bridge.render_at(time_sec).map_err(anyhow::Error::msg)?;
             let t_composite = std::time::Instant::now();
             if frame.rgba8.len() != (region_w as usize) * (region_h as usize) * 4 {
                 return Err(anyhow!(

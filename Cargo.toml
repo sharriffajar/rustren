@@ -58,6 +58,9 @@ clipen-scene = { path = "crates/clipen-scene" }
 clipen-dsl = { path = "crates/clipen-dsl" }
 clipen-render = { path = "crates/clipen-render" }
 
+[profile.dev]
+debug = 1
+
 [profile.dev.package."*"]
 opt-level = 3
 

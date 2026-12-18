@@ -92,9 +92,9 @@
 - `radius` (default `0.0`), `color` (required hex; if `gradient` is also set, **`gradient` takes precedence**), `scale` (default `1.0`), `rotation` (default `0.0`, degrees)
 - `gradient`, `border_color`, `border_width`, `path_progress` (default `1.0`), `stroke_dashoffset` (optional), `opacity`
 
-### 3. `circle`
-- `cx`, `cy` (default `0.0`), `r` (required), `color` (required hex), `border_color` (optional), `border_width` (default `0.0`), `path_progress` (default `1.0`), `stroke_dashoffset` (optional), `opacity` (default `1.0`), `scale` (default `1.0`)
-- When placed as a `relative` child inside a `container`, its flex box size is `2r × 2r` and `cx`/`cy` is placed at the flex box center.
+### 3. `vector2d` (Clipen native 2D vector)
+- Native 2D vector layer backed by Clipen; see the detailed `vector2d` bullet in **Additional Effects, Layout & 3D Fields** below.
+- Use `rect` with `width = height = 2r`, `radius = r` for simple circles (`circle` layer type was removed in 0.7.x); use `vector2d` or `svg` for complex vector artwork.
 
 ### 4. `text`
 - `x`, `y` (default `0.0`), `content` (optional if `spans` or `dynamic` is provided)
@@ -151,12 +151,11 @@
 - **Container Inheritance**:
   - Container `opacity` does **not** cascade to `children` by default (`cascade_opacity: false`), though if `opacity <= 0` children are skipped. Set `"cascade_opacity": true` to fade an entire scene/container together (enable `cascade_opacity: true` on nested containers as well if they should inherit).
   - `start_sec` / `end_sec` on `children` are evaluated according to the container's `timeline` mode (`"global"`, `"local"`, or `"series"`), and when the parent container is outside its active window, all `children` are skipped.
-  - `cx`, `cy`, `r` set the absolute center/radius of `circle` (enabling pulse & ripple animations). Animating `x`/`y` on `circle` applies an **additive offset** on top of `cx`/`cy` rather than setting the absolute center (`rustren validate` warns with `CIRCLE_XY_ANIMATION`).
-  - Inside a `container`, children with `position: "relative"` (the default) have static `x`/`y` (or `cx`/`cy` on `circle`) ignored by Taffy flex layout (`FLEX_CHILD_XY_IGNORED`), while `x`/`y` **animations** still apply as additive offsets (used by `pan-*`/`slide-*` transitions). Set `"position": "absolute"` to honor static coordinates.
+  - Inside a `container`, children with `position: "relative"` (the default) have static `x`/`y` ignored by Taffy flex layout (`FLEX_CHILD_XY_IGNORED`), while `x`/`y` **animations** still apply as additive offsets (used by `pan-*`/`slide-*` transitions). Set `"position": "absolute"` to honor static coordinates.
   - **`lottie` timing**: `lottie` layers evaluate against the **global scene clock (`time_sec`)**, not `t - start_sec`. For multi-shot scenes where a Lottie layer starts after `t = 0`, offset its internal keyframes by `start_sec * fps` (with `loop_animation: false`) or animate `progress` (`0.0..1.0`).
   - **`audio[]` duration**: always set `trim_end_sec <= canvas.duration_secs` (`trim-end` in HTML) on every audio track so muxed container duration does not extend past the video canvas (`AUDIO_MISSING_TRIM_END`).
   - `rotation` applies to `container`, `rect`, `image`, `video`, and `svg`.
-  - `scale` applies to `container`, `rect`, `text`, `image`, `video`, and `circle`.
+  - `scale` applies to `container`, `rect`, `text`, `image`, `video`, `svg`, `scene3d`, and `vector2d`.
   - `scale_x` / `scale_y` multiply the layer `scale` per axis for transform-capable layers; `focal_x` / `focal_y` drive video `cover` cropping.
 - **Spring Overshoot, Clamping & Error Handling**:
   - `spring` can slightly overshoot `to` before settling. Animated `opacity` is clamped to `[0.0, 1.0]`, and layers with `width <= 0`, `height <= 0`, `r <= 0`, `scale <= 0`, or `opacity <= 0` are not drawn. If two animations on the same property overlap in time, the later one in the array wins.
@@ -192,7 +191,7 @@
 
 ## Coordinate System & Anchor
 - **Origin**: `(0, 0)` at **top-left**, `+x` right, `+y` down, units in **px**.
-- **Anchor & Pivot**: Default `anchor` is `"top_left"` (use `"center"` to position by center). `circle` is centered at `(cx, cy)`. `rect`, `container`, `image`, `svg`, and `text` apply `rotation`/`skew_x`/`skew_y`/`scale_x`/`scale_y` around the normalized pivot `(pivot_x, pivot_y)` (default `0.5, 0.5` = bounding-box center).
+- **Anchor & Pivot**: Default `anchor` is `"top_left"` (use `"center"` to position by center). `rect`, `container`, `image`, `svg`, and `text` apply `rotation`/`skew_x`/`skew_y`/`scale_x`/`scale_y` around the normalized pivot `(pivot_x, pivot_y)` (default `0.5, 0.5` = bounding-box center).
 
 ## Complete Scene Example (1 Scene + Progress Bar)
 ```json
@@ -500,10 +499,12 @@ Animate `color` / `background` / `border_color` with hex strings in `from` and `
 ```
 ```json
 {
-  "type": "circle",
-  "cx": 1500,
-  "cy": 280,
-  "r": 240,
+  "type": "rect",
+  "x": 1260,
+  "y": 40,
+  "width": 480,
+  "height": 480,
+  "radius": 240,
   "color": "#22D3EE",
   "opacity": 0.25,
   "blur": 60.0,
@@ -587,7 +588,7 @@ Use these primitives to keep AI-generated JSON compact and expressive:
 | **Font & Glyph Cache** (`THREAD_FONT_SYS`) | `(fonts.len(), glyph_cache_key)` per thread | **Hit**: Animating text `opacity`/`x`/`y` always hits glyph cache. **Miss**: Animating text `scale` rasterizes glyphs at new sizes every frame. |
 
 ### Additional Coordinate Rules
-- **`circle` inside a `container`**: When using `position: "absolute"` on a `circle` inside a `container`, `cx`/`cy` in `animations` remain **relative to the `container`'s top-left corner**, not the root canvas.
+- **Removed layers**: `circle`, `waveform`, `particles`, and `path` were removed in 0.7.x. Use `rect` with `radius`, `vector2d` (Clipen), or `svg` instead.
 
 
 ---
@@ -629,17 +630,17 @@ Every `Layer` supports After Effects-style track mattes:
 ### Additional Effects, Layout & 3D Fields
 - **2.5D World Camera (`scene.world`, v1.2)**: Root-level `"world": { "preset": "push_in" | "pull_out" | "truck_left" | "truck_right" | "rack_focus" | "punch_cut" | "whip_left" | "whip_right", "focus_z": 0.25, "dof_strength": 1.2, "motion_blur": 1.4 }` with optional `x`, `y`, `z`, `zoom`, `rotation`, and `animations`. Affects layers with `"space": "world"`.
 - **Native Audio Mastering & Sidechain Ducking (v0.6.1, JSON)**: Root-level `"audio_mastering": { "loudnorm_lufs": -14.0, "true_peak_db": -1.5, "lra": 11.0 }` applies FFmpeg `loudnorm`. On `audio[]`, set `"id": "vo"` on narration and `"duck_by": "vo", "duck_db": -10.0, "duck_attack_ms": 25, "duck_release_ms": 250` on BGM for automatic `sidechaincompress` ducking.
-- **Real Audio-Reactive `waveform` (v0.6.1)**: Set `"audio_src": "path/to/audio.mp3"` (optional `"audio_offset_sec"`, `"sensitivity"`) on `type: "waveform"` to drive bar amplitudes from real bounded mono PCM instead of procedural `seed`.
 - **Native `caption` Layer (v0.6.1, JSON)**: `"type": "caption"` accepts `"src"` (`.srt`, `.vtt`, or word-level `.json`) or inline `"cues": [{ "start_sec": 0.5, "end_sec": 2.0, "text": "...", "words": [...] }]`, `"preset": "pill" | "karaoke" | "clean"`, `"highlight_color"`, `"background"`, `"padding"`, `"radius"`, and integrates with `SAFE_ZONE_9_16` lint.
-- **Dynamic `path` Layer & Cross-Layer `parent` (v0.6.1, JSON)**: `"type": "path"` renders keyframed morphing polygons/curves (`points`, `morph_keyframes: [{ "time": 0.0, "points": [[x,y], ...], "easing": "ease_in_out" }]`, `closed`, `smooth`). Any root layer can set `"parent": "<other_layer_name>"` to inherit position, rotation, and scale without wrapping in a `container`.
+- **Cross-Layer `parent`**: Any root layer can set `"parent": "<other_layer_name>"` to inherit position, rotation, and scale without wrapping in a `container`.
 - **Multi-Segment `rustren build` Manifest (v0.6.1)**: Pass a manifest JSON `{ "manifest_version": "1.0", "segments": [{ "id": "act1", "src": "act1.json", "transition": { "kind": "fade", "duration_secs": 0.5 } }], "audio": [...], "audio_mastering": {...} }` to `rustren build manifest.json -o out.mp4` for SHA-256 segment caching and native FFmpeg `concat`/`xfade` assembly.
 - **Motion Echo (`echo`)**: Optional on any layer — `{ "count": 4, "step_sec": 0.04, "decay": 0.6, "tint_colors": ["#EEB843", "#E35B54", "#4B67D1"] }` renders fading (optionally chromatic-tinted) motion-trail copies behind the layer.
 - **Additional Blend Modes**: Beyond `normal`/`multiply`/`screen`/`overlay`/`darken`/`lighten`/`difference`, `blend_mode` also supports `color_dodge`, `color_burn`, `hard_light`, `soft_light`, and `exclusion`.
 - **Per-Side Spacing & Wrap**: Layers support `margin_top`, `margin_right`, `margin_bottom`, `margin_left`; containers support `padding_top`, `padding_right`, `padding_bottom`, `padding_left`, `row_gap`, `column_gap`, and `flex_wrap`.
 - **Schema Version Default**: When `schema_version` is omitted from a scene, `rustren` defaults to `"1.0"` for backward compatibility; always specify `"schema_version": "1.2"` for new scenes.
 - **Native CPU 3D (`scene3d`, Jolteon)**: `{"type":"scene3d","src":"model.glb","width":1280,"height":720,"transparent":true,"engine":"fast|realtime|path","spp":16,"taa_frames":1,"tonemap":"agx_punchy","exposure_ev":0.0,"env":"studio_3point|studio_soft|product_dark_rim|arch_overcast|clear_day_sky|golden_hour_sky|sky","camera_az":32,"camera_el":22,"camera_fill":0.72,"camera_fov":40,"camera_dist":null,"camera_target":null,"frame_scene":true,"strict":true,"studio_cyclorama":false,"studio_preset":"dark_studio"}` renders GLB via zero-dependency Jolteon CPU with per-timestamp glTF node TRS animation, transparent RGBA compositing, smart BVH/IBL cache, and `rustren validate --strict` oracle telemetry (`scene3d` array in JSON output).
-- **Per-node GLB animation (`scene3d`)**: `node_transforms` (`[{ "node": "Crankshaft", "rotation": [0,0,30], "keyframes": [{ "time": 0, "rotation": [0,0,0] }, { "time": 2, "rotation": [0,0,360] }] }]`; translation/rotation offsets are relative to the imported GLB pose, scale multiplies rest scale), `node_visible`/`visible` (`[{ "node": "Valve", "keyframes": [{ "time": 0, "visible": false }, { "time": 0.2, "visible": true }] }]`), and `node_emissive`/`emissive` (`[{ "node": "SparkPlug", "color": "#FFB060", "keyframes": [{ "time": 0, "intensity": 0 }, { "time": 0.05, "intensity": 8 }] }]`). Node transforms/visibility refit the existing BVH topology (`bvh_rebuilds` stays at 1); one GLB drives all moving parts.
-- **Native 2D Vector (`vector2d`, Clipen)**: `{"type":"vector2d","src":"diagram.clipen","width":800,"height":450,"transparent":true,"strict":false,"vars":{"r":24},"opacity":1.0,"scale":1.0}` or inline `"script"` of Clipen-Pipe DSL (e.g. `artboard(w=640,h=360); flag = rect(180,80,at=(60,40)) | fill("#38bdf8");`). Numeric `vars` are injected into Clipen `env.vars` with automatic `t` (seconds) and `progress` (0..1); animate any variable with `"animations":[{"property":"vars.r","from":10,"to":40,"start_sec":0,"end_sec":2}]`. Transparent output forces the artboard background to none; raster results are content-addressed by script, quantized vars, dimensions, transparent and strict, and `--draft` rasterizes at 0.5x then upscales.
+- **Per-node GLB animation (`scene3d`)**: `node_transforms` (`[{ "node": "Crankshaft", "rotation": [0,0,30], "keyframes": [{ "time": 0, "rotation": [0,0,0] }, { "time": 2, "rotation": [0,0,360] }] }]`; translation/rotation offsets are relative to the imported GLB pose, scale multiplies rest scale), `node_visible`/`visible` (`[{ "node": "Valve", "keyframes": [{ "time": 0, "visible": false }, { "time": 0.2, "visible": true }] }]`), and `node_emissive`/`emissive` (`[{ "node": "SparkPlug", "color": "#FFB060", "keyframes": [{ "time": 0, "intensity": 0 }, { "time": 0.05, "intensity": 8 }] }]`). Node transforms/visibility refit the existing BVH topology (`bvh_rebuilds` stays at 1); one GLB drives all moving parts. Node tracks and `camera_*` animations both follow the layer's timeline clock (global video time by default, local to a `timeline: "local"|"series"` container); a root layer's `start_sec` does not offset them.
+- **Native 2D Vector (`vector2d`, Clipen)**: `{"type":"vector2d","src":"diagram.clipen","width":800,"height":450,"transparent":true,"strict":false,"vars":{"r":24},"opacity":1.0,"scale":1.0}` or inline `"script"` of Clipen-Pipe DSL (e.g. `artboard(w=640,h=360); flag = rect(180,80,at=(60,40)) | fill("#38bdf8");`). Numeric `vars` are injected into Clipen `env.vars` with automatic `t` (seconds) and `progress` (0..1); animate any variable with `"animations":[{"property":"vars.r","from":10,"to":40,"start_sec":0,"end_sec":2}]`. Transparent output forces the artboard background to none; raster results are content-addressed by script, quantized vars, dimensions, transparent and strict, and `--draft` rasterizes at 0.5x then upscales. Clipen scalar/list bindings (`h0 = 4 + grow * 48`), `_`-prefixed local helper shapes (e.g. `_mask = rect(...)` used via `clip(_mask)`, not rendered), and filled `text()` outlines (default `outlines=true`, `weight=1.3`) are supported. Text primitives (`text`/`text_box`/`text_on_path`) never inherit an implicit black stroke: `| fill(...)` produces clean filled glyphs, `outlines=false` leaves `fill=none`, and an outline requires an explicit `| stroke(...)`. `--draft` bilinear upscaling is alpha-aware so light text over transparent/dark layers keeps its color. The built-in Clipen vector font maps lowercase to uppercase and covers A–Z, digits, and core punctuation (`<`, `>`, `|`, `-`, `+`, `/`, etc.); symbols outside that set are skipped, so use native text for rich typography.
 - **Dynamic `scene3d` camera**: static `camera_dist`, `camera_target: [x,y,z]`, `camera_fov`, plus animations with properties `camera_az`, `camera_el`, `camera_fov`, `camera_dist`, `camera_target_x`/`camera_target_y`/`camera_target_z` (legacy `rotate_x`/`rotate_y` orbit still works) for whip-orbit, push-in, target follows, and recoil shake without touching BVH/IBL.
 - **Exposed studio lighting**: `studio_preset: "dark_studio" | "clean_white"`, `cyclorama_color` (hex), `cyclorama_roughness` (0.88–0.92 matte), `cyclorama_metallic`, `key_intensity`/`rim_intensity` (multipliers), `key_color`/`rim_color` (hex sRGB overrides) — mood changes live in JSON without recompiling Rust.
-- **Gotchas (scene3d / vector2d)**: `node_transforms` translation/rotation deltas are in glTF Y-up local axes (Sculta Z-up world delta `(dx, dy, dz)` becomes glTF `(dx, dz, -dy)`; vertical is `[0, dz, 0]`, front-back axis rotation is `[0, 0, -theta]`). For `vector2d`, `vars.<key>` keyframes interpolate linearly per segment—compute graph positions from injected `t` / `progress` in the Clipen script or use `polyline` matching keyframes 1:1 instead of sparse `curve_through` splines. Layer objects reject `id` (use `name`); root audio is `"audio": [...]` (with `trim_end_sec`); snapshot timestamps use `-t` / `--t`.
+- **Gotchas (scene3d / vector2d)**: `node_transforms` translation/rotation deltas are in glTF Y-up local axes (Sculta Z-up world delta `(dx, dy, dz)` becomes glTF `(dx, dz, -dy)`; vertical is `[0, dz, 0]`, front-back axis rotation is `[0, 0, -theta]`). For `vector2d`, `vars.<key>` keyframes interpolate linearly per segment—compute graph positions from injected `t` / `progress` in the Clipen script or use `polyline` matching keyframes 1:1 instead of sparse `curve_through` splines. Layer objects reject `id` (use `name`); root audio is `"audio": [...]` (with `trim_end_sec`); snapshot timestamps use `-t` / `--t`. `rustren layout --diagnose` overlap advisories are bounding-box based, so full-card `vector2d`/`scene3d` layers under native headers/background glows can be false positives; confirm against full-res snapshots.
+- **Fonts & visual QA**: production scenes must bundle fonts locally (`"fonts": ["assets/fonts/..."]`) and set `"font_family"` on every `text` layer; host/system fallback fonts have wider metrics and can wrap labels into adjacent elements. Snapshot dense text/cut frames and fix `max_width`/`font_size` before final render; do not ignore visible wrap/overlap because QA only reports a `frozen_frames` hold warning.

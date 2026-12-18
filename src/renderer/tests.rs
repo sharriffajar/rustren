@@ -1052,3 +1052,89 @@ fn test_diagnose_layout_ignores_full_canvas_backdrop_and_text_contained_in_rect_
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn scene3d_node_animation_uses_timeline_clock_with_layer_start_sec() {
+    let glb = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/mesh_cube.glb")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let scene_json = serde_json::json!({
+        "canvas": { "width": 160, "height": 120, "fps": 30, "duration_secs": 2.0, "background": "#112233" },
+        "layers": [{
+            "type": "scene3d", "x": 0.0, "y": 0.0, "width": 160.0, "height": 120.0,
+            "start_sec": 0.5, "src": glb, "engine": "fast", "spp": 1, "strict": false, "transparent": true,
+            "node_visible": [{
+                "node": "mesh_cube",
+                "visible": false,
+                "keyframes": [
+                    { "time": 0.0, "visible": false },
+                    { "time": 1.0, "visible": true }
+                ]
+            }]
+        }]
+    });
+    let scene: Scene = serde_json::from_value(scene_json).unwrap();
+    let cache = std::env::temp_dir().join(format!(
+        "rustren_scene3d_clock_cache_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&cache);
+    let assets = AssetStore::load_for_scene_with_base(&scene, &cache, None).unwrap();
+    clear_extra_render_caches();
+    let frame = render_frame_at_time(&scene, &assets, 1.0).unwrap();
+    let differing = frame
+        .chunks_exact(4)
+        .filter(|p| *p != [0x11, 0x22, 0x33, 255])
+        .count();
+    assert!(
+        differing > 100,
+        "scene3d node_visible at global t=1.0 must be active even when layer start_sec=0.5, got {differing} pixels"
+    );
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn vector2d_text_colors_survive_draft_preview() {
+    let _cache_guard = crate::vector2d::cache::VECTOR2D_CACHE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let scene_json = serde_json::json!({
+        "canvas": { "width": 1280, "height": 720, "fps": 24, "duration_secs": 1.0, "background": "#09111D" },
+        "layers": [{
+            "type": "vector2d", "name": "draft_text", "x": 100.0, "y": 100.0, "width": 1080.0, "height": 360.0,
+            "transparent": true,
+            "script": "artboard(w=1080,h=360,bg=\"none\"); pill = rect(1000,280,r=24,at=(40,40)) | fill(\"#F59E0B\") | no_stroke(); label = text(\"SLOT 0: KEY A\", size=64, at=(80, 200)) | fill(\"#FFFFFF\");"
+        }]
+    });
+    let mut scene: Scene = serde_json::from_value(scene_json).unwrap();
+    scene.apply_draft_preview(480, 12);
+    let cache = std::env::temp_dir().join(format!(
+        "rustren_vector2d_draft_cache_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&cache);
+    let assets = AssetStore::load_for_scene_with_base(&scene, &cache, None).unwrap();
+    clear_extra_render_caches();
+    let frame = render_frame_at_time(&scene, &assets, 0.5).unwrap();
+    let mut white = 0usize;
+    let mut orange = 0usize;
+    let mut black = 0usize;
+    for p in frame.chunks_exact(4) {
+        if p[0] > 230 && p[1] > 230 && p[2] > 230 {
+            white += 1;
+        }
+        if p[0] > 200 && p[1] > 120 && p[1] < 190 && p[2] < 80 {
+            orange += 1;
+        }
+        if p[0] == 0 && p[1] == 0 && p[2] == 0 {
+            black += 1;
+        }
+    }
+    assert!(white > 50, "draft vector2d white text must stay white, got {white} white px");
+    assert!(orange > 1000, "draft vector2d orange pill must stay orange, got {orange} orange px");
+    assert_eq!(black, 0, "draft vector2d text must not turn black");
+    crate::vector2d::cache::clear_cache();
+    let _ = std::fs::remove_dir_all(&cache);
+}

@@ -77,16 +77,35 @@ pub fn upscale_rgba_bilinear(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> 
             let x0 = fx.floor() as usize;
             let x1 = (x0 + 1).min(sw as usize - 1);
             let wx = fx - x0 as f64;
-            let p00 = (y0 * sw as usize + x0) * 4;
-            let p10 = (y0 * sw as usize + x1) * 4;
-            let p01 = (y1 * sw as usize + x0) * 4;
-            let p11 = (y1 * sw as usize + x1) * 4;
+            let sample = |sx: usize, sy: usize| -> (f64, f64, f64, f64) {
+                let idx = (sy * sw as usize + sx) * 4;
+                let a = f64::from(src[idx + 3]) / 255.0;
+                (
+                    f64::from(src[idx]) * a,
+                    f64::from(src[idx + 1]) * a,
+                    f64::from(src[idx + 2]) * a,
+                    a,
+                )
+            };
+            let (r00, g00, b00, a00) = sample(x0, y0);
+            let (r10, g10, b10, a10) = sample(x1, y0);
+            let (r01, g01, b01, a01) = sample(x0, y1);
+            let (r11, g11, b11, a11) = sample(x1, y1);
+            let w00 = (1.0 - wx) * (1.0 - wy);
+            let w10 = wx * (1.0 - wy);
+            let w01 = (1.0 - wx) * wy;
+            let w11 = wx * wy;
+            let a = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
+            let pr = r00 * w00 + r10 * w10 + r01 * w01 + r11 * w11;
+            let pg = g00 * w00 + g10 * w10 + g01 * w01 + g11 * w11;
+            let pb = b00 * w00 + b10 * w10 + b01 * w01 + b11 * w11;
             let o = (y * dw as usize + x) * 4;
-            for c in 0..4 {
-                let top = f64::from(src[p00 + c]) * (1.0 - wx) + f64::from(src[p10 + c]) * wx;
-                let bot = f64::from(src[p01 + c]) * (1.0 - wx) + f64::from(src[p11 + c]) * wx;
-                out[o + c] = (top * (1.0 - wy) + bot * wy).round().clamp(0.0, 255.0) as u8;
+            if a > 1e-9 {
+                out[o] = (pr / a).round().clamp(0.0, 255.0) as u8;
+                out[o + 1] = (pg / a).round().clamp(0.0, 255.0) as u8;
+                out[o + 2] = (pb / a).round().clamp(0.0, 255.0) as u8;
             }
+            out[o + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
     out
@@ -123,6 +142,108 @@ mod tests {
 
         let opaque = render(script, &opts(100, 80, false)).unwrap();
         assert_eq!(pixel(&opaque, 0, 0), [0x11, 0x22, 0x33, 255]);
+    }
+
+    #[test]
+    fn scalar_bindings_and_default_text_outlines_render() {
+        let script = r##"artboard(w=160, h=100, bg="#000000"); h0 = 10 + grow * 40; bar = rect(30, h0, at=(15, 85 - h0)) | fill("#00ff00"); label = text("HI", size=24, at=(70, 42)) | fill("#ffffff");"##;
+        let mut o = opts(160, 100, true);
+        o.vars.insert("grow".into(), 1.0);
+        let frame = render(script, &o).unwrap();
+        let bar_px = pixel(&frame, 20, 50);
+        assert!(bar_px[1] > 200 && bar_px[0] < 40, "scalar binding bar visible: {bar_px:?}");
+        let white = frame
+            .rgba8
+            .chunks_exact(4)
+            .filter(|p| p[3] > 200 && p[0] > 180 && p[1] > 180 && p[2] > 180)
+            .count();
+        assert!(white > 30, "default text outlines should be readable white text, got {white} white px");
+    }
+
+    #[test]
+    fn clipen_arrows_and_default_text_weight_render() {
+        let count_white = |frame: &Vector2dFrame| {
+            frame
+                .rgba8
+                .chunks_exact(4)
+                .filter(|p| p[3] > 200 && p[0] > 180 && p[1] > 180 && p[2] > 180)
+                .count()
+        };
+        let with_arrow = render(r##"artboard(w=200, h=80, bg="#000000"); label = text("A -> B", size=20, at=(10, 48)) | fill("#ffffff");"##, &opts(200, 80, true)).unwrap();
+        let without_arrow = render(r##"artboard(w=200, h=80, bg="#000000"); label = text("A - B", size=20, at=(10, 48)) | fill("#ffffff");"##, &opts(200, 80, true)).unwrap();
+        let arrow_px = count_white(&with_arrow);
+        let plain_px = count_white(&without_arrow);
+        assert!(
+            arrow_px > plain_px + 20,
+            "Clipen text must draw '<' / '>' arrow glyphs: arrow={arrow_px}, plain={plain_px}"
+        );
+
+        let default_weight = render(r##"artboard(w=240, h=60, bg="#000000"); label = text("READABLE", size=14, at=(8, 40)) | fill("#ffffff");"##, &opts(240, 60, true)).unwrap();
+        let thin_weight = render(r##"artboard(w=240, h=60, bg="#000000"); label = text("READABLE", size=14, weight=0.5, at=(8, 40)) | fill("#ffffff");"##, &opts(240, 60, true)).unwrap();
+        let default_px = count_white(&default_weight);
+        let thin_px = count_white(&thin_weight);
+        assert!(
+            default_px > thin_px * 3 / 2,
+            "default Clipen text weight should be solid at small sizes: default={default_px}, thin={thin_px}"
+        );
+    }
+
+    #[test]
+    fn clipen_text_defaults_to_fill_only_without_black_stroke() {
+        let script = r##"artboard(w=240, h=120, bg="#F59E0B"); label = text("SLOT 0: KEY A", size=40, at=(12, 80)) | fill("#FFFFFF");"##;
+        let frame = render(script, &opts(240, 120, false)).unwrap();
+        let mut black = 0usize;
+        let mut orange = 0usize;
+        let mut white = 0usize;
+        for p in frame.rgba8.chunks_exact(4) {
+            if p[0] == 0 && p[1] == 0 && p[2] == 0 {
+                black += 1;
+            }
+            if p[0] > 200 && p[1] > 120 && p[1] < 190 && p[2] < 80 {
+                orange += 1;
+            }
+            if p[0] > 240 && p[1] > 240 && p[2] > 240 {
+                white += 1;
+            }
+        }
+        assert_eq!(black, 0, "filled Clipen text must not draw black counters/strokes");
+        assert!(orange > 1000, "orange pill/background should remain visible through glyph counters: {orange}");
+        assert!(white > 100, "filled Clipen text should be white: {white}");
+
+        let doc = eval_script_with_vars(
+            r##"artboard(w=120, h=100); filled = text("O0", size=20, at=(4, 40)) | fill("#ffffff"); stroked = text("O0", size=20, at=(4, 80), outlines=false) | stroke("#ffffff", width=1);"##,
+            &Document::default(),
+            EvalOptions { strict: false },
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(doc.shapes.len(), 2);
+        assert!(!doc.shapes[0].fill.is_none(), "filled text keeps its fill");
+        assert!(doc.shapes[0].stroke.is_none(), "filled text must not inherit a black stroke");
+        assert!(doc.shapes[1].fill.is_none(), "outline=false stroke text must have fill=none");
+        assert!(doc.shapes[1].stroke.is_some(), "stroke text keeps explicit stroke");
+    }
+
+    #[test]
+    fn upscale_preserves_color_over_transparent_edges() {
+        let src = [255, 255, 255, 255, 0, 0, 0, 0];
+        let up = upscale_rgba_bilinear(&src, 2, 1, 4, 1);
+        let mid = [up[4], up[5], up[6], up[7]];
+        assert!(mid[3] > 0 && mid[3] < 255, "edge alpha should interpolate: {mid:?}");
+        assert!(
+            mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
+            "straight-alpha upscale must not darken white toward transparent black: {mid:?}"
+        );
+    }
+
+    #[test]
+    fn underscore_helper_masks_do_not_render_as_stray_shapes() {
+        let script = r##"artboard(w=100, h=100); _mask = rect(40, 40, at=(10, 10)) | fill("#ff0000"); line = line((0, 30), (100, 30)) | stroke("#ffffff", width=4) | clip(_mask);"##;
+        let frame = render(script, &opts(100, 100, true)).unwrap();
+        assert_eq!(pixel(&frame, 20, 20)[3], 0, "mask helper shape must not be emitted");
+        let inside_line = pixel(&frame, 25, 30);
+        assert!(inside_line[3] > 100 && inside_line[0] > 150, "clipped stroke visible inside mask: {inside_line:?}");
+        assert_eq!(pixel(&frame, 75, 30)[3], 0, "stroke clipped outside mask");
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! Crisp built-in geometric/mono vector font (printable ASCII `32..=126`) with
-//! stroke paths, closed outline expansion (`text_to_outlines`), and `text_on_path`.
+//! Crisp built-in geometric/mono vector font (uppercase letters, digits, and core
+//! punctuation) with stroke paths, closed outline expansion (`text_to_outlines`), and `text_on_path`.
 
 use clipen_geom::{Affine2, LineSeg, Path2D, Segment, Subpath, Vec2};
 use clipen_topo::{expand_stroke, flow, CapStyle, JoinStyle};
@@ -230,6 +230,9 @@ fn glyph_strokes(ch: char) -> &'static [&'static [(i8, i8)]] {
         '-' => &[&[(1, 5), (4, 5)]],
         '_' => &[&[(0, 0), (5, 0)]],
         '+' => &[&[(0, 5), (5, 5)], &[(2, 8), (2, 2)]],
+        '<' => &[&[(5, 10), (0, 5), (5, 0)]],
+        '>' => &[&[(0, 10), (5, 5), (0, 0)]],
+        '|' => &[&[(2, 10), (2, 0)]],
         '/' => &[&[(0, 0), (5, 10)]],
         '(' => &[&[(4, 10), (2, 8), (2, 2), (4, 0)]],
         ')' => &[&[(1, 10), (3, 8), (3, 2), (1, 0)]],

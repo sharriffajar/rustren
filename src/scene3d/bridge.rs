@@ -882,6 +882,8 @@ mod tests {
         assert_eq!(audits.len(), 1);
         let a = &audits[0];
         assert_eq!(a.path, "layers[0]");
+        assert_eq!((a.width, a.height), (280, 200), "audit reports logical layer dimensions");
+        assert_eq!((a.probe_width, a.probe_height), (280, 200));
         assert!(a.nan_count == 0);
         assert!(a.summary.contains("strict="));
         assert!(a.clip_border_px <= 8, "hero should be framed inside safe border");

@@ -7,8 +7,13 @@ use std::path::Path;
 pub struct Scene3dAudit {
     pub path: String,
     pub src: String,
+    /// Logical layer width in scene pixels.
     pub width: u32,
+    /// Logical layer height in scene pixels.
     pub height: u32,
+    /// Resolution used for the validation probe render.
+    pub probe_width: u32,
+    pub probe_height: u32,
     pub strict_pass: bool,
     pub failures: Vec<String>,
     pub nan_count: u32,
@@ -146,8 +151,10 @@ fn walk_layers(
                     Ok(frame) => Scene3dAudit {
                         path: path.clone(),
                         src: src.clone(),
-                        width: probe_w,
-                        height: probe_h,
+                        width: layer_w.round().max(1.0) as u32,
+                        height: layer_h.round().max(1.0) as u32,
+                        probe_width: probe_w,
+                        probe_height: probe_h,
                         strict_pass: frame.audit.strict_pass,
                         failures: frame.audit.failures.clone(),
                         nan_count: frame.audit.nan_count,
@@ -164,8 +171,10 @@ fn walk_layers(
                     Err(e) => Scene3dAudit {
                         path: path.clone(),
                         src: src.clone(),
-                        width: probe_w,
-                        height: probe_h,
+                        width: layer_w.round().max(1.0) as u32,
+                        height: layer_h.round().max(1.0) as u32,
+                        probe_width: probe_w,
+                        probe_height: probe_h,
                         strict_pass: false,
                         failures: vec![format!("render failed: {e}")],
                         nan_count: 0,
