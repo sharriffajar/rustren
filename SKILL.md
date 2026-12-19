@@ -12,9 +12,22 @@ metadata:
 
 `rustren` turns a text scene file (JSON) into an MP4 with zero browser/Chromium overhead.
 
+- **Quickstart (read first):** [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md) (1 page) + starter generator `python3 templates/agent-starter/generate_scene.py out/<project>`. Do not read deep docs upfront.
 - **References (read only when needed, do NOT read upfront):** [SCHEMA.md](SCHEMA.md) (JSON reference), [schema.json](schema.json) (JSON Schema), [REFERENCE.md](REFERENCE.md) (public 44-asset catalog, `validate` warning fixes, cache-aware authoring, MCP/HTTP API), [examples/](examples/).
 - **Format:** Use strict **JSON** ([SCHEMA.md](SCHEMA.md), [schema.json](schema.json)); HTML input has been removed. For **loops, data charts, grids, or parametric scenes**, write a small Python/TS script using [sdk/python/rustren_sdk.py](sdk/python/rustren_sdk.py) (`SceneBuilder`, `SafeZone`, zero deps) or [sdk/typescript/rustren_sdk.ts](sdk/typescript/rustren_sdk.ts) to emit `scene.json` instead of hand-copying layers.
 - **Project layout:** Keep each video self-contained under `out/<project>/` (easy to `.gitignore` `out/`): `scene.json`, `assets/` (SVG/PNG/Lottie/audio/fonts), `preview/` (full-res snapshots, `--draft`; contact sheets only for user presentation), and `out.mp4` (final render). Never scatter temporary files in the repo root.
+
+## Agent Loop Protocol (Summary)
+
+> Full enforceable protocol and measured budgets: [AGENTS.md](AGENTS.md) §9. Existing mandatory gates in §1 and §4 remain unchanged.
+
+- **Bootstrap:** read [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md) first; scaffold with `templates/agent-starter/generate_scene.py`; open deep docs only when blocked.
+- **Brief loop** (policy target ≤10 min, escalate at 20 min): `rustren validate scene.json --error-format json` + `rustren layout scene.json --samples 3 --diagnose --issues-only`; no render.
+- **Detailed loop** (first working draft ≤20 min, escalate at 60 min): validate + `layout --samples 5 --diagnose --issues-only` + 2–3 full-res snapshots; `--draft` for motion; full-duration contact sheet (0s to end) before claiming preview clean.
+- **Final + verify:** after final render run `node scripts/verify-final.mjs out.mp4 --json-out verify.json` (combined `rustren qa --json` + `ffprobe`); skip final re-snapshots when the draft contact sheet was already inspected clean. Report **≤1 page / ≤10 bullets**, evidence-first, last.
+- **Phase timing:** `node scripts/agent-loop-bench.mjs --phase-log <path> --phase-start`, `--phase-mark <first_asset|snapshot|draft|final|qa>`, `--phase-end` (auto JSON timestamps; no mtime reconstruction).
+- **Order, limits, stops:** validate/check early → snapshots/`--draft` before prose → full-duration QA before claiming done; max **3 visual/rework loops** (automated metric-fix attempts capped at 1–2, §1.4); stop/escalate on repeated failure, budget overrun, or missing assets/permissions.
+- **CLI gate budgets** (harness-measured subprocess time only; baseline brief ~41–60 ms, detailed ~113–211 ms): tight local 1000 ms brief / 3000 ms detailed; harness defaults 2000/5000 ms. Run `node scripts/agent-loop-bench.mjs`, `node --test tests/agent-loop-bench.test.mjs`, and `node --test tests/verify-final.test.mjs`.
 
 ## 1. Mandatory 3-Phase Iteration Gate
 
@@ -27,8 +40,10 @@ Never burn time on full renders, polish, or reading huge docs before checking a 
    - **Text-only / non-vision agents:** when PNG inspection is unavailable, run `rustren validate scene.json --strict --error-format json` and `rustren layout scene.json --samples 5 --diagnose --issues-only`; resolve all reported errors/non-backdrop overlaps before Phase 2.
 2. **Phase 2 — Motion Draft (`--draft`):**
    - Run `rustren render scene.json -o preview.mp4 --draft` (480p / ≤12fps / CRF 28 / ultrafast, grain auto-stripped) to check motion and pacing in seconds.
+   - Before claiming the preview is clean, extract a contact sheet spanning **0s to the end** of `preview_draft.mp4` (every loop cycle) and inspect it visually; individual dense-text snapshots remain the full-res detail check.
 3. **Phase 3 — Final Render (only after approval):**
    - Run plain `rustren render scene.json -o out.mp4` (web-ready default: CRF 22, `preset=fast`, `+faststart`) or `--final` (`CRF 18`, `preset=medium`) only when requested.
+   - Verify with one command: `node scripts/verify-final.mjs out.mp4 --json-out verify.json` (runs `rustren qa --json` + `ffprobe`). Skip final re-snapshots if the full-duration draft contact sheet was already inspected clean.
    - **`grain` is Phase 3 opt-in only:** Do NOT add `grain` during testing/style preview, and do NOT add `grain` to clean/flat animations that do not need film texture. Never use `grain_mode: "fine"` on >30s videos.
 4. **Anti-Metric-Chasing & Hard Stop:**
    - `gate`, `qa`, and `luma` checks are **smoke tests for fatal defects only** (blank/black frames, frozen frames, schema errors). Passing numeric checks does **NOT** mean the animation looks good.

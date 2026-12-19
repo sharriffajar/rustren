@@ -4,7 +4,7 @@ description: Engineering verification, cross-platform CI safety, and release dis
 
 # Rustren Workspace Engineering Rules
 
-> **Routing:** For video scene authoring/debugging (JSON / Clipen / Sculta), start with [SKILL.md](SKILL.md) and [SCHEMA.md](SCHEMA.md). For Rust/repo changes, follow the engineering rules below.
+> **Routing:** For video scene authoring/debugging (JSON / Clipen / Sculta), start with [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md), then [SKILL.md](SKILL.md) and [SCHEMA.md](SCHEMA.md) only when needed. For Rust/repo changes, follow the engineering rules below.
 
 ## 1. Never Claim Verified Before Rebuild & Execution
 - Never claim a code change, fix, or feature is verified until the affected target has actually been rebuilt and executed after the final edit.
@@ -46,6 +46,8 @@ description: Engineering verification, cross-platform CI safety, and release dis
 3. **Audit visuals with full-resolution `rustren snapshot` frames at dense-text frames first**, fix all wrap/overlap/spacing issues, and only then run the single final render.
 4. **Contact sheets are only for presenting to the user, never for agent video debugging.** Always inspect individual full-resolution `rustren snapshot` PNGs at dense-text/problem frames; thumbnails hide text wrapping/overlap and cause false confidence.
 5. **Keep `target/` bounded without killing rebuild speed:** dev profile uses `debug = 1`; incremental stays enabled. When `target/` exceeds ~16 GiB, run `./scripts/prune-target.sh` (or `MAX_TARGET_GB=<n> ./scripts/prune-target.sh`) to remove only `incremental` caches, preserving compiled dependencies. Avoid routine `cargo clean`.
+6. **Full-duration preview contact sheet before claiming done/clean:** extract a contact sheet from 0s to the end of `preview_draft.mp4` (including every loop cycle) and inspect it visually; single-cycle or a few snapshots are not proof for a looping video.
+7. **Visual correctness before reports/validator vanity:** fix visible motion/geometry defects first, keep ANALYSIS/REPORT concise, and never spend tens of minutes on prose or 0-warning polish while the rendered result is wrong.
 
 ## 7. Verified Practices & Evidence
 - **Snapshot-only is the default visual audit:** `rustren snapshot -t ...` at dense-text/problem frames costs seconds and catches wrap/overlap before any video render; reserve `rustren render` for the explicit final pass.
@@ -64,4 +66,31 @@ description: Engineering verification, cross-platform CI safety, and release dis
 5. **Integrate:** place GLB under `assets/`, register per strict schema, run `rustren validate`, set studio (`clean_white` or `dark_studio`) and front 3/4 camera. Remember Sculta Z-up -> glTF Y-up: world delta `(dx, dy, dz)` becomes `(dx, dz, -dy)`.
 6. **Visual QA:** full-res `rustren snapshot` at representative angles/times; check silhouette, contact shadow, proportions, and moving parts; fix `.sculta` and regenerate GLB. Full video render only on explicit final request.
 7. **Deliver:** `.sculta`/generator source, `.glb`, preview snapshots, and validated `scene.json`.
+
+## 9. Agent Loop Protocol (Enforceable)
+
+> Cross-references §4 (draft-first/visual loops), §6 (workflow order), and §7 (evidence). Harness scope: **CLI subprocess/tool-loop time only**, not agent reasoning/session wall time.
+
+**Loop classes**
+- **Bootstrap (fresh agent/project):** read [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md) first; scaffold new projects with `python3 templates/agent-starter/generate_scene.py out/<project>`. Do not crawl the ~189 KB deep docs (`SCHEMA.md`, `schema.json`, `REFERENCE.md`) upfront; open them only when blocked.
+- **Brief** (small scene edits, docs, quick checks with existing assets): `rustren validate scene.json --error-format json` + `rustren layout scene.json --samples 3 --diagnose --issues-only`; no render.
+- **Detailed** (new video/motion/scene3d, multi-layer or generated scenes): validate + `rustren layout scene.json --samples 5 --diagnose --issues-only` + 2–3 full-res snapshots at dense-text frames; `--draft` for motion; full-duration contact sheet (0s to end) before claiming preview clean (§6.6); final render only when explicitly requested.
+
+**First-pass deliverable order (mandatory)**
+1. Run `validate`/`gate` early.
+2. Produce full-res snapshots / `--draft` before any prose.
+3. Extend to full-duration contact-sheet QA before claiming done/clean (§6.6).
+4. Keep the report last and concise; draft settings always apply (§4).
+
+**Time budgets — measured CLI gate vs policy session timebox**
+- **CLI gate budgets** (measured with `node scripts/agent-loop-bench.mjs` on a 320x180 1s 3-layer scene, headless/no network/GPU): baseline observed **brief 41.4–59.7 ms**, **detailed 113.4–211.0 ms**. Harness defaults (CI-headroom sanity gates): **2000 ms brief / 5000 ms detailed**; recommended tight local gate: **1000 ms brief / 3000 ms detailed** (`--budget-brief 1000 --budget-detailed 3000`). These gate CLI subprocess time only — never cite them as agent-loop timing.
+- **Agent-session timeboxes** (**policy targets, not harness-measured**; motivated by an observed ~2 h run for an 8 s 2D video): brief target **≤10 min**, stop/escalate at **20 min**; detailed first working draft **≤20 min**, stop/escalate at **60 min**.
+
+**Final verification, phase timing, limits**
+- **Final verification (one command):** after final render run `node scripts/verify-final.mjs out.mp4 --json-out verify.json` (runs `rustren qa --json` + `ffprobe`, checks metadata, exits non-zero on failure). **Skip final re-snapshots** if the full-duration draft contact sheet was already inspected clean; report last.
+- **Phase timestamps:** record start/end automatically with `node scripts/agent-loop-bench.mjs --phase-log <path> --phase-start`, `--phase-mark <first_asset|snapshot|draft|final|qa>` (repeatable), and `--phase-end` (prints per-phase elapsed/delta/percent JSON); `--phase-summary` reads an existing log. Canonical phases: `start, first_asset, snapshot, draft, final, qa, end`. Do not reconstruct timings from file mtimes.
+- Max **3 visual/rework loops** per task, then inspect a representative still or ask (§4); keep automated technical-fix attempts at 1–2 (SKILL §1.4).
+- **Stop and escalate** (report evidence + blocker; no silent retries or timebox extensions) on: repeated identical failure after 2–3 attempts; any CLI gate failure or session timebox expiry; missing fonts/assets/audio, permissions, network/GPU; or need to edit files outside ownership.
+- Final report: **≤1 page / ≤10 bullets**, evidence-first (exact commands + actual results, diff summary, limitations); never trade visible correctness for prose polish (§6.7).
+- Harness commands: `node scripts/agent-loop-bench.mjs` (add `--runs 5` / `--json-out <path>` for baseline samples), `node scripts/verify-final.mjs <mp4>`, `node --test tests/agent-loop-bench.test.mjs`, and `node --test tests/verify-final.test.mjs` (no full render, network, GPU, or optional `node_modules`).
 
