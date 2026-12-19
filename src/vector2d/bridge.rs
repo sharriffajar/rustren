@@ -127,7 +127,12 @@ mod tests {
 
     fn pixel(frame: &Vector2dFrame, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * frame.width + x) * 4) as usize;
-        [frame.rgba8[i], frame.rgba8[i + 1], frame.rgba8[i + 2], frame.rgba8[i + 3]]
+        [
+            frame.rgba8[i],
+            frame.rgba8[i + 1],
+            frame.rgba8[i + 2],
+            frame.rgba8[i + 3],
+        ]
     }
 
     #[test]
@@ -135,7 +140,11 @@ mod tests {
         let script = r##"artboard(w=100, h=80, bg="#112233"); flag = rect(50, 36, at=(25, 22)) | fill("#ff8800");"##;
         let frame = render(script, &opts(100, 80, true)).unwrap();
         assert_eq!(frame.rgba8.len(), 100 * 80 * 4);
-        assert_eq!(pixel(&frame, 0, 0)[3], 0, "forced transparent background expected");
+        assert_eq!(
+            pixel(&frame, 0, 0)[3],
+            0,
+            "forced transparent background expected"
+        );
         let center = pixel(&frame, 50, 40);
         assert!(center[3] > 200, "shape should be visible, got {center:?}");
         assert!(center[0] > center[2], "fill color should be orange");
@@ -151,13 +160,19 @@ mod tests {
         o.vars.insert("grow".into(), 1.0);
         let frame = render(script, &o).unwrap();
         let bar_px = pixel(&frame, 20, 50);
-        assert!(bar_px[1] > 200 && bar_px[0] < 40, "scalar binding bar visible: {bar_px:?}");
+        assert!(
+            bar_px[1] > 200 && bar_px[0] < 40,
+            "scalar binding bar visible: {bar_px:?}"
+        );
         let white = frame
             .rgba8
             .chunks_exact(4)
             .filter(|p| p[3] > 200 && p[0] > 180 && p[1] > 180 && p[2] > 180)
             .count();
-        assert!(white > 30, "default text outlines should be readable white text, got {white} white px");
+        assert!(
+            white > 30,
+            "default text outlines should be readable white text, got {white} white px"
+        );
     }
 
     #[test]
@@ -206,8 +221,14 @@ mod tests {
                 white += 1;
             }
         }
-        assert_eq!(black, 0, "filled Clipen text must not draw black counters/strokes");
-        assert!(orange > 1000, "orange pill/background should remain visible through glyph counters: {orange}");
+        assert_eq!(
+            black, 0,
+            "filled Clipen text must not draw black counters/strokes"
+        );
+        assert!(
+            orange > 1000,
+            "orange pill/background should remain visible through glyph counters: {orange}"
+        );
         assert!(white > 100, "filled Clipen text should be white: {white}");
 
         let doc = eval_script_with_vars(
@@ -219,9 +240,18 @@ mod tests {
         .unwrap();
         assert_eq!(doc.shapes.len(), 2);
         assert!(!doc.shapes[0].fill.is_none(), "filled text keeps its fill");
-        assert!(doc.shapes[0].stroke.is_none(), "filled text must not inherit a black stroke");
-        assert!(doc.shapes[1].fill.is_none(), "outline=false stroke text must have fill=none");
-        assert!(doc.shapes[1].stroke.is_some(), "stroke text keeps explicit stroke");
+        assert!(
+            doc.shapes[0].stroke.is_none(),
+            "filled text must not inherit a black stroke"
+        );
+        assert!(
+            doc.shapes[1].fill.is_none(),
+            "outline=false stroke text must have fill=none"
+        );
+        assert!(
+            doc.shapes[1].stroke.is_some(),
+            "stroke text keeps explicit stroke"
+        );
     }
 
     #[test]
@@ -229,7 +259,10 @@ mod tests {
         let src = [255, 255, 255, 255, 0, 0, 0, 0];
         let up = upscale_rgba_bilinear(&src, 2, 1, 4, 1);
         let mid = [up[4], up[5], up[6], up[7]];
-        assert!(mid[3] > 0 && mid[3] < 255, "edge alpha should interpolate: {mid:?}");
+        assert!(
+            mid[3] > 0 && mid[3] < 255,
+            "edge alpha should interpolate: {mid:?}"
+        );
         assert!(
             mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
             "straight-alpha upscale must not darken white toward transparent black: {mid:?}"
@@ -240,9 +273,16 @@ mod tests {
     fn underscore_helper_masks_do_not_render_as_stray_shapes() {
         let script = r##"artboard(w=100, h=100); _mask = rect(40, 40, at=(10, 10)) | fill("#ff0000"); line = line((0, 30), (100, 30)) | stroke("#ffffff", width=4) | clip(_mask);"##;
         let frame = render(script, &opts(100, 100, true)).unwrap();
-        assert_eq!(pixel(&frame, 20, 20)[3], 0, "mask helper shape must not be emitted");
+        assert_eq!(
+            pixel(&frame, 20, 20)[3],
+            0,
+            "mask helper shape must not be emitted"
+        );
         let inside_line = pixel(&frame, 25, 30);
-        assert!(inside_line[3] > 100 && inside_line[0] > 150, "clipped stroke visible inside mask: {inside_line:?}");
+        assert!(
+            inside_line[3] > 100 && inside_line[0] > 150,
+            "clipped stroke visible inside mask: {inside_line:?}"
+        );
         assert_eq!(pixel(&frame, 75, 30)[3], 0, "stroke clipped outside mask");
     }
 
@@ -256,14 +296,24 @@ mod tests {
         let a = render(script, &o).unwrap();
         let mut red_a = 0usize;
         for px in a.rgba8.chunks_exact(4) {
-            if px[1] > 200 && px[0] < 40 { red_a += 1; }
+            if px[1] > 200 && px[0] < 40 {
+                red_a += 1;
+            }
         }
         o.vars.insert("t".into(), 1.0);
         let b = render(script, &o).unwrap();
         assert_ne!(a.rgba8, b.rgba8, "t variable must move the shape");
         assert!(red_a > 50);
 
-        let up = upscale_rgba_bilinear(&[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255], 2, 2, 4, 4);
+        let up = upscale_rgba_bilinear(
+            &[
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+            ],
+            2,
+            2,
+            4,
+            4,
+        );
         assert_eq!(up.len(), 4 * 4 * 4);
         assert_eq!(&up[0..4], &[255, 0, 0, 255]);
     }

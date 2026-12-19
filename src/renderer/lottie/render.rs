@@ -452,4 +452,3 @@ pub(super) fn eval_ks(ks: &Value, frame: f32) -> (Transform, f32) {
         .post_concat(Transform::from_translate(p[0], p[1]));
     (tf, o.clamp(0.0, 1.0))
 }
-

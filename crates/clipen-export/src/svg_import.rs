@@ -162,7 +162,8 @@ pub fn import_svg(src: &str) -> Result<Document, SvgImportError> {
                                     );
                                     if !raw.is_empty() {
                                         shape_idx += 1;
-                                        let name = at.id.unwrap_or_else(|| format!("svg_{shape_idx}"));
+                                        let name =
+                                            at.id.unwrap_or_else(|| format!("svg_{shape_idx}"));
                                         let sh = build_shape(
                                             name,
                                             raw.transform(at.xf),
@@ -291,9 +292,17 @@ pub fn import_svg(src: &str) -> Result<Document, SvgImportError> {
                                 let ux = get_f64(&attrs, "x", 0.0);
                                 let uy = get_f64(&attrs, "y", 0.0);
                                 let mut use_xf = cur_xf.then(Affine2::translate(ux, uy));
-                                if let Some(&(vx, vy, vw, vh)) = defs.symbol_viewboxes.get(target_id) {
-                                    let uw = attrs.get("width").and_then(|s| parse_svg_len(s)).unwrap_or(vw);
-                                    let uh = attrs.get("height").and_then(|s| parse_svg_len(s)).unwrap_or(vh);
+                                if let Some(&(vx, vy, vw, vh)) =
+                                    defs.symbol_viewboxes.get(target_id)
+                                {
+                                    let uw = attrs
+                                        .get("width")
+                                        .and_then(|s| parse_svg_len(s))
+                                        .unwrap_or(vw);
+                                    let uh = attrs
+                                        .get("height")
+                                        .and_then(|s| parse_svg_len(s))
+                                        .unwrap_or(vh);
                                     if vw > 1e-6 && vh > 1e-6 {
                                         use_xf = use_xf
                                             .then(Affine2::scale(uw / vw, uh / vh))
@@ -614,7 +623,10 @@ fn collect_svg_defs(tokens: &[XmlToken<'_>]) -> SvgDefs {
                     let cy = get_f64(&attrs, "cy", 50.0);
                     let r = get_f64(&attrs, "r", 50.0).max(0.01);
                     let focal = if attrs.contains_key("fx") || attrs.contains_key("fy") {
-                        Some(Vec2::new(get_f64(&attrs, "fx", cx), get_f64(&attrs, "fy", cy)))
+                        Some(Vec2::new(
+                            get_f64(&attrs, "fx", cx),
+                            get_f64(&attrs, "fy", cy),
+                        ))
                     } else {
                         None
                     };
@@ -673,7 +685,8 @@ fn collect_svg_defs(tokens: &[XmlToken<'_>]) -> SvgDefs {
                     if let Some(vb) = attrs.get("viewBox") {
                         let nums = parse_number_list(vb);
                         if nums.len() >= 4 {
-                            symbol_viewboxes.insert(id.clone(), (nums[0], nums[1], nums[2], nums[3]));
+                            symbol_viewboxes
+                                .insert(id.clone(), (nums[0], nums[1], nums[2], nums[3]));
                         }
                     }
                     cur_symbol = Some((id.clone(), Path2D::default()));
@@ -773,9 +786,7 @@ fn tokenize_xml(src: &str) -> Vec<XmlToken<'_>> {
 
 fn parse_tag_name_and_attrs(body: &str) -> (&str, BTreeMap<String, String>) {
     let body = body.trim();
-    let name_end = body
-        .find(|c: char| c.is_whitespace())
-        .unwrap_or(body.len());
+    let name_end = body.find(|c: char| c.is_whitespace()).unwrap_or(body.len());
     let name = &body[..name_end];
     let mut attrs = BTreeMap::new();
     let mut rest = body[name_end..].trim();
@@ -954,12 +965,18 @@ fn apply_attrs_to_style(
     if let Some(v) = merged.get("opacity").and_then(|s| s.parse::<f64>().ok()) {
         st.opacity = (st.opacity * v).clamp(0.0, 1.0);
     }
-    if let Some(v) = merged.get("fill-opacity").and_then(|s| s.parse::<f64>().ok()) {
+    if let Some(v) = merged
+        .get("fill-opacity")
+        .and_then(|s| s.parse::<f64>().ok())
+    {
         if let Paint::Solid(ref mut c) = st.fill {
             c.a = (c.a * v).clamp(0.0, 1.0);
         }
     }
-    if let Some(v) = merged.get("stroke-opacity").and_then(|s| s.parse::<f64>().ok()) {
+    if let Some(v) = merged
+        .get("stroke-opacity")
+        .and_then(|s| s.parse::<f64>().ok())
+    {
         if let Some(Paint::Solid(ref mut c)) = st.stroke {
             c.a = (c.a * v).clamp(0.0, 1.0);
         }
@@ -971,7 +988,10 @@ fn apply_attrs_to_style(
             FillRule::NonZero
         };
     }
-    if let Some(v) = merged.get("mix-blend-mode").and_then(|s| BlendMode::parse(s)) {
+    if let Some(v) = merged
+        .get("mix-blend-mode")
+        .and_then(|s| BlendMode::parse(s))
+    {
         st.blend_mode = v;
     }
     if let Some(v) = merged.get("clip-path") {
@@ -1434,7 +1454,9 @@ fn svg_arc_to_cubics(
 
     let vec_angle = |ux: f64, uy: f64, vx: f64, vy: f64| -> f64 {
         let dot = ux * vx + uy * vy;
-        let len = ((ux * ux + uy * uy) * (vx * vx + vy * vy)).sqrt().max(1e-18);
+        let len = ((ux * ux + uy * uy) * (vx * vx + vy * vy))
+            .sqrt()
+            .max(1e-18);
         let a = (dot / len).clamp(-1.0, 1.0).acos();
         if ux * vy - uy * vx < 0.0 {
             -a

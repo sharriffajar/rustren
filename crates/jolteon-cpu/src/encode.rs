@@ -65,7 +65,13 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let pa = (p - a).abs();
     let pb = (p - b).abs();
     let pc = (p - c).abs();
-    if pa <= pb && pa <= pc { a as u8 } else if pb <= pc { b as u8 } else { c as u8 }
+    if pa <= pb && pa <= pc {
+        a as u8
+    } else if pb <= pc {
+        b as u8
+    } else {
+        c as u8
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -95,7 +101,13 @@ struct BitWriter {
 }
 
 impl BitWriter {
-    fn new(cap: usize) -> Self { Self { out: Vec::with_capacity(cap), buf: 0, bits: 0 } }
+    fn new(cap: usize) -> Self {
+        Self {
+            out: Vec::with_capacity(cap),
+            buf: 0,
+            bits: 0,
+        }
+    }
     #[inline(always)]
     fn write_bits(&mut self, val: u32, n: u32) {
         self.buf |= (val as u64) << self.bits;
@@ -120,7 +132,9 @@ impl BitWriter {
     }
     fn finish(mut self) -> Vec<u8> {
         self.flush_bytes();
-        if self.bits > 0 { self.out.push(self.buf as u8); }
+        if self.bits > 0 {
+            self.out.push(self.buf as u8);
+        }
         self.out
     }
 }
@@ -135,16 +149,18 @@ fn emit_fixed_lit(bw: &mut BitWriter, sym: u32) {
 fn emit_fixed_len_dist1(bw: &mut BitWriter, run: usize) {
     // Encode run (3..=258) at distance=1 (dist code 0 => 5 bits of 0)
     const LEN_BASE: [usize; 29] = [
-        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
-        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
+        131, 163, 195, 227, 258,
     ];
     const LEN_EXTRA: [u32; 29] = [
-        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
-        3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
     ];
     let mut idx = 28usize;
     for k in 0..28 {
-        if run < LEN_BASE[k + 1] { idx = k; break; }
+        if run < LEN_BASE[k + 1] {
+            idx = k;
+            break;
+        }
     }
     let sym = 257 + idx as u32;
     if sym <= 279 {
@@ -196,7 +212,11 @@ fn zlib_compress_fast(data: &[u8]) -> Vec<u8> {
     out
 }
 
-fn write_png_chunk_io<W: std::io::Write>(w: &mut W, tag: &[u8; 4], payload: &[u8]) -> std::io::Result<()> {
+fn write_png_chunk_io<W: std::io::Write>(
+    w: &mut W,
+    tag: &[u8; 4],
+    payload: &[u8],
+) -> std::io::Result<()> {
     w.write_all(&(payload.len() as u32).to_be_bytes())?;
     w.write_all(tag)?;
     w.write_all(payload)?;
@@ -360,7 +380,14 @@ struct BitReader<'a> {
 }
 
 impl<'a> BitReader<'a> {
-    fn new(data: &'a [u8]) -> Self { Self { data, pos: 0, buf: 0, bits: 0 } }
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            pos: 0,
+            buf: 0,
+            bits: 0,
+        }
+    }
     #[inline(always)]
     fn fill(&mut self) {
         while self.bits <= 56 && self.pos < self.data.len() {
@@ -371,9 +398,13 @@ impl<'a> BitReader<'a> {
     }
     #[inline(always)]
     fn read_bits(&mut self, n: u32) -> Result<u32, String> {
-        if n == 0 { return Ok(0); }
+        if n == 0 {
+            return Ok(0);
+        }
         self.fill();
-        if self.bits < n { return Err("inflate: unexpected EOF".into()); }
+        if self.bits < n {
+            return Err("inflate: unexpected EOF".into());
+        }
         let v = (self.buf & ((1u64 << n) - 1)) as u32;
         self.buf >>= n;
         self.bits -= n;
@@ -404,8 +435,12 @@ impl HuffTable {
     fn from_lengths(lengths: &[u8]) -> Result<Self, String> {
         let mut counts = [0u16; 16];
         for &l in lengths {
-            if l > 15 { return Err("inflate: invalid code length".into()); }
-            if l > 0 { counts[l as usize] += 1; }
+            if l > 15 {
+                return Err("inflate: invalid code length".into());
+            }
+            if l > 0 {
+                counts[l as usize] += 1;
+            }
         }
         let mut offsets = [0u16; 16];
         let mut total = 0u16;
@@ -448,7 +483,11 @@ impl HuffTable {
             }
             code <<= 1;
         }
-        Ok(Self { fast, counts, symbols })
+        Ok(Self {
+            fast,
+            counts,
+            symbols,
+        })
     }
 
     #[inline(always)]
@@ -489,7 +528,9 @@ pub fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Pure-Rust zlib inflate with exact pre-allocated output capacity (avoids 2× Vec doubling on large PNGs).
 pub fn zlib_decompress_with_capacity(data: &[u8], cap: usize) -> Result<Vec<u8>, String> {
-    if data.len() < 6 { return Err("zlib: truncated stream".into()); }
+    if data.len() < 6 {
+        return Err("zlib: truncated stream".into());
+    }
     inflate_raw_with_capacity(&data[2..data.len() - 4], cap)
 }
 
@@ -500,22 +541,23 @@ pub fn inflate_raw(data: &[u8]) -> Result<Vec<u8>, String> {
 
 fn inflate_raw_with_capacity(data: &[u8], cap: usize) -> Result<Vec<u8>, String> {
     const LEN_BASE: [usize; 29] = [
-        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
-        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
+        131, 163, 195, 227, 258,
     ];
     const LEN_EX: [u32; 29] = [
-        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
-        3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
     ];
     const DIST_BASE: [usize; 30] = [
-        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
-        257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+        2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
     ];
     const DIST_EX: [u32; 30] = [
-        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
-        7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
+        13, 13,
     ];
-    const CL_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+    const CL_ORDER: [usize; 19] = [
+        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+    ];
 
     let mut br = BitReader::new(data);
     let mut out = Vec::with_capacity(cap);
@@ -533,10 +575,18 @@ fn inflate_raw_with_capacity(data: &[u8], cap: usize) -> Result<Vec<u8>, String>
         } else if btype == 1 || btype == 2 {
             let (lit_tbl, dist_tbl) = if btype == 1 {
                 let mut ll = [0u8; 288];
-                for i in 0..=143 { ll[i] = 8; }
-                for i in 144..=255 { ll[i] = 9; }
-                for i in 256..=279 { ll[i] = 7; }
-                for i in 280..=287 { ll[i] = 8; }
+                for i in 0..=143 {
+                    ll[i] = 8;
+                }
+                for i in 144..=255 {
+                    ll[i] = 9;
+                }
+                for i in 256..=279 {
+                    ll[i] = 7;
+                }
+                for i in 280..=287 {
+                    ll[i] = 8;
+                }
                 let dl = [5u8; 32];
                 (HuffTable::from_lengths(&ll)?, HuffTable::from_lengths(&dl)?)
             } else {
@@ -558,7 +608,12 @@ fn inflate_raw_with_capacity(data: &[u8], cap: usize) -> Result<Vec<u8>, String>
                     } else if sym == 16 {
                         let rep = br.read_bits(2)? as usize + 3;
                         let prev = if i > 0 { lens[i - 1] } else { 0 };
-                        for _ in 0..rep { if i < lens.len() { lens[i] = prev; i += 1; } }
+                        for _ in 0..rep {
+                            if i < lens.len() {
+                                lens[i] = prev;
+                                i += 1;
+                            }
+                        }
                     } else if sym == 17 {
                         let rep = br.read_bits(3)? as usize + 3;
                         i = (i + rep).min(lens.len());
@@ -567,7 +622,10 @@ fn inflate_raw_with_capacity(data: &[u8], cap: usize) -> Result<Vec<u8>, String>
                         i = (i + rep).min(lens.len());
                     }
                 }
-                (HuffTable::from_lengths(&lens[..hlit])?, HuffTable::from_lengths(&lens[hlit..])?)
+                (
+                    HuffTable::from_lengths(&lens[..hlit])?,
+                    HuffTable::from_lengths(&lens[hlit..])?,
+                )
             };
 
             loop {
@@ -578,12 +636,18 @@ fn inflate_raw_with_capacity(data: &[u8], cap: usize) -> Result<Vec<u8>, String>
                     break;
                 } else {
                     let l_idx = sym - 257;
-                    if l_idx >= 29 { return Err("inflate: bad length sym".into()); }
+                    if l_idx >= 29 {
+                        return Err("inflate: bad length sym".into());
+                    }
                     let length = LEN_BASE[l_idx] + br.read_bits(LEN_EX[l_idx])? as usize;
                     let d_idx = dist_tbl.decode(&mut br)? as usize;
-                    if d_idx >= 30 { return Err("inflate: bad dist sym".into()); }
+                    if d_idx >= 30 {
+                        return Err("inflate: bad dist sym".into());
+                    }
                     let dist = DIST_BASE[d_idx] + br.read_bits(DIST_EX[d_idx])? as usize;
-                    if dist == 0 || dist > out.len() { return Err("inflate: bad backreference".into()); }
+                    if dist == 0 || dist > out.len() {
+                        return Err("inflate: bad backreference".into());
+                    }
                     for _ in 0..length {
                         let b = out[out.len() - dist];
                         out.push(b);
@@ -593,7 +657,9 @@ fn inflate_raw_with_capacity(data: &[u8], cap: usize) -> Result<Vec<u8>, String>
         } else {
             return Err("inflate: invalid block type 3".into());
         }
-        if bfinal != 0 { break; }
+        if bfinal != 0 {
+            break;
+        }
     }
     Ok(out)
 }
@@ -612,9 +678,12 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let mut palette: Vec<[u8; 3]> = Vec::new();
 
     while pos + 12 <= bytes.len() {
-        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
         let tag = &bytes[pos + 4..pos + 8];
-        if pos + 12 + len > bytes.len() { break; }
+        if pos + 12 + len > bytes.len() {
+            break;
+        }
         let payload = &bytes[pos + 8..pos + 8 + len];
         match tag {
             b"IHDR" if len >= 13 => {
@@ -635,8 +704,12 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         pos += 12 + len;
     }
 
-    if width == 0 || height == 0 { return Err("png: missing IHDR".into()); }
-    if bit_depth != 8 { return Err(format!("png: unsupported bit depth {bit_depth}")); }
+    if width == 0 || height == 0 {
+        return Err("png: missing IHDR".into());
+    }
+    if bit_depth != 8 {
+        return Err(format!("png: unsupported bit depth {bit_depth}"));
+    }
     let bpp: usize = match color_type {
         0 => 1, // Grayscale
         2 => 3, // RGB
@@ -652,7 +725,9 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let expected = h.saturating_mul(stride + 1);
     let raw = zlib_decompress_with_capacity(&idat, expected)?;
     drop(idat);
-    if raw.len() < expected { return Err("png: truncated scanlines".into()); }
+    if raw.len() < expected {
+        return Err("png: truncated scanlines".into());
+    }
 
     // Unfilter scanlines streaming row-by-row directly into final RGBA8 (avoids a full H*stride `recon` copy!).
     let mut prev_row = vec![0u8; stride];
@@ -676,10 +751,14 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         }
         match color_type {
             0 => {
-                for &g in &curr_row[..w] { rgba.extend_from_slice(&[g, g, g, 255]); }
+                for &g in &curr_row[..w] {
+                    rgba.extend_from_slice(&[g, g, g, 255]);
+                }
             }
             2 => {
-                for px in curr_row.chunks_exact(3) { rgba.extend_from_slice(&[px[0], px[1], px[2], 255]); }
+                for px in curr_row.chunks_exact(3) {
+                    rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
             }
             3 => {
                 for &idx in &curr_row[..w] {
@@ -688,7 +767,9 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
                 }
             }
             4 => {
-                for px in curr_row.chunks_exact(2) { rgba.extend_from_slice(&[px[0], px[0], px[0], px[1]]); }
+                for px in curr_row.chunks_exact(2) {
+                    rgba.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+                }
             }
             6 => {
                 rgba.extend_from_slice(&curr_row);
@@ -735,8 +816,10 @@ pub fn encode_openexr(buf: &RenderBuffers, scene: &Scene) -> Vec<u8> {
     out.extend_from_slice(&2u32.to_le_bytes());
 
     let write_attr = |out: &mut Vec<u8>, name: &str, ty: &str, val: &[u8]| {
-        out.extend_from_slice(name.as_bytes()); out.push(0);
-        out.extend_from_slice(ty.as_bytes()); out.push(0);
+        out.extend_from_slice(name.as_bytes());
+        out.push(0);
+        out.extend_from_slice(ty.as_bytes());
+        out.push(0);
         out.extend_from_slice(&(val.len() as u32).to_le_bytes());
         out.extend_from_slice(val);
     };
@@ -771,7 +854,12 @@ pub fn encode_openexr(buf: &RenderBuffers, scene: &Scene) -> Vec<u8> {
     swc[0..4].copy_from_slice(&0.0f32.to_le_bytes());
     swc[4..8].copy_from_slice(&0.0f32.to_le_bytes());
     write_attr(&mut out, "screenWindowCenter", "v2f", &swc);
-    write_attr(&mut out, "screenWindowWidth", "float", &1.0f32.to_le_bytes());
+    write_attr(
+        &mut out,
+        "screenWindowWidth",
+        "float",
+        &1.0f32.to_le_bytes(),
+    );
 
     // Cryptomatte v1.2.0 manifest metadata
     let mut manifest = String::from("{");
@@ -781,14 +869,36 @@ pub fn encode_openexr(buf: &RenderBuffers, scene: &Scene) -> Vec<u8> {
         if (obj.id as usize) < id_to_hash.len() {
             id_to_hash[obj.id as usize] = hf;
         }
-        if i > 0 { manifest.push(','); }
+        if i > 0 {
+            manifest.push(',');
+        }
         manifest.push_str(&format!("\"{}\":\"{:08x}\"", obj.name, h32));
     }
     manifest.push('}');
-    write_attr(&mut out, "cryptomatte/f834d0a/conversion", "string", b"uint32_to_float32");
-    write_attr(&mut out, "cryptomatte/f834d0a/hash", "string", b"MurmurHash3_32");
-    write_attr(&mut out, "cryptomatte/f834d0a/name", "string", b"CryptoObject");
-    write_attr(&mut out, "cryptomatte/f834d0a/manifest", "string", manifest.as_bytes());
+    write_attr(
+        &mut out,
+        "cryptomatte/f834d0a/conversion",
+        "string",
+        b"uint32_to_float32",
+    );
+    write_attr(
+        &mut out,
+        "cryptomatte/f834d0a/hash",
+        "string",
+        b"MurmurHash3_32",
+    );
+    write_attr(
+        &mut out,
+        "cryptomatte/f834d0a/name",
+        "string",
+        b"CryptoObject",
+    );
+    write_attr(
+        &mut out,
+        "cryptomatte/f834d0a/manifest",
+        "string",
+        manifest.as_bytes(),
+    );
 
     // End of header
     out.push(0);
@@ -798,25 +908,41 @@ pub fn encode_openexr(buf: &RenderBuffers, scene: &Scene) -> Vec<u8> {
     out.resize(offset_table_pos + h * 8, 0);
 
     // Per-scanline byte size
-    let bytes_per_pixel: usize = channels.iter().map(|&(_, t)| if t == 1 { 2 } else { 4 }).sum();
+    let bytes_per_pixel: usize = channels
+        .iter()
+        .map(|&(_, t)| if t == 1 { 2 } else { 4 })
+        .sum();
     let scan_bytes = (w * bytes_per_pixel) as u32;
 
     for y in 0..h {
         let line_offset = out.len() as u64;
-        out[offset_table_pos + y * 8..offset_table_pos + (y + 1) * 8].copy_from_slice(&line_offset.to_le_bytes());
+        out[offset_table_pos + y * 8..offset_table_pos + (y + 1) * 8]
+            .copy_from_slice(&line_offset.to_le_bytes());
         out.extend_from_slice(&(y as i32).to_le_bytes());
         out.extend_from_slice(&scan_bytes.to_le_bytes());
 
         let row = y * w;
         // 1. A (f16)
-        for x in 0..w { out.extend_from_slice(&f32_to_f16(buf.alpha[row + x]).to_le_bytes()); }
-        // 2. B (f16)
-        for x in 0..w { out.extend_from_slice(&f32_to_f16(buf.beauty[row + x].z).to_le_bytes()); }
-        // 3..6. CryptoObject00.{A,B,G,R} (f32) — R=rank0_id, G=rank0_cov, B=0, A=0
-        for _ in 0..w { out.extend_from_slice(&0.0f32.to_le_bytes()); } // A
-        for _ in 0..w { out.extend_from_slice(&0.0f32.to_le_bytes()); } // B
         for x in 0..w {
-            let cov = if buf.obj_id[row + x] != 0 { 1.0f32 } else { 0.0f32 };
+            out.extend_from_slice(&f32_to_f16(buf.alpha[row + x]).to_le_bytes());
+        }
+        // 2. B (f16)
+        for x in 0..w {
+            out.extend_from_slice(&f32_to_f16(buf.beauty[row + x].z).to_le_bytes());
+        }
+        // 3..6. CryptoObject00.{A,B,G,R} (f32) — R=rank0_id, G=rank0_cov, B=0, A=0
+        for _ in 0..w {
+            out.extend_from_slice(&0.0f32.to_le_bytes());
+        } // A
+        for _ in 0..w {
+            out.extend_from_slice(&0.0f32.to_le_bytes());
+        } // B
+        for x in 0..w {
+            let cov = if buf.obj_id[row + x] != 0 {
+                1.0f32
+            } else {
+                0.0f32
+            };
             out.extend_from_slice(&cov.to_le_bytes());
         } // G
         for x in 0..w {
@@ -824,36 +950,62 @@ pub fn encode_openexr(buf: &RenderBuffers, scene: &Scene) -> Vec<u8> {
             let hid = id_to_hash.get(oid).copied().unwrap_or(0.0);
             out.extend_from_slice(&hid.to_le_bytes());
         } // R
-        // 7. G (f16)
-        for x in 0..w { out.extend_from_slice(&f32_to_f16(buf.beauty[row + x].y).to_le_bytes()); }
+          // 7. G (f16)
+        for x in 0..w {
+            out.extend_from_slice(&f32_to_f16(buf.beauty[row + x].y).to_le_bytes());
+        }
         // 8. R (f16)
-        for x in 0..w { out.extend_from_slice(&f32_to_f16(buf.beauty[row + x].x).to_le_bytes()); }
+        for x in 0..w {
+            out.extend_from_slice(&f32_to_f16(buf.beauty[row + x].x).to_le_bytes());
+        }
         // 9. Z (f32)
         for x in 0..w {
-            let z = if buf.depth[row + x].is_finite() { buf.depth[row + x] } else { 0.0 };
+            let z = if buf.depth[row + x].is_finite() {
+                buf.depth[row + x]
+            } else {
+                0.0
+            };
             out.extend_from_slice(&z.to_le_bytes());
         }
         // 10..12. albedo.{B,G,R} (f16)
-        for x in 0..w { out.extend_from_slice(&f32_to_f16(buf.albedo[row + x].z).to_le_bytes()); }
-        for x in 0..w { out.extend_from_slice(&f32_to_f16(buf.albedo[row + x].y).to_le_bytes()); }
-        for x in 0..w { out.extend_from_slice(&f32_to_f16(buf.albedo[row + x].x).to_le_bytes()); }
+        for x in 0..w {
+            out.extend_from_slice(&f32_to_f16(buf.albedo[row + x].z).to_le_bytes());
+        }
+        for x in 0..w {
+            out.extend_from_slice(&f32_to_f16(buf.albedo[row + x].y).to_le_bytes());
+        }
+        for x in 0..w {
+            out.extend_from_slice(&f32_to_f16(buf.albedo[row + x].x).to_le_bytes());
+        }
         // 13. normal.Z (f16)
-        for x in 0..w { out.extend_from_slice(&f32_to_f16(buf.normal[row + x].z).to_le_bytes()); }
+        for x in 0..w {
+            out.extend_from_slice(&f32_to_f16(buf.normal[row + x].z).to_le_bytes());
+        }
     }
     out
 }
 
 /// Stitch a grid of equal-sized RGBA8 tiles into a single contact sheet PNG (`cols × rows`).
-pub fn compose_contact_sheet(tiles: &[Vec<u8>], tile_w: u32, tile_h: u32, cols: u32, rows: u32) -> Vec<u8> {
+pub fn compose_contact_sheet(
+    tiles: &[Vec<u8>],
+    tile_w: u32,
+    tile_h: u32,
+    cols: u32,
+    rows: u32,
+) -> Vec<u8> {
     let out_w = tile_w * cols;
     let out_h = tile_h * rows;
     let mut canvas = vec![24u8; (out_w * out_h * 4) as usize];
-    for p in canvas.chunks_exact_mut(4) { p[3] = 255; }
+    for p in canvas.chunks_exact_mut(4) {
+        p[3] = 255;
+    }
 
     for (ti, tile) in tiles.iter().enumerate() {
         let cx = (ti as u32) % cols;
         let cy = (ti as u32) / cols;
-        if cy >= rows { break; }
+        if cy >= rows {
+            break;
+        }
         let ox = (cx * tile_w) as usize;
         let oy = (cy * tile_h) as usize;
         for y in 0..tile_h as usize {
@@ -910,6 +1062,9 @@ mod tests {
 
         let (dw, dh, decoded) = decode_png_rgba(&out).expect("stream PNG must decode cleanly");
         assert_eq!((dw, dh), (w, h));
-        assert_eq!(decoded, rgba, "StreamPngEncoder must roundtrip bit-identically");
+        assert_eq!(
+            decoded, rgba,
+            "StreamPngEncoder must roundtrip bit-identically"
+        );
     }
 }

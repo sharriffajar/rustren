@@ -5,8 +5,8 @@
 use std::f64::consts::TAU;
 
 use clipen_geom::{
-    curve_through, path_intersections, Affine2, CubicBez, LineSeg, Path2D, Segment, Subpath, Vec2,
-    path::DEFAULT_CUBIC_TOL,
+    curve_through, path::DEFAULT_CUBIC_TOL, path_intersections, Affine2, CubicBez, LineSeg, Path2D,
+    Segment, Subpath, Vec2,
 };
 
 use crate::boolean::point_in_poly_even_odd;
@@ -170,11 +170,15 @@ pub fn extend_mutual(a: &Path2D, b: &Path2D) -> Path2D {
 
     let mut sa_out = sa.clone();
     if ta > 1e-7 {
-        sa_out.segments.push(Segment::Line(LineSeg::new(a_end, meet)));
+        sa_out
+            .segments
+            .push(Segment::Line(LineSeg::new(a_end, meet)));
     }
     let mut sb_out = sb.clone();
     if tb > 1e-7 {
-        sb_out.segments.push(Segment::Line(LineSeg::new(b_end, meet)));
+        sb_out
+            .segments
+            .push(Segment::Line(LineSeg::new(b_end, meet)));
     }
     Path2D::new(vec![sa_out, sb_out])
 }
@@ -616,7 +620,10 @@ fn hatch_single_angle(path: &Path2D, angle_deg: f64, spacing: f64) -> Path2D {
                 }
             }
             if inside && p0.dist(p1) > 1e-4 {
-                subpaths.push(Subpath::new(vec![Segment::Line(LineSeg::new(p0, p1))], false));
+                subpaths.push(Subpath::new(
+                    vec![Segment::Line(LineSeg::new(p0, p1))],
+                    false,
+                ));
             }
         }
         n_val += spacing;

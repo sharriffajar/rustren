@@ -125,62 +125,110 @@ fn tokenize(src: &str) -> Result<Vec<Token>, ParseError> {
                 }
             }
             b'(' => {
-                tokens.push(Token { kind: TokKind::LParen, line, col });
+                tokens.push(Token {
+                    kind: TokKind::LParen,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b')' => {
-                tokens.push(Token { kind: TokKind::RParen, line, col });
+                tokens.push(Token {
+                    kind: TokKind::RParen,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b'[' => {
-                tokens.push(Token { kind: TokKind::LBracket, line, col });
+                tokens.push(Token {
+                    kind: TokKind::LBracket,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b']' => {
-                tokens.push(Token { kind: TokKind::RBracket, line, col });
+                tokens.push(Token {
+                    kind: TokKind::RBracket,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b',' => {
-                tokens.push(Token { kind: TokKind::Comma, line, col });
+                tokens.push(Token {
+                    kind: TokKind::Comma,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b'=' => {
-                tokens.push(Token { kind: TokKind::Eq, line, col });
+                tokens.push(Token {
+                    kind: TokKind::Eq,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b'|' => {
-                tokens.push(Token { kind: TokKind::Pipe, line, col });
+                tokens.push(Token {
+                    kind: TokKind::Pipe,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b';' => {
-                tokens.push(Token { kind: TokKind::Semi, line, col });
+                tokens.push(Token {
+                    kind: TokKind::Semi,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b'+' => {
-                tokens.push(Token { kind: TokKind::Plus, line, col });
+                tokens.push(Token {
+                    kind: TokKind::Plus,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b'-' => {
-                tokens.push(Token { kind: TokKind::Minus, line, col });
+                tokens.push(Token {
+                    kind: TokKind::Minus,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b'*' => {
-                tokens.push(Token { kind: TokKind::Star, line, col });
+                tokens.push(Token {
+                    kind: TokKind::Star,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
             b'/' => {
-                tokens.push(Token { kind: TokKind::Slash, line, col });
+                tokens.push(Token {
+                    kind: TokKind::Slash,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
@@ -230,7 +278,11 @@ fn tokenize(src: &str) -> Result<Vec<Token>, ParseError> {
                     i += 1;
                     col += 1;
                 }
-                if i < bytes.len() && bytes[i] == b'.' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+                if i < bytes.len()
+                    && bytes[i] == b'.'
+                    && i + 1 < bytes.len()
+                    && bytes[i + 1].is_ascii_digit()
+                {
                     i += 1;
                     col += 1;
                     while i < bytes.len() && bytes[i].is_ascii_digit() {
@@ -330,7 +382,9 @@ impl Parser {
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
         // Check `ident = pipeline` or `ident = scalar/list expression`
         if let TokKind::Ident(name) = &self.peek().kind {
-            if self.pos + 1 < self.tokens.len() && matches!(self.tokens[self.pos + 1].kind, TokKind::Eq) {
+            if self.pos + 1 < self.tokens.len()
+                && matches!(self.tokens[self.pos + 1].kind, TokKind::Eq)
+            {
                 let name = name.clone();
                 self.bump(); // ident
                 self.bump(); // =
@@ -341,7 +395,10 @@ impl Parser {
                         Expr::Call(call) => call,
                         Expr::Ident(id) => Call {
                             name: "__ref".to_owned(),
-                            args: vec![Arg { name: None, expr: Expr::Ident(id) }],
+                            args: vec![Arg {
+                                name: None,
+                                expr: Expr::Ident(id),
+                            }],
                         },
                         other => {
                             let t = self.peek();
@@ -414,7 +471,9 @@ impl Parser {
         loop {
             self.skip_newlines();
             let arg = if let TokKind::Ident(k) = &self.peek().kind {
-                if self.pos + 1 < self.tokens.len() && matches!(self.tokens[self.pos + 1].kind, TokKind::Eq) {
+                if self.pos + 1 < self.tokens.len()
+                    && matches!(self.tokens[self.pos + 1].kind, TokKind::Eq)
+                {
                     let key = k.clone();
                     self.bump();
                     self.bump();

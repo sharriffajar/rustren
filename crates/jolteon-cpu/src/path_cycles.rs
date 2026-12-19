@@ -124,27 +124,39 @@ impl LightSampler {
             let p = match l.kind {
                 LightKind::Sun { .. } => l.color.luminance() * l.power * 20.0,
                 _ => l.color.luminance() * l.power,
-            }.max(1e-4);
+            }
+            .max(1e-4);
             acc += p;
             cdf.push(acc);
         }
         if acc > 0.0 {
             let inv = 1.0 / acc;
-            for v in &mut cdf { *v *= inv; }
-            if let Some(last) = cdf.last_mut() { *last = 1.0; }
+            for v in &mut cdf {
+                *v *= inv;
+            }
+            if let Some(last) = cdf.last_mut() {
+                *last = 1.0;
+            }
         }
-        Self { cdf, total_power: acc }
+        Self {
+            cdf,
+            total_power: acc,
+        }
     }
 
     fn pick(&self, u: f32) -> (usize, f32) {
-        if self.cdf.is_empty() { return (0, 0.0); }
+        if self.cdf.is_empty() {
+            return (0, 0.0);
+        }
         let idx = self.cdf.partition_point(|&v| v < u).min(self.cdf.len() - 1);
         (idx, self.prob(idx))
     }
 
     #[inline(always)]
     fn prob(&self, idx: usize) -> f32 {
-        if idx >= self.cdf.len() { return 0.0; }
+        if idx >= self.cdf.len() {
+            return 0.0;
+        }
         let prev = if idx == 0 { 0.0 } else { self.cdf[idx - 1] };
         (self.cdf[idx] - prev).max(1e-6)
     }
@@ -152,20 +164,42 @@ impl LightSampler {
 
 /// Exact analytical ray intersection against AreaRect and AreaDisk lights (front-emitting side only).
 /// Returns `(light_idx, t, radiance, solid_angle_pdf)` for the closest hit strictly before `max_t`.
-pub(crate) fn intersect_area_lights(scene: &Scene, ray: &Ray, max_t: f32, primary: bool) -> Option<(usize, f32, Vec3, f32)> {
+pub(crate) fn intersect_area_lights(
+    scene: &Scene,
+    ray: &Ray,
+    max_t: f32,
+    primary: bool,
+) -> Option<(usize, f32, Vec3, f32)> {
     let mut best: Option<(usize, f32, Vec3, f32)> = None;
     let mut best_t = max_t;
     for (li, light) in scene.lights.iter().enumerate() {
-        if primary && !light.visible_camera { continue; }
+        if primary && !light.visible_camera {
+            continue;
+        }
         match light.kind {
-            LightKind::AreaRect { size_x, size_y, spread_rad } => {
+            LightKind::AreaRect {
+                size_x,
+                size_y,
+                spread_rad,
+            } => {
                 let (lr, lu, ln) = light.area_frame();
                 let denom = ray.dir.dot(ln);
                 // Emitting side faces +ln, so an incoming ray hits the front when ray.dir . ln < 0
                 let cos_l = -denom;
-                if cos_l <= 1e-5 { continue; }
+                if cos_l <= 1e-5 {
+                    continue;
+                }
                 let t = (light.pos - ray.origin).dot(ln) / denom;
-                if t <= ray.t_min || t >= best_t + (if light.mesh_emitter { 1e-5 * best_t.min(100.0) } else { 0.0 }) { continue; }
+                if t <= ray.t_min
+                    || t >= best_t
+                        + (if light.mesh_emitter {
+                            1e-5 * best_t.min(100.0)
+                        } else {
+                            0.0
+                        })
+                {
+                    continue;
+                }
                 let p = ray.at(t) - light.pos;
                 let u = p.dot(lr);
                 let v = p.dot(lu);
@@ -176,16 +210,25 @@ pub(crate) fn intersect_area_lights(scene: &Scene, ray: &Ray, max_t: f32, primar
                     let pdf_sa = (t * t) / (area * cos_l);
                     let shape = light.eval_rect_shaping(spread_rad, u / hx, v / hy, cos_l);
                     best_t = t;
-                    best = Some((li, t, light.emitted_radiance(-ray.dir, &scene.textures) * shape, pdf_sa.max(1e-6)));
+                    best = Some((
+                        li,
+                        t,
+                        light.emitted_radiance(-ray.dir, &scene.textures) * shape,
+                        pdf_sa.max(1e-6),
+                    ));
                 }
             }
             LightKind::AreaDisk { radius, spread_rad } => {
                 let (lr, lu, ln) = light.area_frame();
                 let denom = ray.dir.dot(ln);
                 let cos_l = -denom;
-                if cos_l <= 1e-5 { continue; }
+                if cos_l <= 1e-5 {
+                    continue;
+                }
                 let t = (light.pos - ray.origin).dot(ln) / denom;
-                if t <= ray.t_min || t >= best_t { continue; }
+                if t <= ray.t_min || t >= best_t {
+                    continue;
+                }
                 let p = ray.at(t) - light.pos;
                 let u = p.dot(lr);
                 let v = p.dot(lu);
@@ -193,7 +236,8 @@ pub(crate) fn intersect_area_lights(scene: &Scene, ray: &Ray, max_t: f32, primar
                 if r2 <= radius * radius {
                     let area = (PI * radius * radius).max(1e-6);
                     let pdf_sa = (t * t) / (area * cos_l);
-                    let shape = light.eval_disk_shaping(spread_rad, r2.sqrt() / radius.max(1e-6), cos_l);
+                    let shape =
+                        light.eval_disk_shaping(spread_rad, r2.sqrt() / radius.max(1e-6), cos_l);
                     best_t = t;
                     best = Some((li, t, light.radiance() * shape, pdf_sa.max(1e-6)));
                 }
@@ -212,9 +256,16 @@ pub(crate) struct LightSample {
     is_delta: bool,
 }
 
-pub(crate) fn sample_single_light(light: &Light, textures: &[jolteon_ir::Texture2D], pos: Vec3, u: Vec2) -> Option<LightSample> {
+pub(crate) fn sample_single_light(
+    light: &Light,
+    textures: &[jolteon_ir::Texture2D],
+    pos: Vec3,
+    u: Vec2,
+) -> Option<LightSample> {
     match light.kind {
-        LightKind::Sun { angular_diameter_rad } => {
+        LightKind::Sun {
+            angular_diameter_rad,
+        } => {
             let dir = (-light.dir).normalize();
             let r_cone = (angular_diameter_rad * 0.5).sin().max(1e-4);
             let d_disk = concentric_disk(u) * r_cone;
@@ -244,7 +295,11 @@ pub(crate) fn sample_single_light(light: &Light, textures: &[jolteon_ir::Texture
                 is_delta: true,
             })
         }
-        LightKind::Spot { radius, outer_angle_rad, blend } => {
+        LightKind::Spot {
+            radius,
+            outer_angle_rad,
+            blend,
+        } => {
             let mut lp = light.pos;
             if radius > 1e-4 {
                 lp += crate::sampler::sample_uniform_sphere(u) * radius;
@@ -257,7 +312,9 @@ pub(crate) fn sample_single_light(light: &Light, textures: &[jolteon_ir::Texture
             let cos_o = (outer_angle_rad * 0.5).cos();
             let cos_i = (outer_angle_rad * 0.5 * (1.0 - blend.clamp(0.0, 0.99))).cos();
             let falloff = ((cos_s - cos_o) / (cos_i - cos_o).max(1e-4)).clamp(0.0, 1.0);
-            if falloff <= 0.0 { return None; }
+            if falloff <= 0.0 {
+                return None;
+            }
             Some(LightSample {
                 wi,
                 dist,
@@ -266,7 +323,11 @@ pub(crate) fn sample_single_light(light: &Light, textures: &[jolteon_ir::Texture
                 is_delta: true,
             })
         }
-        LightKind::AreaRect { size_x, size_y, spread_rad } => {
+        LightKind::AreaRect {
+            size_x,
+            size_y,
+            spread_rad,
+        } => {
             let (lr, lu, ln) = light.area_frame();
             let u_norm = 2.0 * u.x - 1.0;
             let v_norm = 2.0 * u.y - 1.0;
@@ -276,15 +337,20 @@ pub(crate) fn sample_single_light(light: &Light, textures: &[jolteon_ir::Texture
             let dist = dist2.sqrt();
             let wi = to_l * (1.0 / dist);
             let cos_l = (-wi).dot(ln);
-            if cos_l <= 1e-5 { return None; }
+            if cos_l <= 1e-5 {
+                return None;
+            }
             let shape = light.eval_rect_shaping(spread_rad, u_norm, v_norm, cos_l);
-            if shape <= 1e-6 { return None; }
+            if shape <= 1e-6 {
+                return None;
+            }
             let area = (size_x * size_y).max(1e-6);
             let pdf = dist2 / (area * cos_l);
             Some(LightSample {
                 wi,
                 dist,
-                radiance: light.emitted_radiance(-wi, textures) * (shape * dist2 / (dist2 + light.falloff_smooth)),
+                radiance: light.emitted_radiance(-wi, textures)
+                    * (shape * dist2 / (dist2 + light.falloff_smooth)),
                 pdf: pdf.max(1e-6),
                 is_delta: false,
             })
@@ -299,9 +365,13 @@ pub(crate) fn sample_single_light(light: &Light, textures: &[jolteon_ir::Texture
             let dist = dist2.sqrt();
             let wi = to_l * (1.0 / dist);
             let cos_l = (-wi).dot(ln);
-            if cos_l <= 1e-5 { return None; }
+            if cos_l <= 1e-5 {
+                return None;
+            }
             let shape = light.eval_disk_shaping(spread_rad, unit_d.len(), cos_l);
-            if shape <= 1e-6 { return None; }
+            if shape <= 1e-6 {
+                return None;
+            }
             let area = (PI * radius * radius).max(1e-6);
             let pdf = dist2 / (area * cos_l);
             Some(LightSample {
@@ -320,9 +390,21 @@ fn ray_intersects_aabb(origin: Vec3, dir: Vec3, max_t: f32, aabb: jolteon_ir::Aa
     if !aabb.is_valid() {
         return false;
     }
-    let inv_x = if dir.x.abs() > 1e-12 { 1.0 / dir.x } else { 1e12_f32.copysign(dir.x) };
-    let inv_y = if dir.y.abs() > 1e-12 { 1.0 / dir.y } else { 1e12_f32.copysign(dir.y) };
-    let inv_z = if dir.z.abs() > 1e-12 { 1.0 / dir.z } else { 1e12_f32.copysign(dir.z) };
+    let inv_x = if dir.x.abs() > 1e-12 {
+        1.0 / dir.x
+    } else {
+        1e12_f32.copysign(dir.x)
+    };
+    let inv_y = if dir.y.abs() > 1e-12 {
+        1.0 / dir.y
+    } else {
+        1e12_f32.copysign(dir.y)
+    };
+    let inv_z = if dir.z.abs() > 1e-12 {
+        1.0 / dir.z
+    } else {
+        1e12_f32.copysign(dir.z)
+    };
     let tx0 = (aabb.min.x - origin.x) * inv_x;
     let tx1 = (aabb.max.x - origin.x) * inv_x;
     let ty0 = (aabb.min.y - origin.y) * inv_y;
@@ -346,7 +428,10 @@ fn compute_shadow_passthrough_aabb(scene: &Scene) -> jolteon_ir::Aabb {
             .is_some_and(|m| m.detail.is_collimated())
             || scene.meshes.get(obj.mesh_idx).is_some_and(|mesh| {
                 mesh.tri_materials.iter().any(|&mid| {
-                    scene.materials.get(mid as usize).is_some_and(|m| m.detail.is_collimated())
+                    scene
+                        .materials
+                        .get(mid as usize)
+                        .is_some_and(|m| m.detail.is_collimated())
                 })
             });
         if !obj.casts_shadow || is_collimated {
@@ -435,16 +520,26 @@ fn trace_shadow_transmittance_aabb(
         {
             o = ray.at(hit.t) + dir * 2e-4;
             rem -= hit.t + 2e-4;
-            if rem <= 1e-4 { return trans; }
+            if rem <= 1e-4 {
+                return trans;
+            }
             continue;
         }
-        if has_transmissive && (mat.pbr.flags & LOBE_TRANSMISSION) != 0 && mat.pbr.transmission_weight > 0.3 {
-            let atten = Vec3::from_array(mat.pbr.transmission_color) * (0.88 * mat.pbr.transmission_weight);
+        if has_transmissive
+            && (mat.pbr.flags & LOBE_TRANSMISSION) != 0
+            && mat.pbr.transmission_weight > 0.3
+        {
+            let atten =
+                Vec3::from_array(mat.pbr.transmission_color) * (0.88 * mat.pbr.transmission_weight);
             trans *= atten;
-            if trans.max_elem() < 0.02 { return Vec3::ZERO; }
+            if trans.max_elem() < 0.02 {
+                return Vec3::ZERO;
+            }
             o = ray.at(hit.t) + dir * 2e-4;
             rem -= hit.t + 2e-4;
-            if rem <= 1e-4 { return trans; }
+            if rem <= 1e-4 {
+                return trans;
+            }
         } else {
             return Vec3::ZERO;
         }
@@ -509,7 +604,12 @@ fn generate_camera_ray(
 }
 
 /// Render using Cycles-Lite Path Tracing Mode (`BVH4`+WiVe+Woop + `ZSobol` + Light Tree + MIS + Adaptive).
-pub fn render_path_cycles(scene: &Scene, bvh: &SceneBvh, env: &BakedEnv, cfg: &RenderConfig) -> RenderBuffers {
+pub fn render_path_cycles(
+    scene: &Scene,
+    bvh: &SceneBvh,
+    env: &BakedEnv,
+    cfg: &RenderConfig,
+) -> RenderBuffers {
     render_path_cycles_with_mode(scene, bvh, env, cfg, MisMode::FullMis)
 }
 
@@ -527,7 +627,12 @@ pub struct RadianceProbe<'a> {
 }
 
 impl<'a> RadianceProbe<'a> {
-    pub fn new(scene: &'a Scene, bvh: &'a SceneBvh, env: &'a BakedEnv, cfg: &'a RenderConfig) -> Self {
+    pub fn new(
+        scene: &'a Scene,
+        bvh: &'a SceneBvh,
+        env: &'a BakedEnv,
+        cfg: &'a RenderConfig,
+    ) -> Self {
         let has_transmissive = scene
             .materials
             .iter()
@@ -537,11 +642,24 @@ impl<'a> RadianceProbe<'a> {
             .iter()
             .any(|m| (m.pbr.flags & LOBE_ALPHA_MASK) != 0);
         let passthrough_aabb = compute_shadow_passthrough_aabb(scene);
-        Self { scene, bvh, env, cfg, light_sampler: LightSampler::build(&scene.lights), has_transmissive, has_alpha_mask, passthrough_aabb }
+        Self {
+            scene,
+            bvh,
+            env,
+            cfg,
+            light_sampler: LightSampler::build(&scene.lights),
+            has_transmissive,
+            has_alpha_mask,
+            passthrough_aabb,
+        }
     }
 
-    pub fn has_transmissive(&self) -> bool { self.has_transmissive }
-    pub fn has_alpha_mask(&self) -> bool { self.has_alpha_mask || self.passthrough_aabb.is_valid() }
+    pub fn has_transmissive(&self) -> bool {
+        self.has_transmissive
+    }
+    pub fn has_alpha_mask(&self) -> bool {
+        self.has_alpha_mask || self.passthrough_aabb.is_valid()
+    }
 
     /// Radiance arriving back along `ray` (sample `index` of a `2^log2_n` sequence).
     pub fn radiance(&self, ray: Ray, index: u32, log2_n: u32) -> Vec3 {
@@ -549,10 +667,30 @@ impl<'a> RadianceProbe<'a> {
         let mut l_energy = vec![0.0f64; self.scene.lights.len()];
         let (mut e_energy, mut sh_hits, mut sh_tests) = (0.0f64, 0u64, 0u64);
         let (rad, _, _) = trace_path(
-            self.scene, self.bvh, self.env, &self.light_sampler, self.has_transmissive, self.has_alpha_mask, self.passthrough_aabb,
-            ray, &mut sampler, self.cfg, MisMode::FullMis, &mut l_energy, &mut e_energy, &mut sh_hits, &mut sh_tests, None, 0.0, None,
+            self.scene,
+            self.bvh,
+            self.env,
+            &self.light_sampler,
+            self.has_transmissive,
+            self.has_alpha_mask,
+            self.passthrough_aabb,
+            ray,
+            &mut sampler,
+            self.cfg,
+            MisMode::FullMis,
+            &mut l_energy,
+            &mut e_energy,
+            &mut sh_hits,
+            &mut sh_tests,
+            None,
+            0.0,
+            None,
         );
-        if rad.is_finite() { rad.max(Vec3::ZERO) } else { Vec3::ZERO }
+        if rad.is_finite() {
+            rad.max(Vec3::ZERO)
+        } else {
+            Vec3::ZERO
+        }
     }
 }
 
@@ -564,7 +702,11 @@ pub fn render_path_cycles_with_mode(
     cfg: &RenderConfig,
     mis_mode: MisMode,
 ) -> RenderBuffers {
-    if let Some(spec) = scene.focus.as_ref().filter(|f| f.context_spp < cfg.spp.max(1)) {
+    if let Some(spec) = scene
+        .focus
+        .as_ref()
+        .filter(|f| f.context_spp < cfg.spp.max(1))
+    {
         return render_path_cycles_focused(scene, bvh, env, cfg, mis_mode, spec);
     }
     let w = cfg.width as usize;
@@ -602,8 +744,8 @@ pub fn render_path_cycles_with_mode(
     }
     tile_coords.sort_by_key(|&(tx, ty)| morton2d(tx as u32, ty as u32));
 
-    use std::sync::Mutex;
     use crate::sampler::PixelPlane;
+    use std::sync::Mutex;
     let albedo_plane = PixelPlane::new(&mut buf.albedo);
     let alpha_plane = PixelPlane::new(&mut buf.alpha);
     let beauty_plane = PixelPlane::new(&mut buf.beauty);
@@ -652,18 +794,49 @@ pub fn render_path_cycles_with_mode(
                 .fract();
 
                 for s in 0..spp {
-                    let mut sampler = ZSobolSampler::new(px as u32, py as u32, s, log2_spp, cfg.seed);
-                    let u_pix = if spp == 1 { Vec2::new(0.5, 0.5) } else { sampler.next_2d() };
+                    let mut sampler =
+                        ZSobolSampler::new(px as u32, py as u32, s, log2_spp, cfg.seed);
+                    let u_pix = if spp == 1 {
+                        Vec2::new(0.5, 0.5)
+                    } else {
+                        sampler.next_2d()
+                    };
                     let u_lens = sampler.lens_sample(has_aperture);
                     let ray = generate_camera_ray(
-                        &scene.camera, px as u32, py as u32, cfg.width, cfg.height,
-                        u_pix, u_lens, cam_r, cam_u, cam_f, half_w, half_h,
+                        &scene.camera,
+                        px as u32,
+                        py as u32,
+                        cfg.width,
+                        cfg.height,
+                        u_pix,
+                        u_lens,
+                        cam_r,
+                        cam_u,
+                        cam_f,
+                        half_w,
+                        half_h,
                     );
                     let probe_phi = TAU * (ign_base + s as f32 * 0.618_033_99_f32).fract();
 
                     let (rad, alpha, primary_info) = trace_path(
-                        scene, bvh, env, &light_sampler, has_transmissive, has_alpha_mask, passthrough_aabb, ray, &mut sampler, cfg, mis_mode,
-                        &mut l_energy, &mut e_energy, &mut sh_hits, &mut sh_tests, Some(&mut probe_cache), probe_phi, None,
+                        scene,
+                        bvh,
+                        env,
+                        &light_sampler,
+                        has_transmissive,
+                        has_alpha_mask,
+                        passthrough_aabb,
+                        ray,
+                        &mut sampler,
+                        cfg,
+                        mis_mode,
+                        &mut l_energy,
+                        &mut e_energy,
+                        &mut sh_hits,
+                        &mut sh_tests,
+                        Some(&mut probe_cache),
+                        probe_phi,
+                        None,
                     );
 
                     if s == 0 {
@@ -677,7 +850,11 @@ pub fn render_path_cycles_with_mode(
                         }
                     }
 
-                    let clean_rad = if rad.is_finite() { rad.max(Vec3::ZERO) } else { Vec3::ZERO };
+                    let clean_rad = if rad.is_finite() {
+                        rad.max(Vec3::ZERO)
+                    } else {
+                        Vec3::ZERO
+                    };
                     samples.add(clean_rad, primary_info.is_some());
                     alpha_acc += alpha;
                     if samples.can_stop(cfg.adaptive_threshold, first_checkpoint) {
@@ -689,7 +866,9 @@ pub fn render_path_cycles_with_mode(
                 alpha[column] = (alpha_acc / samples.count as f32).clamp(0.0, 1.0);
                 variance[column] = samples.variance_of_mean(samples.luminance_m2);
                 let pixel_err = samples.relative_error();
-                if cfg.adaptive_threshold <= 0.0 || pixel_err.is_some_and(|error| error < cfg.adaptive_threshold) {
+                if cfg.adaptive_threshold <= 0.0
+                    || pixel_err.is_some_and(|error| error < cfg.adaptive_threshold)
+                {
                     tile_conv += 1;
                 }
                 let report_err = if cfg.dark_field && samples.count >= 2 {
@@ -709,13 +888,18 @@ pub fn render_path_cycles_with_mode(
                 tile_errs.push(report_err);
             }
         }
-        tile_stats.lock().unwrap().push((l_energy, e_energy, sh_hits, sh_tests, tile_errs, tile_conv));
+        tile_stats
+            .lock()
+            .unwrap()
+            .push((l_energy, e_energy, sh_hits, sh_tests, tile_errs, tile_conv));
     });
 
     let mut all_errs = Vec::with_capacity(w * h);
     let mut total_conv = 0u64;
     for (le, ee, sh, st, errs, conv) in tile_stats.into_inner().unwrap() {
-        for (a, b) in buf.light_energy.iter_mut().zip(le) { *a += b as f32; }
+        for (a, b) in buf.light_energy.iter_mut().zip(le) {
+            *a += b as f32;
+        }
         buf.env_energy += ee as f32;
         buf.shadow_hits += sh;
         buf.shadow_tests += st;
@@ -752,7 +936,11 @@ impl FocusProbe<'_> {
     #[inline(always)]
     fn note(&self, tri_idx: u32, bounce: u32) {
         if self.hits(tri_idx) {
-            if bounce == 0 { self.seen.set(true) } else { self.lit.set(true) }
+            if bounce == 0 {
+                self.seen.set(true)
+            } else {
+                self.lit.set(true)
+            }
         }
     }
 
@@ -768,7 +956,11 @@ pub fn build_focus_mask(scene: &Scene, bvh: &SceneBvh, spec: &FocusSpec) -> Vec<
         .iter()
         .map(|t| {
             let obj = &scene.objects[t.obj_idx as usize];
-            spec.selects(&obj.name, &scene.meshes[obj.mesh_idx], t.local_tri_idx as usize)
+            spec.selects(
+                &obj.name,
+                &scene.meshes[obj.mesh_idx],
+                t.local_tri_idx as usize,
+            )
         })
         .collect()
 }
@@ -836,28 +1028,68 @@ fn render_path_cycles_focused(
     let stats = Mutex::new((vec![0.0f64; scene.lights.len()], 0.0f64, 0u64, 0u64));
 
     // Run samples `range` for pixel `i`; the probe is only passed while it can still learn something.
-    let run = |i: usize, range: std::ops::Range<u32>, probing: bool, l_e: &mut [f64], e_e: &mut f64, sh_h: &mut u64, sh_t: &mut u64| {
+    let run = |i: usize,
+               range: std::ops::Range<u32>,
+               probing: bool,
+               l_e: &mut [f64],
+               e_e: &mut f64,
+               sh_h: &mut u64,
+               sh_t: &mut u64| {
         // SAFETY: every pixel index is visited by exactly one worker per pass.
         let px_state = unsafe { &mut *(px_ptr as *mut FocusPixel).add(i) };
         let (px, py) = (i % w, i / w);
-        let probe = FocusProbe { mask: &mask, seen: std::cell::Cell::new(false), lit: std::cell::Cell::new(false) };
+        let probe = FocusProbe {
+            mask: &mask,
+            seen: std::cell::Cell::new(false),
+            lit: std::cell::Cell::new(false),
+        };
         let mut probe_cache = PrimaryProbeCache::default();
         let ign_base = (52.982_918_9_f32
             * (0.067_110_56_f32 * px as f32 + 0.005_837_15_f32 * py as f32).fract())
         .fract();
         for s in range {
             let mut sampler = ZSobolSampler::new(px as u32, py as u32, s, log2_spp, cfg.seed);
-            let u_pix = if spp == 1 { Vec2::new(0.5, 0.5) } else { sampler.next_2d() };
+            let u_pix = if spp == 1 {
+                Vec2::new(0.5, 0.5)
+            } else {
+                sampler.next_2d()
+            };
             let u_lens = sampler.lens_sample(has_aperture);
             let ray = generate_camera_ray(
-                &scene.camera, px as u32, py as u32, cfg.width, cfg.height,
-                u_pix, u_lens, cam_r, cam_u, cam_f, half_w, half_h,
+                &scene.camera,
+                px as u32,
+                py as u32,
+                cfg.width,
+                cfg.height,
+                u_pix,
+                u_lens,
+                cam_r,
+                cam_u,
+                cam_f,
+                half_w,
+                half_h,
             );
             let probe_phi = TAU * (ign_base + s as f32 * 0.618_033_99_f32).fract();
             let probe_ref = (probing && !probe.done()).then_some(&probe);
             let (rad, alpha, primary_info) = trace_path(
-                scene, bvh, env, &light_sampler, has_transmissive, has_alpha_mask, passthrough_aabb, ray, &mut sampler, cfg, mis_mode,
-                l_e, e_e, sh_h, sh_t, Some(&mut probe_cache), probe_phi, probe_ref,
+                scene,
+                bvh,
+                env,
+                &light_sampler,
+                has_transmissive,
+                has_alpha_mask,
+                passthrough_aabb,
+                ray,
+                &mut sampler,
+                cfg,
+                mis_mode,
+                l_e,
+                e_e,
+                sh_h,
+                sh_t,
+                Some(&mut probe_cache),
+                probe_phi,
+                probe_ref,
             );
             if s == 0 {
                 if let Some((alb, nrm, dep, oid, rgh, bypass)) = primary_info {
@@ -872,10 +1104,17 @@ fn render_path_cycles_focused(
                     }
                 }
             }
-            let clean_rad = if rad.is_finite() { rad.max(Vec3::ZERO) } else { Vec3::ZERO };
+            let clean_rad = if rad.is_finite() {
+                rad.max(Vec3::ZERO)
+            } else {
+                Vec3::ZERO
+            };
             px_state.samples.add(clean_rad, primary_info.is_some());
             px_state.alpha_acc += alpha;
-            if px_state.samples.can_stop(cfg.adaptive_threshold, first_checkpoint) {
+            if px_state
+                .samples
+                .can_stop(cfg.adaptive_threshold, first_checkpoint)
+            {
                 px_state.stopped = true;
                 break;
             }
@@ -887,15 +1126,28 @@ fn render_path_cycles_focused(
     // Pass 1: context samples everywhere, with the probe.
     const ROWS_PER_JOB: usize = 1;
     parallel_for_chunks(h.div_ceil(ROWS_PER_JOB), |job| {
-        let (mut l_e, mut e_e, mut sh_h, mut sh_t) = (vec![0.0f64; scene.lights.len()], 0.0f64, 0u64, 0u64);
+        let (mut l_e, mut e_e, mut sh_h, mut sh_t) =
+            (vec![0.0f64; scene.lights.len()], 0.0f64, 0u64, 0u64);
         for py in job * ROWS_PER_JOB..((job + 1) * ROWS_PER_JOB).min(h) {
             for px in 0..w {
-                run(py * w + px, 0..context_spp, true, &mut l_e, &mut e_e, &mut sh_h, &mut sh_t);
+                run(
+                    py * w + px,
+                    0..context_spp,
+                    true,
+                    &mut l_e,
+                    &mut e_e,
+                    &mut sh_h,
+                    &mut sh_t,
+                );
             }
         }
         let mut st = stats.lock().unwrap();
-        for (a, b) in st.0.iter_mut().zip(&l_e) { *a += b; }
-        st.1 += e_e; st.2 += sh_h; st.3 += sh_t;
+        for (a, b) in st.0.iter_mut().zip(&l_e) {
+            *a += b;
+        }
+        st.1 += e_e;
+        st.2 += sh_h;
+        st.3 += sh_t;
     });
 
     // Grow the pixels that saw the focus by `dilate` (square neighbourhood, separable), to catch
@@ -908,7 +1160,9 @@ fn render_path_cycles_focused(
         for y in 0..h {
             for x in 0..w {
                 if touched[y * w + x] {
-                    for xx in x.saturating_sub(r)..=(x + r).min(w - 1) { row_grown[y * w + xx] = true; }
+                    for xx in x.saturating_sub(r)..=(x + r).min(w - 1) {
+                        row_grown[y * w + xx] = true;
+                    }
                 }
             }
         }
@@ -918,7 +1172,9 @@ fn render_path_cycles_focused(
         for y in 0..h {
             for x in 0..w {
                 if row_grown[y * w + x] {
-                    for yy in y.saturating_sub(r)..=(y + r).min(h - 1) { grown[yy * w + x] = true; }
+                    for yy in y.saturating_sub(r)..=(y + r).min(h - 1) {
+                        grown[yy * w + x] = true;
+                    }
                 }
             }
         }
@@ -931,9 +1187,15 @@ fn render_path_cycles_focused(
         .zip(&grown)
         .map(|(p, &g)| {
             let mut m = 0;
-            if p.seen { m |= crate::postfx::FOCUS_SEEN; }
-            if p.lit { m |= crate::postfx::FOCUS_LIT; }
-            if g && m == 0 { m |= crate::postfx::FOCUS_GROWN; }
+            if p.seen {
+                m |= crate::postfx::FOCUS_SEEN;
+            }
+            if p.lit {
+                m |= crate::postfx::FOCUS_LIT;
+            }
+            if g && m == 0 {
+                m |= crate::postfx::FOCUS_GROWN;
+            }
             m
         })
         .collect();
@@ -941,17 +1203,32 @@ fn render_path_cycles_focused(
 
     // Pass 2: the remaining samples, only where the focus was seen.
     parallel_for_chunks(focus_list.len().div_ceil(64), |job| {
-        let (mut l_e, mut e_e, mut sh_h, mut sh_t) = (vec![0.0f64; scene.lights.len()], 0.0f64, 0u64, 0u64);
+        let (mut l_e, mut e_e, mut sh_h, mut sh_t) =
+            (vec![0.0f64; scene.lights.len()], 0.0f64, 0u64, 0u64);
         for &i in &focus_list[job * 64..((job + 1) * 64).min(focus_list.len())] {
-            run(i, context_spp..spp, false, &mut l_e, &mut e_e, &mut sh_h, &mut sh_t);
+            run(
+                i,
+                context_spp..spp,
+                false,
+                &mut l_e,
+                &mut e_e,
+                &mut sh_h,
+                &mut sh_t,
+            );
         }
         let mut st = stats.lock().unwrap();
-        for (a, b) in st.0.iter_mut().zip(&l_e) { *a += b; }
-        st.1 += e_e; st.2 += sh_h; st.3 += sh_t;
+        for (a, b) in st.0.iter_mut().zip(&l_e) {
+            *a += b;
+        }
+        st.1 += e_e;
+        st.2 += sh_h;
+        st.3 += sh_t;
     });
 
     let (le, ee, sh, stt) = stats.into_inner().unwrap();
-    for (a, b) in buf.light_energy.iter_mut().zip(le) { *a += b as f32; }
+    for (a, b) in buf.light_energy.iter_mut().zip(le) {
+        *a += b as f32;
+    }
     buf.env_energy += ee as f32;
     buf.shadow_hits += sh;
     buf.shadow_tests += stt;
@@ -1057,23 +1334,57 @@ pub(crate) fn render_path_cycles_band(
 
             for s in 0..spp {
                 let mut sampler = ZSobolSampler::new(px as u32, py as u32, s, log2_spp, cfg.seed);
-                let u_pix = if spp == 1 { Vec2::new(0.5, 0.5) } else { sampler.next_2d() };
+                let u_pix = if spp == 1 {
+                    Vec2::new(0.5, 0.5)
+                } else {
+                    sampler.next_2d()
+                };
                 let u_lens = sampler.lens_sample(has_aperture);
                 let ray = generate_camera_ray(
-                    &scene.camera, px as u32, py as u32, cfg.width, cfg.height,
-                    u_pix, u_lens, cam_r, cam_u, cam_f, half_w, half_h,
+                    &scene.camera,
+                    px as u32,
+                    py as u32,
+                    cfg.width,
+                    cfg.height,
+                    u_pix,
+                    u_lens,
+                    cam_r,
+                    cam_u,
+                    cam_f,
+                    half_w,
+                    half_h,
                 );
                 let probe_phi = TAU * (ign_base + s as f32 * 0.618_033_99_f32).fract();
                 let (rad, alpha, primary_info) = trace_path(
-                    scene, bvh, env, &light_sampler, has_transmissive, has_alpha_mask, passthrough_aabb, ray, &mut sampler, cfg, MisMode::FullMis,
-                    &mut l_e, &mut e_e, &mut sh_h, &mut sh_t, Some(&mut probe_cache), probe_phi, None,
+                    scene,
+                    bvh,
+                    env,
+                    &light_sampler,
+                    has_transmissive,
+                    has_alpha_mask,
+                    passthrough_aabb,
+                    ray,
+                    &mut sampler,
+                    cfg,
+                    MisMode::FullMis,
+                    &mut l_e,
+                    &mut e_e,
+                    &mut sh_h,
+                    &mut sh_t,
+                    Some(&mut probe_cache),
+                    probe_phi,
+                    None,
                 );
                 if s == 0 {
                     if let Some((_, _, _, id, _, _)) = primary_info {
                         oid = id;
                     }
                 }
-                let clean_rad = if rad.is_finite() { rad.max(Vec3::ZERO) } else { Vec3::ZERO };
+                let clean_rad = if rad.is_finite() {
+                    rad.max(Vec3::ZERO)
+                } else {
+                    Vec3::ZERO
+                };
                 samples.add(clean_rad, primary_info.is_some());
                 alpha_acc += alpha;
                 if samples.can_stop(cfg.adaptive_threshold, first_checkpoint) {
@@ -1083,7 +1394,11 @@ pub(crate) fn render_path_cycles_band(
             b_row[px] = samples.mean;
             a_row[px] = (alpha_acc / samples.count as f32).clamp(0.0, 1.0);
             o_row[px] = oid;
-            if cfg.adaptive_threshold <= 0.0 || samples.relative_error().is_some_and(|error| error < cfg.adaptive_threshold) {
+            if cfg.adaptive_threshold <= 0.0
+                || samples
+                    .relative_error()
+                    .is_some_and(|error| error < cfg.adaptive_threshold)
+            {
                 row_conv += 1;
             }
         }
@@ -1091,7 +1406,9 @@ pub(crate) fn render_path_cycles_band(
     });
 
     for (le, ee, sh, st, cv) in stats.into_inner().unwrap() {
-        for (a, b) in light_energy.iter_mut().zip(le) { *a += b; }
+        for (a, b) in light_energy.iter_mut().zip(le) {
+            *a += b;
+        }
         *env_energy += ee;
         *shadow_hits += sh;
         *shadow_tests += st;
@@ -1123,19 +1440,54 @@ fn trace_path(
     let start = *sampler;
     let mut dispersive_hit = false;
     let (base, alpha, primary) = trace_path_band(
-        scene, bvh, env, light_sampler, has_transmissive, has_alpha_mask, passthrough_aabb,
-        ray, sampler, cfg, mis_mode, l_energy, e_energy, sh_hits, sh_tests, 0, &mut dispersive_hit,
-        probe_cache.as_deref_mut(), probe_phi, probe,
+        scene,
+        bvh,
+        env,
+        light_sampler,
+        has_transmissive,
+        has_alpha_mask,
+        passthrough_aabb,
+        ray,
+        sampler,
+        cfg,
+        mis_mode,
+        l_energy,
+        e_energy,
+        sh_hits,
+        sh_tests,
+        0,
+        &mut dispersive_hit,
+        probe_cache.as_deref_mut(),
+        probe_phi,
+        probe,
     );
     let mut rgb = base;
     if dispersive_hit {
         for (band, &(_, response)) in jolteon_ir::PATH_SPECTRAL_BANDS.iter().enumerate().skip(1) {
             let mut replay = start;
             let radiance = trace_path_band(
-                scene, bvh, env, light_sampler, has_transmissive, has_alpha_mask, passthrough_aabb,
-                ray, &mut replay, cfg, mis_mode, l_energy, e_energy, sh_hits, sh_tests, band,
-                &mut dispersive_hit, probe_cache.as_deref_mut(), probe_phi, probe,
-            ).0;
+                scene,
+                bvh,
+                env,
+                light_sampler,
+                has_transmissive,
+                has_alpha_mask,
+                passthrough_aabb,
+                ray,
+                &mut replay,
+                cfg,
+                mis_mode,
+                l_energy,
+                e_energy,
+                sh_hits,
+                sh_tests,
+                band,
+                &mut dispersive_hit,
+                probe_cache.as_deref_mut(),
+                probe_phi,
+                probe,
+            )
+            .0;
             rgb += (radiance - base) * response;
         }
     }
@@ -1182,7 +1534,9 @@ fn trace_path_band(
         }
     };
 
-    let max_bounces = scene.cycles_sampling.map_or(cfg.max_bounces, |s| s.max_bounces);
+    let max_bounces = scene
+        .cycles_sampling
+        .map_or(cfg.max_bounces, |s| s.max_bounces);
     let vol_active = scene.volume.is_active();
     let vol_max_d = scene.volume.effective_max_distance();
     let vol_g = scene.volume.clamped_anisotropy();
@@ -1214,29 +1568,59 @@ fn trace_path_band(
                     let scatter_w = 1.0 - tr_seg;
                     if scatter_w > 1e-6 {
                         let u_eff = sampler.next_1d() * scatter_w;
-                        if let Some(t_vol) = scene.volume.sample_free_flight(ray.origin, ray.dir, t_seg, u_eff) {
+                        if let Some(t_vol) = scene
+                            .volume
+                            .sample_free_flight(ray.origin, ray.dir, t_seg, u_eff)
+                        {
                             let p_vol = ray.at(t_vol);
                             let mut v_thru = throughput * scatter_w;
                             if scene.volume.emission.max_elem() > 0.0 {
-                                let em = v_thru * (scene.volume.emission / scene.volume.density.max(1e-6));
+                                let em = v_thru
+                                    * (scene.volume.emission / scene.volume.density.max(1e-6));
                                 radiance += clamp_indirect(em, 0);
                             }
                             v_thru *= vol_albedo;
 
-                            if mis_mode != MisMode::BsdfOnly && !scene.lights.is_empty() && light_sampler.total_power > 0.0 {
+                            if mis_mode != MisMode::BsdfOnly
+                                && !scene.lights.is_empty()
+                                && light_sampler.total_power > 0.0
+                            {
                                 let (li, l_prob) = light_sampler.pick(sampler.next_1d());
                                 let u_l = sampler.next_2d();
-                                if let Some(ls) = sample_single_light(&scene.lights[li], &scene.textures, p_vol, u_l) {
-                                    let phase = jolteon_ir::WorldVolume::eval_hg(ray.dir.dot(ls.wi), vol_g);
+                                if let Some(ls) = sample_single_light(
+                                    &scene.lights[li],
+                                    &scene.textures,
+                                    p_vol,
+                                    u_l,
+                                ) {
+                                    let phase =
+                                        jolteon_ir::WorldVolume::eval_hg(ray.dir.dot(ls.wi), vol_g);
                                     let p_src = (ls.pdf * l_prob).max(1e-8);
                                     let unocc = v_thru * ls.radiance * (phase / p_src);
                                     if unocc.max_elem() > 1e-6 {
-                                        let tr = trace_shadow_transmittance_aabb(scene, bvh, has_transmissive, has_alpha_mask, passthrough_aabb, probe.filter(|_| bounce == 0), p_vol, ls.wi, ls.dist);
+                                        let tr = trace_shadow_transmittance_aabb(
+                                            scene,
+                                            bvh,
+                                            has_transmissive,
+                                            has_alpha_mask,
+                                            passthrough_aabb,
+                                            probe.filter(|_| bounce == 0),
+                                            p_vol,
+                                            ls.wi,
+                                            ls.dist,
+                                        );
                                         if tr.max_elem() > 1e-4 {
-                                            let v_tr = (-scene.volume.optical_depth(p_vol, ls.wi, ls.dist.min(vol_max_d))).exp();
+                                            let v_tr = (-scene.volume.optical_depth(
+                                                p_vol,
+                                                ls.wi,
+                                                ls.dist.min(vol_max_d),
+                                            ))
+                                            .exp();
                                             let c = clamp_indirect(unocc * tr * v_tr, 0);
                                             radiance += c;
-                                            if band == 0 { l_energy[li] += c.luminance() as f64; }
+                                            if band == 0 {
+                                                l_energy[li] += c.luminance() as f64;
+                                            }
                                         }
                                     }
                                 }
@@ -1244,41 +1628,81 @@ fn trace_path_band(
 
                             if mis_mode != MisMode::BsdfOnly && env.total_weight > 0.0 {
                                 let (wi_e, env_rad, env_pdf) = env.sample(sampler.next_2d());
-                                let phase = jolteon_ir::WorldVolume::eval_hg(ray.dir.dot(wi_e), vol_g);
+                                let phase =
+                                    jolteon_ir::WorldVolume::eval_hg(ray.dir.dot(wi_e), vol_g);
                                 let unocc = v_thru * env_rad * (phase / env_pdf.max(1e-8));
                                 if unocc.max_elem() > 1e-6 {
-                                    let tr = trace_shadow_transmittance_aabb(scene, bvh, has_transmissive, has_alpha_mask, passthrough_aabb, probe.filter(|_| bounce == 0), p_vol, wi_e, 1e6);
+                                    let tr = trace_shadow_transmittance_aabb(
+                                        scene,
+                                        bvh,
+                                        has_transmissive,
+                                        has_alpha_mask,
+                                        passthrough_aabb,
+                                        probe.filter(|_| bounce == 0),
+                                        p_vol,
+                                        wi_e,
+                                        1e6,
+                                    );
                                     if tr.max_elem() > 1e-4 {
-                                        let v_tr = (-scene.volume.optical_depth(p_vol, wi_e, vol_max_d)).exp();
+                                        let v_tr =
+                                            (-scene.volume.optical_depth(p_vol, wi_e, vol_max_d))
+                                                .exp();
                                         let c = clamp_indirect(unocc * tr * v_tr, 0);
                                         radiance += c;
-                                        if band == 0 { *e_energy += c.luminance() as f64; }
+                                        if band == 0 {
+                                            *e_energy += c.luminance() as f64;
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                     throughput *= tr_seg;
-                } else if let Some(t_vol) = scene.volume.sample_free_flight(ray.origin, ray.dir, t_seg, sampler.next_1d()) {
+                } else if let Some(t_vol) =
+                    scene
+                        .volume
+                        .sample_free_flight(ray.origin, ray.dir, t_seg, sampler.next_1d())
+                {
                     let p_vol = ray.at(t_vol);
                     if scene.volume.emission.max_elem() > 0.0 {
-                        let em = throughput * (scene.volume.emission / scene.volume.density.max(1e-6));
+                        let em =
+                            throughput * (scene.volume.emission / scene.volume.density.max(1e-6));
                         radiance += clamp_indirect(em, bounce);
                     }
                     throughput *= vol_albedo;
 
                     // Volumetric NEE: analytical lights
-                    if mis_mode != MisMode::BsdfOnly && !scene.lights.is_empty() && light_sampler.total_power > 0.0 {
+                    if mis_mode != MisMode::BsdfOnly
+                        && !scene.lights.is_empty()
+                        && light_sampler.total_power > 0.0
+                    {
                         let (li, l_prob) = light_sampler.pick(sampler.next_1d());
                         let u_l = sampler.next_2d();
-                        if let Some(ls) = sample_single_light(&scene.lights[li], &scene.textures, p_vol, u_l) {
+                        if let Some(ls) =
+                            sample_single_light(&scene.lights[li], &scene.textures, p_vol, u_l)
+                        {
                             let phase = jolteon_ir::WorldVolume::eval_hg(ray.dir.dot(ls.wi), vol_g);
                             let p_src = (ls.pdf * l_prob).max(1e-8);
                             let unocc = throughput * ls.radiance * (phase / p_src);
                             if unocc.max_elem() > 1e-6 {
-                                let tr = trace_shadow_transmittance_aabb(scene, bvh, has_transmissive, has_alpha_mask, passthrough_aabb, probe.filter(|_| bounce == 0), p_vol, ls.wi, ls.dist);
+                                let tr = trace_shadow_transmittance_aabb(
+                                    scene,
+                                    bvh,
+                                    has_transmissive,
+                                    has_alpha_mask,
+                                    passthrough_aabb,
+                                    probe.filter(|_| bounce == 0),
+                                    p_vol,
+                                    ls.wi,
+                                    ls.dist,
+                                );
                                 if tr.max_elem() > 1e-4 {
-                                    let v_tr = (-scene.volume.optical_depth(p_vol, ls.wi, ls.dist.min(vol_max_d))).exp();
+                                    let v_tr = (-scene.volume.optical_depth(
+                                        p_vol,
+                                        ls.wi,
+                                        ls.dist.min(vol_max_d),
+                                    ))
+                                    .exp();
                                     let w_mis = if ls.is_delta || mis_mode == MisMode::NeeOnly {
                                         1.0
                                     } else {
@@ -1286,7 +1710,9 @@ fn trace_path_band(
                                     };
                                     let c = clamp_indirect(unocc * tr * (v_tr * w_mis), bounce);
                                     radiance += c;
-                                    if band == 0 { l_energy[li] += c.luminance() as f64; }
+                                    if band == 0 {
+                                        l_energy[li] += c.luminance() as f64;
+                                    }
                                 }
                             }
                         }
@@ -1298,9 +1724,20 @@ fn trace_path_band(
                         let phase = jolteon_ir::WorldVolume::eval_hg(ray.dir.dot(wi_e), vol_g);
                         let unocc = throughput * env_rad * (phase / env_pdf.max(1e-8));
                         if unocc.max_elem() > 1e-6 {
-                            let tr = trace_shadow_transmittance_aabb(scene, bvh, has_transmissive, has_alpha_mask, passthrough_aabb, probe.filter(|_| bounce == 0), p_vol, wi_e, 1e6);
+                            let tr = trace_shadow_transmittance_aabb(
+                                scene,
+                                bvh,
+                                has_transmissive,
+                                has_alpha_mask,
+                                passthrough_aabb,
+                                probe.filter(|_| bounce == 0),
+                                p_vol,
+                                wi_e,
+                                1e6,
+                            );
                             if tr.max_elem() > 1e-4 {
-                                let v_tr = (-scene.volume.optical_depth(p_vol, wi_e, vol_max_d)).exp();
+                                let v_tr =
+                                    (-scene.volume.optical_depth(p_vol, wi_e, vol_max_d)).exp();
                                 let w_mis = if mis_mode == MisMode::NeeOnly {
                                     1.0
                                 } else {
@@ -1308,19 +1745,26 @@ fn trace_path_band(
                                 };
                                 let c = clamp_indirect(unocc * tr * (v_tr * w_mis), bounce);
                                 radiance += c;
-                                if band == 0 { *e_energy += c.luminance() as f64; }
+                                if band == 0 {
+                                    *e_energy += c.luminance() as f64;
+                                }
                             }
                         }
                     }
 
-                    if bounce == max_bounces { break 'bounces; }
+                    if bounce == max_bounces {
+                        break 'bounces;
+                    }
                     let old_d = ray.dir;
                     let wi_v = jolteon_ir::WorldVolume::sample_hg(old_d, vol_g, sampler.next_2d());
-                    last_bsdf_pdf = jolteon_ir::WorldVolume::eval_hg(old_d.dot(wi_v), vol_g).max(1e-5);
+                    last_bsdf_pdf =
+                        jolteon_ir::WorldVolume::eval_hg(old_d.dot(wi_v), vol_g).max(1e-5);
                     last_was_delta = false;
                     if bounce >= 2 {
                         let p_survive = throughput.max_elem().clamp(0.05, 0.95);
-                        if sampler.next_1d() > p_survive { break 'bounces; }
+                        if sampler.next_1d() > p_survive {
+                            break 'bounces;
+                        }
                         throughput *= 1.0 / p_survive;
                     }
                     ray = Ray::new(p_vol, wi_v, 1e-4, 1e6);
@@ -1330,7 +1774,13 @@ fn trace_path_band(
 
             if let Some((li, lt, l_rad, l_pdf_sa)) = area_hit {
                 let w_mis = match mis_mode {
-                    MisMode::NeeOnly => if last_was_delta { 1.0 } else { 0.0 },
+                    MisMode::NeeOnly => {
+                        if last_was_delta {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
                     MisMode::BsdfOnly => 1.0,
                     MisMode::FullMis => {
                         if last_was_delta {
@@ -1345,7 +1795,9 @@ fn trace_path_band(
                     let contrib = throughput * l_rad * w_mis;
                     let clamped = clamp_indirect(contrib, bounce);
                     radiance += clamped;
-                    if band == 0 { l_energy[li] += clamped.luminance() as f64; }
+                    if band == 0 {
+                        l_energy[li] += clamped.luminance() as f64;
+                    }
                 }
                 // Analytic lights are transparent, as for shadow rays and in Cycles X: the path goes
                 // on past the light within the same bounce. A mesh-backed light ends the path, since
@@ -1362,25 +1814,34 @@ fn trace_path_band(
                     let obj = &scene.objects[tri.obj_idx as usize];
                     if bounce == 0 && !obj.visible_camera {
                         seg_steps += 1;
-                        ray = Ray::new(ray.at(hit.t) + ray.dir * 1.5e-4, ray.dir, 5e-5, (ray.t_max - hit.t).max(2e-4));
+                        ray = Ray::new(
+                            ray.at(hit.t) + ray.dir * 1.5e-4,
+                            ray.dir,
+                            5e-5,
+                            (ray.t_max - hit.t).max(2e-4),
+                        );
                         continue 'segment;
                     }
                     let mat = &scene.materials[tri.mat_idx as usize];
                     if mat.detail.is_collimated() {
                         seg_steps += 1;
                         let pos = ray.at(hit.t);
-                        if let Some(axis) = Vec3::from_array(mat.detail.collimated_axis).try_normalize() {
+                        if let Some(axis) =
+                            Vec3::from_array(mat.detail.collimated_axis).try_normalize()
+                        {
                             let gn = tri.geom_normal();
                             if gn.dot(axis) > 0.35 && ray.dir.dot(gn) < 0.0 {
                                 let wo = (-ray.dir).normalize();
                                 let gain = mat.detail.eval_laser_speckle_gain(pos, wo);
                                 if gain > 1e-5 {
-                                    let base_em = Vec3::from_array(mat.pbr.emission_color) * mat.pbr.emission_luminance;
+                                    let base_em = Vec3::from_array(mat.pbr.emission_color)
+                                        * mat.pbr.emission_luminance;
                                     let em = throughput * (base_em * gain);
                                     radiance += clamp_indirect(em, bounce);
                                     if bounce == 0 && primary_info.is_none() && gain > 0.06 {
                                         primary_info = Some((
-                                            Vec3::from_array(mat.pbr.emission_color).clamp(0.0, 1.0),
+                                            Vec3::from_array(mat.pbr.emission_color)
+                                                .clamp(0.0, 1.0),
                                             axis,
                                             hit.t,
                                             obj.id,
@@ -1391,7 +1852,12 @@ fn trace_path_band(
                                 }
                             }
                         }
-                        ray = Ray::new(pos + ray.dir * 1.5e-4, ray.dir, 5e-5, (ray.t_max - hit.t).max(2e-4));
+                        ray = Ray::new(
+                            pos + ray.dir * 1.5e-4,
+                            ray.dir,
+                            5e-5,
+                            (ray.t_max - hit.t).max(2e-4),
+                        );
                         continue 'segment;
                     }
                 }
@@ -1399,9 +1865,12 @@ fn trace_path_band(
             break mesh_hit;
         };
 
-
         let Some(hit) = mesh_hit else {
-            let env_rad = if bounce == 0 { env.eval_background(ray.dir) } else { env.eval_dir(ray.dir) };
+            let env_rad = if bounce == 0 {
+                env.eval_background(ray.dir)
+            } else {
+                env.eval_dir(ray.dir)
+            };
             let w_mis = if bounce == 0 || last_was_delta {
                 1.0
             } else {
@@ -1418,9 +1887,15 @@ fn trace_path_band(
                 let contrib = throughput * env_rad * w_mis;
                 let clamped = clamp_indirect(contrib, bounce);
                 radiance += clamped;
-                if band == 0 { *e_energy += clamped.luminance() as f64; }
+                if band == 0 {
+                    *e_energy += clamped.luminance() as f64;
+                }
             }
-            let alpha = if bounce == 0 && cfg.transparent_bg { 0.0 } else { 1.0 };
+            let alpha = if bounce == 0 && cfg.transparent_bg {
+                0.0
+            } else {
+                1.0
+            };
             return (radiance, alpha, primary_info);
         };
 
@@ -1434,21 +1909,38 @@ fn trace_path_band(
         let front = ray.dir.dot(geom_n) <= 0.0;
         let mat = &scene.materials[tri.mat_idx as usize];
         let mut sp = SurfacePoint::resolve_with_bvh_cached(
-            scene, bvh, tri.obj_idx, bounce, mat, pos, geom_n, interp_n, tan, uv, front,
-            if bounce == 0 { probe_cache.as_deref_mut() } else { None },
+            scene,
+            bvh,
+            tri.obj_idx,
+            bounce,
+            mat,
+            pos,
+            geom_n,
+            interp_n,
+            tan,
+            uv,
+            front,
+            if bounce == 0 {
+                probe_cache.as_deref_mut()
+            } else {
+                None
+            },
             probe_phi,
         );
 
         // Apply Beer-Lambert absorption when exiting a volumetric transmissive solid
         if !front && sp.transmission_depth > 1e-4 && sp.transmission_weight > 0.01 {
             let t_col = sp.transmission_color.clamp(0.01, 1.0);
-            let sigma_a = Vec3::new(-t_col.x.ln(), -t_col.y.ln(), -t_col.z.ln()) / sp.transmission_depth;
+            let sigma_a =
+                Vec3::new(-t_col.x.ln(), -t_col.y.ln(), -t_col.z.ln()) / sp.transmission_depth;
             throughput *= (-(sigma_a * hit.t)).exp();
         }
 
         if sp.dispersion > 0.0 && sp.transmission_weight > 0.0 {
             *dispersive_hit = true;
-            sp.ior = (sp.ior + (sp.ior - 1.0) * sp.dispersion * jolteon_ir::PATH_SPECTRAL_BANDS[band].0).max(1.0);
+            sp.ior = (sp.ior
+                + (sp.ior - 1.0) * sp.dispersion * jolteon_ir::PATH_SPECTRAL_BANDS[band].0)
+                .max(1.0);
         }
 
         // Optional Filter Glossy on secondary bounces
@@ -1464,8 +1956,17 @@ fn trace_path_band(
 
         if bounce == 0 {
             let oid = scene.objects[tri.obj_idx as usize].id;
-            let bypass = sp.roughness < 0.05 || sp.transmission_weight > 0.5 || (sp.flags & LOBE_EMISSION) != 0;
-            primary_info = Some((sp.base_color, sp.shading_n, hit.t, oid, sp.roughness, bypass));
+            let bypass = sp.roughness < 0.05
+                || sp.transmission_weight > 0.5
+                || (sp.flags & LOBE_EMISSION) != 0;
+            primary_info = Some((
+                sp.base_color,
+                sp.shading_n,
+                hit.t,
+                oid,
+                sp.roughness,
+                bypass,
+            ));
 
             // Cycles X Shadow Catcher ratio estimator on primary hit
             if tri.is_shadow_catcher(scene) {
@@ -1474,12 +1975,24 @@ fn trace_path_band(
                 if !scene.lights.is_empty() {
                     let (li, l_prob) = light_sampler.pick(sampler.next_1d());
                     let u_l = sampler.next_2d();
-                    if let Some(ls) = sample_single_light(&scene.lights[li], &scene.textures, pos, u_l) {
+                    if let Some(ls) =
+                        sample_single_light(&scene.lights[li], &scene.textures, pos, u_l)
+                    {
                         let ndl = sp.shading_n.dot(ls.wi).max(0.0);
                         if ndl > 0.0 {
                             let c = ls.radiance * (ndl / (ls.pdf * l_prob));
                             l_unocc += c;
-                            let tr = trace_shadow_transmittance_aabb(scene, bvh, has_transmissive, has_alpha_mask, passthrough_aabb, probe.filter(|_| bounce == 0), pos + sp.geom_n * 1e-4, ls.wi, ls.dist);
+                            let tr = trace_shadow_transmittance_aabb(
+                                scene,
+                                bvh,
+                                has_transmissive,
+                                has_alpha_mask,
+                                passthrough_aabb,
+                                probe.filter(|_| bounce == 0),
+                                pos + sp.geom_n * 1e-4,
+                                ls.wi,
+                                ls.dist,
+                            );
                             l_occ += c * tr;
                         }
                     }
@@ -1489,7 +2002,17 @@ fn trace_path_band(
                 if ndl_e > 0.0 {
                     let c = er * (ndl_e / ep);
                     l_unocc += c;
-                    let tr = trace_shadow_transmittance_aabb(scene, bvh, has_transmissive, has_alpha_mask, passthrough_aabb, probe.filter(|_| bounce == 0), pos + sp.geom_n * 1e-4, ed, 1e6);
+                    let tr = trace_shadow_transmittance_aabb(
+                        scene,
+                        bvh,
+                        has_transmissive,
+                        has_alpha_mask,
+                        passthrough_aabb,
+                        probe.filter(|_| bounce == 0),
+                        pos + sp.geom_n * 1e-4,
+                        ed,
+                        1e6,
+                    );
                     l_occ += c * tr;
                 }
                 let ratio = (l_occ.luminance() / l_unocc.luminance().max(1e-5)).clamp(0.0, 1.0);
@@ -1517,7 +2040,9 @@ fn trace_path_band(
             radiance += clamp_indirect(em, bounce);
         }
 
-        if bounce == max_bounces && scene.cycles_sampling.is_none() { break; }
+        if bounce == max_bounces && scene.cycles_sampling.is_none() {
+            break;
+        }
 
         let shadow_origin = pos + sp.geom_n * 2e-4;
         // Rough transmission has an `eval_bsdf` value below the surface, so NEE also samples lights
@@ -1536,7 +2061,10 @@ fn trace_path_band(
         };
 
         // Next Event Estimation (NEE): Direct Analytical Lights (with Local RIS M=4 for many lights)
-        if mis_mode != MisMode::BsdfOnly && !scene.lights.is_empty() && light_sampler.total_power > 0.0 {
+        if mis_mode != MisMode::BsdfOnly
+            && !scene.lights.is_empty()
+            && light_sampler.total_power > 0.0
+        {
             let mut chosen: Option<(usize, LightSample, Vec3, f32)> = None;
             let mut w_sum = 0.0f32;
             let mut chosen_p_hat = 0.0f32;
@@ -1544,7 +2072,9 @@ fn trace_path_band(
             for _ in 0..m_cand {
                 let (li, l_prob) = light_sampler.pick(sampler.next_1d());
                 let u_l = sampler.next_2d();
-                if let Some(ls) = sample_single_light(&scene.lights[li], &scene.textures, shadow_origin, u_l) {
+                if let Some(ls) =
+                    sample_single_light(&scene.lights[li], &scene.textures, shadow_origin, u_l)
+                {
                     let ndl = sp.shading_n.dot(ls.wi);
                     if nee_ok(ndl) {
                         let f = eval_bsdf(&sp, wo, ls.wi);
@@ -1574,10 +2104,23 @@ fn trace_path_band(
                 if unocc.max_elem() > 1e-6 {
                     *sh_tests += 1;
                     let (sh_origin, sh_glass) = nee_shadow(ls.wi);
-                    let tr = trace_shadow_transmittance_aabb(scene, bvh, sh_glass, has_alpha_mask, passthrough_aabb, probe.filter(|_| bounce == 0), sh_origin, ls.wi, ls.dist);
+                    let tr = trace_shadow_transmittance_aabb(
+                        scene,
+                        bvh,
+                        sh_glass,
+                        has_alpha_mask,
+                        passthrough_aabb,
+                        probe.filter(|_| bounce == 0),
+                        sh_origin,
+                        ls.wi,
+                        ls.dist,
+                    );
                     if tr.max_elem() > 1e-4 {
                         let v_tr = if vol_active {
-                            (-scene.volume.optical_depth(sh_origin, ls.wi, ls.dist.min(vol_max_d))).exp()
+                            (-scene
+                                .volume
+                                .optical_depth(sh_origin, ls.wi, ls.dist.min(vol_max_d)))
+                            .exp()
                         } else {
                             1.0
                         };
@@ -1591,7 +2134,9 @@ fn trace_path_band(
                         let c = unocc * tr * (v_tr * w_mis);
                         let clamped = clamp_indirect(c, bounce);
                         radiance += clamped;
-                        if band == 0 { l_energy[li] += clamped.luminance() as f64; }
+                        if band == 0 {
+                            l_energy[li] += clamped.luminance() as f64;
+                        }
                     } else {
                         *sh_hits += 1;
                     }
@@ -1609,7 +2154,17 @@ fn trace_path_band(
                 let unocc = throughput * f * env_rad * (ndl.abs() * direct_micro / env_pdf);
                 if unocc.max_elem() > 1e-6 {
                     let (sh_origin, sh_glass) = nee_shadow(wi_e);
-                    let tr = trace_shadow_transmittance_aabb(scene, bvh, sh_glass, has_alpha_mask, passthrough_aabb, probe.filter(|_| bounce == 0), sh_origin, wi_e, 1e6);
+                    let tr = trace_shadow_transmittance_aabb(
+                        scene,
+                        bvh,
+                        sh_glass,
+                        has_alpha_mask,
+                        passthrough_aabb,
+                        probe.filter(|_| bounce == 0),
+                        sh_origin,
+                        wi_e,
+                        1e6,
+                    );
                     if tr.max_elem() > 1e-4 {
                         let v_tr = if vol_active {
                             (-scene.volume.optical_depth(sh_origin, wi_e, vol_max_d)).exp()
@@ -1625,18 +2180,24 @@ fn trace_path_band(
                         let c = unocc * tr * (v_tr * w_mis);
                         let clamped = clamp_indirect(c, bounce);
                         radiance += clamped;
-                        if band == 0 { *e_energy += clamped.luminance() as f64; }
+                        if band == 0 {
+                            *e_energy += clamped.luminance() as f64;
+                        }
                     }
                 }
             }
         }
 
-        if bounce == max_bounces { break; }
+        if bounce == max_bounces {
+            break;
+        }
 
         // Sample next BSDF direction
         let u_lobe = sampler.next_1d();
         let u_bsdf = sampler.next_2d();
-        let Some(bs) = sample_bsdf(&sp, wo, u_lobe, u_bsdf, front) else { break };
+        let Some(bs) = sample_bsdf(&sp, wo, u_lobe, u_bsdf, front) else {
+            break;
+        };
 
         // Apply Jimenez (2016) multi-bounce colored AO + Lagarde (2014) specular occlusion on primary bounce
         if bounce == 0 && !bs.is_delta && sp.baked_ao < 0.9999 {
@@ -1656,7 +2217,9 @@ fn trace_path_band(
         // Unbiased Russian Roulette after min_bounces = 2 (matches Cycles default)
         if bounce >= 2 {
             let p_survive = throughput.max_elem().clamp(0.05, 0.95);
-            if sampler.next_1d() > p_survive { break; }
+            if sampler.next_1d() > p_survive {
+                break;
+            }
             throughput *= 1.0 / p_survive;
         }
 
@@ -1675,7 +2238,11 @@ fn trace_path_band(
 #[inline(always)]
 fn clamp_luminance(c: Vec3, max_lum: f32) -> Vec3 {
     let l = c.luminance();
-    if l > max_lum && l > 1e-6 { c * (max_lum / l) } else { c }
+    if l > max_lum && l > 1e-6 {
+        c * (max_lum / l)
+    } else {
+        c
+    }
 }
 
 #[cfg(test)]
@@ -1693,8 +2260,18 @@ mod lens_tests {
         };
         let ray = |cam: &Camera| {
             generate_camera_ray(
-                cam, 0, 0, 1, 1, Vec2::new(0.5, 0.5), Vec2::new(0.25, 0.5),
-                Vec3::X, Vec3::Y, Vec3::Z, 0.5, 0.5,
+                cam,
+                0,
+                0,
+                1,
+                1,
+                Vec2::new(0.5, 0.5),
+                Vec2::new(0.25, 0.5),
+                Vec3::X,
+                Vec3::Y,
+                Vec3::Z,
+                0.5,
+                0.5,
             )
         };
         // The midpoint of the first triangle's outer edge lies on the x axis,

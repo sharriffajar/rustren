@@ -11,7 +11,9 @@ use jolteon_cpu::fixtures::{make_box, make_sphere, make_studio_cyclorama};
 use jolteon_cpu::loaders::load_scene_path;
 use jolteon_cpu::oracle::probe_audit;
 use jolteon_cpu::postfx::resolve_to_rgba8;
-use jolteon_cpu::realtime::{render_realtime_frame, render_realtime_ray_prototype, TemporalHistory};
+use jolteon_cpu::realtime::{
+    render_realtime_frame, render_realtime_ray_prototype, TemporalHistory,
+};
 use jolteon_cpu::render_scene_with_cache;
 use jolteon_ir::{
     kelvin_to_rgb, EnvPreset, Light, Mat4, Material, RenderConfig, RenderEngineKind, Scene,
@@ -64,7 +66,13 @@ fn load_cc0_scene(path: &Path, is_sponza: bool) -> Option<Scene> {
         let az = 22.0f32.to_radians();
         let el = 72.0f32.to_radians();
         let dir_to_sun = Vec3::new(az.sin() * el.cos(), -az.cos() * el.cos(), el.sin()).normalize();
-        scene.lights.push(Light::sun("sun", dir_to_sun, kelvin_to_rgb(5400.0), 14.0, 1.5));
+        scene.lights.push(Light::sun(
+            "sun",
+            dir_to_sun,
+            kelvin_to_rgb(5400.0),
+            14.0,
+            1.5,
+        ));
         scene.camera.fov_y_deg = 55.0;
         scene.camera.pos = Vec3::new(-9.2, 0.0, 2.2);
         scene.camera.target = Vec3::new(4.5, 0.0, 2.6);
@@ -76,7 +84,11 @@ fn load_cc0_scene(path: &Path, is_sponza: bool) -> Option<Scene> {
         }
         if scene.lights.is_empty() {
             let c = if b.is_valid() { b.center() } else { Vec3::ZERO };
-            let r = if b.is_valid() { (b.extent().len() * 0.5).max(0.5) } else { 1.0 };
+            let r = if b.is_valid() {
+                (b.extent().len() * 0.5).max(0.5)
+            } else {
+                1.0
+            };
             scene.lights.push(Light::area_rect(
                 "key",
                 c + Vec3::new(r * 2.5, -r * 2.5, r * 3.0),
@@ -116,7 +128,9 @@ fn spike_a_sparse_qmc_probe_audit_falsification() {
     let wall_m = occluded.add_mesh(make_box("blocker", 2.0, 2.0, 3.0));
     let mut wall = SceneObject::new(0, "blocker", wall_m);
     wall.is_hero = false;
-    wall.set_transform(Mat4::from_translation(occluded.camera.pos.lerp(occluded.camera.target, 0.55)));
+    wall.set_transform(Mat4::from_translation(
+        occluded.camera.pos.lerp(occluded.camera.target, 0.55),
+    ));
     occluded.add_object(wall);
 
     let mut blown_cfg = cfg;
@@ -152,8 +166,10 @@ fn spike_a_sparse_qmc_probe_audit_falsification() {
     let mut total = 0usize;
     let mut max_dy = 0.0f32;
     eprintln!("\n=== SPIKE A (MOVE 37): SPARSE QMC PROBE_AUDIT vs FULL-FRAME AUDIT (512^2) ===");
-    eprintln!("{:<20} {:>6} {:>6} {:>7} {:>7} {:>8} {:>9} {:>9} {:>8}",
-        "Case", "Full", "Probe", "FullY50", "PrbY50", "dY50", "Full_ms", "Probe_ms", "Speedup");
+    eprintln!(
+        "{:<20} {:>6} {:>6} {:>7} {:>7} {:>8} {:>9} {:>9} {:>8}",
+        "Case", "Full", "Probe", "FullY50", "PrbY50", "dY50", "Full_ms", "Probe_ms", "Speedup"
+    );
 
     for (name, sc, c) in &cases {
         let bvh = SceneBvh::build(sc, false, 0);
@@ -162,7 +178,9 @@ fn spike_a_sparse_qmc_probe_audit_falsification() {
         let full = render_scene_with_cache(sc, &bvh, &env, c, &mut hist);
         let prb = probe_audit(sc, &bvh, &env, c);
         let same = full.audit.strict_pass == prb.strict_pass;
-        if same { agree += 1; }
+        if same {
+            agree += 1;
+        }
         total += 1;
         let dy = (full.audit.y_p50 - prb.y_p50).abs();
         max_dy = max_dy.max(dy);
@@ -170,7 +188,11 @@ fn spike_a_sparse_qmc_probe_audit_falsification() {
         eprintln!(
             "{:<20} {:>6} {:>6} {:>7.3} {:>7.3} {:>8.3} {:>8.1}ms {:>8.2}ms {:>7.1}x",
             name,
-            if full.audit.strict_pass { "PASS" } else { "FAIL" },
+            if full.audit.strict_pass {
+                "PASS"
+            } else {
+                "FAIL"
+            },
             if prb.strict_pass { "PASS" } else { "FAIL" },
             full.audit.y_p50,
             prb.y_p50,
@@ -180,17 +202,26 @@ fn spike_a_sparse_qmc_probe_audit_falsification() {
             speedup
         );
         if !same {
-            eprintln!("   MISMATCH full={:?} vs probe={:?}", full.audit.failures, prb.failures);
+            eprintln!(
+                "   MISMATCH full={:?} vs probe={:?}",
+                full.audit.failures, prb.failures
+            );
             for o in &prb.objects {
                 if o.border_px > 0 || o.visible_px == 0 {
-                    eprintln!("      probe obj '{}': vis={} border={} hero={}", o.name, o.visible_px, o.border_px, o.is_hero);
+                    eprintln!(
+                        "      probe obj '{}': vis={} border={} hero={}",
+                        o.name, o.visible_px, o.border_px, o.is_hero
+                    );
                 }
             }
         }
     }
     let agree_pct = 100.0 * agree as f64 / total.max(1) as f64;
     eprintln!("Spike A Agreement: {agree}/{total} ({agree_pct:.1}%), max |dY_p50|={max_dy:.3}");
-    assert!(agree_pct >= 90.0, "Spike A agreement below 90%: {agree}/{total}");
+    assert!(
+        agree_pct >= 90.0,
+        "Spike A agreement below 90%: {agree}/{total}"
+    );
 }
 
 #[test]
@@ -232,7 +263,9 @@ fn spike_b_unified_bvh4_ray_vs_raster_realtime_and_cow() {
         }
     }
 
-    eprintln!("\n=== SPIKE B (MOVE 2): CPU BVH4 RAY-REALTIME vs RASTERIZER (512^2) + CoW BENCH ===");
+    eprintln!(
+        "\n=== SPIKE B (MOVE 2): CPU BVH4 RAY-REALTIME vs RASTERIZER (512^2) + CoW BENCH ==="
+    );
     eprintln!(
         "{:<18} {:>9} {:>9} {:>9} {:>9} {:>8} {:>9} {:>9}",
         "Scene", "Tris", "Raster_ms", "Ray0AO_ms", "Ray2AO_ms", "Speedup0", "Probe_ms", "50xClone"
@@ -288,6 +321,9 @@ fn spike_b_unified_bvh4_ray_vs_raster_realtime_and_cow() {
             cow_ms
         );
         // Verify O(1) CoW: 50 scene clones must stay < 10 ms even on 2.21M-tri scenes!
-        assert!(cow_ms < 25.0, "50x Arc CoW Scene::clone() too slow on {name}: {cow_ms:.2}ms");
+        assert!(
+            cow_ms < 25.0,
+            "50x Arc CoW Scene::clone() too slow on {name}: {cow_ms:.2}ms"
+        );
     }
 }

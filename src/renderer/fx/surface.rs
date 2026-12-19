@@ -92,8 +92,16 @@ pub(in crate::renderer) fn apply_surface_effects_cropped(
     if w == 0 || h == 0 || (grain <= 0.0 && vignette <= 0.0 && halftone <= 0.0) {
         return;
     }
-    let vig = if vignette.is_finite() { vignette.clamp(0.0, 1.0) } else { 0.0 };
-    let gr = if grain.is_finite() { grain.clamp(0.0, 1.0) } else { 0.0 };
+    let vig = if vignette.is_finite() {
+        vignette.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let gr = if grain.is_finite() {
+        grain.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let has_ht = halftone.is_finite() && halftone > 0.0;
     let is_film_grain = grain_mode == crate::schema::GrainMode::Film;
 
@@ -257,9 +265,7 @@ pub(in crate::renderer) fn apply_surface_effects_cropped(
                 }
 
                 let dist = (fx * fx + fy * fy).sqrt() * std::f32::consts::SQRT_2;
-                let luma_idx = ((0.299 * r + 0.587 * g + 0.114 * b)
-                    * inv_a_lut[a as usize]
-                    * 255.0)
+                let luma_idx = ((0.299 * r + 0.587 * g + 0.114 * b) * inv_a_lut[a as usize] * 255.0)
                     .clamp(0.0, 255.0) as usize;
                 let dot_r = dot_r_lut[luma_idx];
                 let cov = ((dot_r - dist) * ht_scale + 0.5).clamp(0.15, 1.0);

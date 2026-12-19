@@ -138,8 +138,10 @@ pub fn run_qa_silent(video_path: &Path) -> Result<QaReport> {
     let eyes_out = eyes_res?;
     let eyes_stderr = String::from_utf8_lossy(&eyes_out.stderr);
     let black_segments = parse_blackdetect(&eyes_stderr);
-    let freeze_segments =
-        parse_freezedetect_with_duration(&eyes_stderr, (duration_sec > 0.0).then_some(duration_sec));
+    let freeze_segments = parse_freezedetect_with_duration(
+        &eyes_stderr,
+        (duration_sec > 0.0).then_some(duration_sec),
+    );
 
     let (integrated_lufs, true_peak_dbtp) = if let Some(ears) = ears_res {
         let ears_out = ears?;

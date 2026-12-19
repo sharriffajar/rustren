@@ -226,12 +226,39 @@ mod tests {
     #[test]
     fn conic_rho_matches_moi3d_lengths() {
         // Matches live MoI3D test: p0=(104,49), p1=(118,49), apex=(111,64), rho=0.25/0.5/0.8
-        let c25 = conic(Vec2::new(104.0, 49.0), Vec2::new(118.0, 49.0), Vec2::new(111.0, 64.0), 0.25);
-        let c50 = conic(Vec2::new(104.0, 49.0), Vec2::new(118.0, 49.0), Vec2::new(111.0, 64.0), 0.5);
-        let c80 = conic(Vec2::new(104.0, 49.0), Vec2::new(118.0, 49.0), Vec2::new(111.0, 64.0), 0.8);
-        assert!((c25.perimeter() - 16.720).abs() < 0.02, "rho0.25={}", c25.perimeter());
-        assert!((c50.perimeter() - 21.472).abs() < 0.02, "rho0.50={}", c50.perimeter());
-        assert!((c80.perimeter() - 28.236).abs() < 0.02, "rho0.80={}", c80.perimeter());
+        let c25 = conic(
+            Vec2::new(104.0, 49.0),
+            Vec2::new(118.0, 49.0),
+            Vec2::new(111.0, 64.0),
+            0.25,
+        );
+        let c50 = conic(
+            Vec2::new(104.0, 49.0),
+            Vec2::new(118.0, 49.0),
+            Vec2::new(111.0, 64.0),
+            0.5,
+        );
+        let c80 = conic(
+            Vec2::new(104.0, 49.0),
+            Vec2::new(118.0, 49.0),
+            Vec2::new(111.0, 64.0),
+            0.8,
+        );
+        assert!(
+            (c25.perimeter() - 16.720).abs() < 0.02,
+            "rho0.25={}",
+            c25.perimeter()
+        );
+        assert!(
+            (c50.perimeter() - 21.472).abs() < 0.02,
+            "rho0.50={}",
+            c50.perimeter()
+        );
+        assert!(
+            (c80.perimeter() - 28.236).abs() < 0.02,
+            "rho0.80={}",
+            c80.perimeter()
+        );
     }
 
     #[test]

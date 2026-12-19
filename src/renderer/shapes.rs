@@ -150,4 +150,3 @@ pub(super) fn render_rect_layer(
     }
     Ok(())
 }
-

@@ -118,10 +118,14 @@ pub fn decode_png(bytes: &[u8]) -> Result<DecodedPng, TraceError> {
         return Err(TraceError::EmptyImage);
     }
     if bit_depth != 8 {
-        return Err(TraceError::UnsupportedFormat("only 8-bit PNG channels supported"));
+        return Err(TraceError::UnsupportedFormat(
+            "only 8-bit PNG channels supported",
+        ));
     }
     if interlace != 0 {
-        return Err(TraceError::UnsupportedFormat("Adam7 interlaced PNG not supported"));
+        return Err(TraceError::UnsupportedFormat(
+            "Adam7 interlaced PNG not supported",
+        ));
     }
     let bpp: usize = match color_type {
         0 | 3 => 1,
@@ -134,7 +138,9 @@ pub fn decode_png(bytes: &[u8]) -> Result<DecodedPng, TraceError> {
     let raw = inflate_zlib(&idat).map_err(TraceError::DecompressFailed)?;
     let stride = width * bpp;
     if raw.len() < height * (stride + 1) {
-        return Err(TraceError::DecompressFailed("truncated decompressed PNG scanlines"));
+        return Err(TraceError::DecompressFailed(
+            "truncated decompressed PNG scanlines",
+        ));
     }
 
     let mut recon = vec![0u8; height * stride];
@@ -143,8 +149,16 @@ pub fn decode_png(bytes: &[u8]) -> Result<DecodedPng, TraceError> {
         let src = &raw[y * (stride + 1) + 1..y * (stride + 1) + 1 + stride];
         let row_off = y * stride;
         for x in 0..stride {
-            let a = if x >= bpp { recon[row_off + x - bpp] } else { 0 };
-            let b = if y > 0 { recon[row_off - stride + x] } else { 0 };
+            let a = if x >= bpp {
+                recon[row_off + x - bpp]
+            } else {
+                0
+            };
+            let b = if y > 0 {
+                recon[row_off - stride + x]
+            } else {
+                0
+            };
             let c = if x >= bpp && y > 0 {
                 recon[row_off - stride + x - bpp]
             } else {
@@ -412,15 +426,13 @@ fn detect_background(grid: &[[u8; 4]], w: usize, h: usize) -> Option<[u8; 3]> {
             }
         }
     }
-    Some(
-        sr.checked_div(n).map_or(best_bucket, |r| {
-            [
-                r as u8,
-                sg.checked_div(n).unwrap_or(0) as u8,
-                sb.checked_div(n).unwrap_or(0) as u8,
-            ]
-        }),
-    )
+    Some(sr.checked_div(n).map_or(best_bucket, |r| {
+        [
+            r as u8,
+            sg.checked_div(n).unwrap_or(0) as u8,
+            sb.checked_div(n).unwrap_or(0) as u8,
+        ]
+    }))
 }
 
 fn quantize_colors(samples: &[[f64; 3]], k: usize) -> Vec<[f64; 3]> {
@@ -500,10 +512,8 @@ fn marching_squares_loops(mask: &[bool], w: usize, h: usize) -> Vec<Vec<Vec2>> {
             let tr = sample(cx + 1, cy);
             let br = sample(cx + 1, cy + 1);
             let bl = sample(cx, cy + 1);
-            let code = (u8::from(tl) << 3)
-                | (u8::from(tr) << 2)
-                | (u8::from(br) << 1)
-                | u8::from(bl);
+            let code =
+                (u8::from(tl) << 3) | (u8::from(tr) << 2) | (u8::from(br) << 1) | u8::from(bl);
             if code == 0 || code == 15 {
                 continue;
             }

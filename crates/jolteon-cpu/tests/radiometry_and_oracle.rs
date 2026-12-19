@@ -78,9 +78,13 @@ fn chi2_p_value(chi2: f64, dof: usize) -> f64 {
             let an = -(i as f64) * (i as f64 - a);
             b += 2.0;
             d = an * d + b;
-            if d.abs() < 1e-30 { d = 1e-30; }
+            if d.abs() < 1e-30 {
+                d = 1e-30;
+            }
             c = b + an / c;
-            if c.abs() < 1e-30 { c = 1e-30; }
+            if c.abs() < 1e-30 {
+                c = 1e-30;
+            }
             d = 1.0 / d;
             let del = d * c;
             h *= del;
@@ -96,7 +100,16 @@ fn make_sp(pbr: OpenPbrParams) -> SurfacePoint {
     let mut p = pbr;
     p.recompute_flags();
     let mat = Material::from_pbr("test_mat", p);
-    SurfacePoint::resolve(&mat, &[], Vec3::ZERO, Vec3::Z, Vec3::Z, [1.0, 0.0, 0.0, 1.0], Vec2::ZERO, true)
+    SurfacePoint::resolve(
+        &mat,
+        &[],
+        Vec3::ZERO,
+        Vec3::Z,
+        Vec3::Z,
+        [1.0, 0.0, 0.0, 1.0],
+        Vec2::ZERO,
+        true,
+    )
 }
 
 // ============================================================================
@@ -233,7 +246,9 @@ fn test_bsdf_chi2_pdf_matches_sampling() {
         let mut observed = vec![0.0f64; N_BINS + 1];
         let mut state = 0x853c_49e6_748f_ea9bu64;
         let mut next_f32 = || -> f32 {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let xorshifted = (((state >> 18) ^ state) >> 27) as u32;
             let rot = (state >> 59) as u32;
             let r = xorshifted.rotate_right(rot);
@@ -246,7 +261,9 @@ fn test_bsdf_chi2_pdf_matches_sampling() {
                 Some(bs) if bs.wi.z > 0.0 => {
                     let th = bs.wi.z.clamp(0.0, 1.0).acos();
                     let mut ph = bs.wi.y.atan2(bs.wi.x);
-                    if ph < 0.0 { ph += TAU; }
+                    if ph < 0.0 {
+                        ph += TAU;
+                    }
                     let it = ((th / d_theta) as usize).min(N_THETA - 1);
                     let ip = ((ph / d_phi) as usize).min(N_PHI - 1);
                     observed[it * N_PHI + ip] += 1.0;
@@ -566,9 +583,15 @@ fn test_veach_mis_four_lights_and_ris_unbiasedness() {
     eprintln!(
         "Veach 4-light: MIS={m_mis:.5} (var={v_mis:.6}), NEE={m_nee:.5} (var={v_nee:.6}, d={rel_nee:.2}%), BSDF={m_bsdf:.5} (var={v_bsdf:.6}, d={rel_bsdf:.2}%)"
     );
-    assert!(m_mis > 0.05, "Veach scene should have significant reflected energy");
+    assert!(
+        m_mis > 0.05,
+        "Veach scene should have significant reflected energy"
+    );
     assert!(rel_nee < 4.0, "MIS vs NEE-only diverged by {rel_nee:.2}%");
-    assert!(rel_bsdf < 4.0, "MIS vs BSDF-only diverged by {rel_bsdf:.2}%");
+    assert!(
+        rel_bsdf < 4.0,
+        "MIS vs BSDF-only diverged by {rel_bsdf:.2}%"
+    );
     assert!(
         v_mis < v_nee && v_mis < v_bsdf,
         "Full MIS variance ({v_mis:.6}) must beat both NEE-only ({v_nee:.6}) and BSDF-only ({v_bsdf:.6})"
@@ -584,7 +607,10 @@ fn test_veach_mis_four_lights_and_ris_unbiasedness() {
     let (m_ref, _) = mean_and_var_lum(&buf_ref);
     let rel_ris = ((m_ris - m_ref).abs() / m_ref.max(1e-6)) * 100.0;
     eprintln!("10-light RIS MIS={m_ris:.5} vs BSDF-only={m_ref:.5} (d={rel_ris:.2}%)");
-    assert!(rel_ris < 4.5, "10-light RIS+MIS biased vs BSDF-only by {rel_ris:.2}%");
+    assert!(
+        rel_ris < 4.5,
+        "10-light RIS+MIS biased vs BSDF-only by {rel_ris:.2}%"
+    );
 }
 
 // ============================================================================
@@ -603,11 +629,19 @@ fn test_tonemap_pbr_neutral_matches_khronos_reference() {
         let c = [c0[0] - offset, c0[1] - offset, c0[2] - offset];
         let peak = c[0].max(c[1]).max(c[2]);
         if peak < start {
-            return [c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0)];
+            return [
+                c[0].clamp(0.0, 1.0),
+                c[1].clamp(0.0, 1.0),
+                c[2].clamp(0.0, 1.0),
+            ];
         }
         let d = 1.0 - start;
         let new_peak = 1.0 - d * d / (peak + d - start);
-        let scaled = [c[0] * new_peak / peak, c[1] * new_peak / peak, c[2] * new_peak / peak];
+        let scaled = [
+            c[0] * new_peak / peak,
+            c[1] * new_peak / peak,
+            c[2] * new_peak / peak,
+        ];
         let g = 1.0 - 1.0 / (desat * (peak - new_peak) + 1.0);
         [
             (scaled[0] * (1.0 - g) + new_peak * g).clamp(0.0, 1.0),
@@ -618,11 +652,23 @@ fn test_tonemap_pbr_neutral_matches_khronos_reference() {
 
     let mut max_err = 0.0f64;
     for ir in 0..17 {
-        let r = if ir == 0 { 0.0 } else { 2.0f64.powf(-8.0 + (ir as f64 - 1.0)) };
+        let r = if ir == 0 {
+            0.0
+        } else {
+            2.0f64.powf(-8.0 + (ir as f64 - 1.0))
+        };
         for ig in 0..17 {
-            let g = if ig == 0 { 0.0 } else { 2.0f64.powf(-8.0 + (ig as f64 - 1.0)) };
+            let g = if ig == 0 {
+                0.0
+            } else {
+                2.0f64.powf(-8.0 + (ig as f64 - 1.0))
+            };
             for ib in 0..17 {
-                let b = if ib == 0 { 0.0 } else { 2.0f64.powf(-8.0 + (ib as f64 - 1.0)) };
+                let b = if ib == 0 {
+                    0.0
+                } else {
+                    2.0f64.powf(-8.0 + (ib as f64 - 1.0))
+                };
                 let got = tonemap_pbr_neutral(Vec3::new(r as f32, g as f32, b as f32));
                 let exp = khronos_ref([r, g, b]);
                 max_err = max_err
@@ -633,7 +679,10 @@ fn test_tonemap_pbr_neutral_matches_khronos_reference() {
         }
     }
     eprintln!("Khronos PBR Neutral max abs RGB error across 17^3 HDR lattice = {max_err:.2e}");
-    assert!(max_err < 1e-5, "PBR Neutral drifted from Khronos spec: max_err={max_err}");
+    assert!(
+        max_err < 1e-5,
+        "PBR Neutral drifted from Khronos spec: max_err={max_err}"
+    );
 }
 
 // ============================================================================
@@ -682,14 +731,23 @@ fn test_adversarial_strict_oracle_rejects_every_failure_class() {
     cfg.tonemap = ToneMapper::Agx;
 
     let clean = render_scene(&base_scene, &cfg);
-    assert!(clean.audit.strict_pass, "baseline studio must pass: {:?}", clean.audit.failures);
+    assert!(
+        clean.audit.strict_pass,
+        "baseline studio must pass: {:?}",
+        clean.audit.failures
+    );
 
     // 1. Injected NaN pixel -> must fail VAR_OK
     {
         let mut buf = clean.buffers.clone();
         buf.beauty[100] = Vec3::new(f32::NAN, 0.5, 0.5);
         let a = audit_render(&base_scene, &base_bvh, &buf, &clean.rgba8, &cfg, 1.0);
-        assert!(!a.strict_pass && a.failures.iter().any(|f| f.contains("VAR_OK") && f.contains("NaN")));
+        assert!(
+            !a.strict_pass
+                && a.failures
+                    .iter()
+                    .any(|f| f.contains("VAR_OK") && f.contains("NaN"))
+        );
     }
 
     // 2. Flat / blank frame -> must fail VAR_OK
@@ -698,7 +756,12 @@ fn test_adversarial_strict_oracle_rejects_every_failure_class() {
         buf.beauty.fill(Vec3::splat(0.25));
         let rgba = resolve_to_rgba8(&buf, cfg.tonemap, 0.0, false, false);
         let a = audit_render(&base_scene, &base_bvh, &buf, &rgba, &cfg, 1.0);
-        assert!(!a.strict_pass && a.failures.iter().any(|f| f.contains("VAR_OK") && f.contains("flat/blank")));
+        assert!(
+            !a.strict_pass
+                && a.failures
+                    .iter()
+                    .any(|f| f.contains("VAR_OK") && f.contains("flat/blank"))
+        );
     }
 
     // 3. Blown-out overexposure -> must fail EXP_OK
@@ -722,7 +785,11 @@ fn test_adversarial_strict_oracle_rejects_every_failure_class() {
         let mut sc = base_scene.clone();
         sc.camera.shift_x = 0.42; // shifts hero_orb directly across the viewport border
         let out = render_scene(&sc, &cfg);
-        assert!(!out.audit.strict_pass && out.audit.failures.iter().any(|f| f.contains("CLIP=0")), "failures: {:?}", out.audit.failures);
+        assert!(
+            !out.audit.strict_pass && out.audit.failures.iter().any(|f| f.contains("CLIP=0")),
+            "failures: {:?}",
+            out.audit.failures
+        );
     }
 
     // 6. Camera inside closed solid mesh -> must fail CAM_CLEAR
@@ -734,15 +801,25 @@ fn test_adversarial_strict_oracle_rejects_every_failure_class() {
         bx.set_transform(Mat4::from_translation(sc.camera.pos));
         sc.add_object(bx);
         let out = render_scene(&sc, &cfg);
-        assert!(!out.audit.strict_pass && out.audit.failures.iter().any(|f| f.contains("CAM_CLEAR")));
+        assert!(
+            !out.audit.strict_pass && out.audit.failures.iter().any(|f| f.contains("CAM_CLEAR"))
+        );
     }
 
     // 7. Preflight error (e.g. unapplied .blend modifier) -> must fail strict
     {
         let mut sc = base_scene.clone();
-        sc.preflight_errors.push("BLEND_UNAPPLIED: object 'Cube' has unapplied Subdivision modifier".into());
+        sc.preflight_errors
+            .push("BLEND_UNAPPLIED: object 'Cube' has unapplied Subdivision modifier".into());
         let out = render_scene(&sc, &cfg);
-        assert!(!out.audit.strict_pass && out.audit.failures.iter().any(|f| f.contains("BLEND_UNAPPLIED")));
+        assert!(
+            !out.audit.strict_pass
+                && out
+                    .audit
+                    .failures
+                    .iter()
+                    .any(|f| f.contains("BLEND_UNAPPLIED"))
+        );
     }
 }
 
@@ -752,9 +829,13 @@ fn test_adversarial_strict_oracle_rejects_every_failure_class() {
 
 /// Deterministic PCG32 stream in `[0, 1)`, independent of the renderer's ZSobol sampler.
 fn pcg32_stream(seed: u64) -> impl FnMut() -> f32 {
-    let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(0x853c_49e6_748f_ea9b);
+    let mut state = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(0x853c_49e6_748f_ea9b);
     move || {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let xorshifted = (((state >> 18) ^ state) >> 27) as u32;
         let rot = (state >> 59) as u32;
         ((xorshifted.rotate_right(rot) >> 8) as f32) * (1.0 / 16_777_216.0)
@@ -770,14 +851,21 @@ fn close_rel(a: f32, b: f32, rel: f32, abs: f32) -> bool {
 /// sum to one and the path tracer is biased even though each estimator looks plausible on its own.
 /// `wo_local` is in the shading frame, which `SurfacePoint::resolve` flips for back faces. Returns
 /// how many samples were checked, or a description of the first mismatch.
-fn check_sample_weights(sp: &SurfacePoint, wo_local: Vec3, seed: u64, want_transmission: bool) -> Result<usize, String> {
+fn check_sample_weights(
+    sp: &SurfacePoint,
+    wo_local: Vec3,
+    seed: u64,
+    want_transmission: bool,
+) -> Result<usize, String> {
     let wo = sp.onb.to_world(wo_local);
     let mut rng = pcg32_stream(seed);
     let mut checked = 0;
     for i in 0..4096 {
         let u_lobe = rng();
         let u = Vec2::new(rng(), rng());
-        let Some(bs) = sample_bsdf(sp, wo, u_lobe, u, sp.front_face) else { continue };
+        let Some(bs) = sample_bsdf(sp, wo, u_lobe, u, sp.front_face) else {
+            continue;
+        };
         if bs.is_delta || bs.is_transmission != want_transmission {
             continue;
         }
@@ -785,13 +873,20 @@ fn check_sample_weights(sp: &SurfacePoint, wo_local: Vec3, seed: u64, want_trans
         let pdf = eval_bsdf_pdf(sp, wo, bs.wi);
         let cos = sp.onb.to_local(bs.wi).z.abs();
         if !close_rel(bs.pdf, pdf, 2e-3, 1e-6) {
-            return Err(format!("sample {i}: sampled pdf {:.6} != eval_bsdf_pdf {:.6} (wi={:?})", bs.pdf, pdf, bs.wi));
+            return Err(format!(
+                "sample {i}: sampled pdf {:.6} != eval_bsdf_pdf {:.6} (wi={:?})",
+                bs.pdf, pdf, bs.wi
+            ));
         }
         if pdf <= 1e-7 {
             continue;
         }
         let expect = f * (cos / pdf);
-        for (got, want) in [(bs.weight.x, expect.x), (bs.weight.y, expect.y), (bs.weight.z, expect.z)] {
+        for (got, want) in [
+            (bs.weight.x, expect.x),
+            (bs.weight.y, expect.y),
+            (bs.weight.z, expect.z),
+        ] {
             if !close_rel(got, want, 2e-3, 1e-5) {
                 return Err(format!(
                     "sample {i}: weight {:?} != f*cos/pdf {:?} (wi={:?}, pdf={pdf:.6})",
@@ -881,13 +976,19 @@ fn test_bsdf_sample_weight_matches_eval_over_pdf() {
         for (wi_idx, wo) in weight_test_wos().into_iter().enumerate() {
             match check_sample_weights(&sp, wo, (ci * 16 + wi_idx) as u64, false) {
                 // Glass reflects only a few percent of samples, so the floor is low.
-                Ok(n) if n < 64 => failures.push(format!("{name} wo#{wi_idx}: only {n} samples checked")),
+                Ok(n) if n < 64 => {
+                    failures.push(format!("{name} wo#{wi_idx}: only {n} samples checked"))
+                }
                 Ok(_) => {}
                 Err(msg) => failures.push(format!("{name} wo#{wi_idx}: {msg}")),
             }
         }
     }
-    assert!(failures.is_empty(), "BSDF sample/eval inconsistencies:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "BSDF sample/eval inconsistencies:\n{}",
+        failures.join("\n")
+    );
 }
 
 /// Rough transmission is sampled as a non-delta lobe, so MIS weights it against light sampling.
@@ -913,26 +1014,47 @@ fn test_rough_transmission_sample_weight_matches_eval_over_pdf() {
             p.flags |= jolteon_ir::LOBE_THIN_WALLED;
         }
         let mat = Material::from_pbr("glass", p);
-        let sp = SurfacePoint::resolve(&mat, &[], Vec3::ZERO, Vec3::Z, Vec3::Z, [1.0, 0.0, 0.0, 1.0], Vec2::ZERO, front);
+        let sp = SurfacePoint::resolve(
+            &mat,
+            &[],
+            Vec3::ZERO,
+            Vec3::Z,
+            Vec3::Z,
+            [1.0, 0.0, 0.0, 1.0],
+            Vec2::ZERO,
+            front,
+        );
         assert_eq!(sp.thin_walled, thin_walled, "{name}: thin-walled flag lost");
         for want_transmission in [true, false] {
             for (wi_idx, wo) in weight_test_wos().into_iter().enumerate() {
                 let seed = 900 + (ci * 16 + wi_idx * 2 + want_transmission as usize) as u64;
                 match check_sample_weights(&sp, wo, seed, want_transmission) {
                     // Inside solid glass, grazing `wo` mostly reflects (TIR), so few samples refract out.
-                    Ok(n) if want_transmission && n < 64 && (front || thin_walled || wo.z >= 0.6) => {
-                        failures.push(format!("{name} wo#{wi_idx}: only {n} transmission samples checked"))
+                    Ok(n)
+                        if want_transmission && n < 64 && (front || thin_walled || wo.z >= 0.6) =>
+                    {
+                        failures.push(format!(
+                            "{name} wo#{wi_idx}: only {n} transmission samples checked"
+                        ))
                     }
                     Ok(_) => {}
                     Err(msg) => failures.push(format!(
                         "{name} wo#{wi_idx} {}: {msg}",
-                        if want_transmission { "transmission" } else { "reflection" }
+                        if want_transmission {
+                            "transmission"
+                        } else {
+                            "reflection"
+                        }
                     )),
                 }
             }
         }
     }
-    assert!(failures.is_empty(), "Rough transmission sample/eval inconsistencies:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "Rough transmission sample/eval inconsistencies:\n{}",
+        failures.join("\n")
+    );
 }
 
 // ============================================================================
@@ -975,7 +1097,13 @@ fn assert_mean_matches(name: &str, samples: &[f64], reference: f64, alpha: f64, 
     );
 }
 
-fn unbiased_path_cfg(width: u32, height: u32, spp: u32, max_bounces: u32, seed: u32) -> RenderConfig {
+fn unbiased_path_cfg(
+    width: u32,
+    height: u32,
+    spp: u32,
+    max_bounces: u32,
+    seed: u32,
+) -> RenderConfig {
     let mut cfg = RenderConfig::default();
     cfg.width = width;
     cfg.height = height;
@@ -991,7 +1119,10 @@ fn unbiased_path_cfg(width: u32, height: u32, spp: u32, max_bounces: u32, seed: 
 }
 
 fn grey_mean(buf: &RenderBuffers) -> Vec<f64> {
-    buf.beauty.iter().map(|c| ((c.x + c.y + c.z) / 3.0) as f64).collect()
+    buf.beauty
+        .iter()
+        .map(|c| ((c.x + c.y + c.z) / 3.0) as f64)
+        .collect()
 }
 
 fn lambert(albedo: f32) -> OpenPbrParams {
@@ -1040,7 +1171,13 @@ fn test_path_tracer_emissive_furnace_box_matches_closed_form() {
         let cfg = unbiased_path_cfg(24, 24, 64, 96, 7 + ci as u32);
         let buf = render_path_cycles_with_mode(&scene, &bvh, &env, &cfg, MisMode::FullMis);
         let reference = (le / (1.0 - albedo)) as f64;
-        assert_mean_matches(&format!("furnace_box[albedo={albedo}, Le={le}]"), &grey_mean(&buf), reference, alpha, 0.01);
+        assert_mean_matches(
+            &format!("furnace_box[albedo={albedo}, Le={le}]"),
+            &grey_mean(&buf),
+            reference,
+            alpha,
+            0.01,
+        );
     }
 }
 
@@ -1070,12 +1207,41 @@ fn polygon_projected_solid_angle(p: Vec3, n: Vec3, verts: &[Vec3]) -> f64 {
 fn test_area_light_direct_illumination_matches_closed_form() {
     let albedo = 0.5f32;
     let lights = [
-        ("rect_on_axis", Light::area_rect("l", Vec3::new(0.0, 0.0, 1.5), Vec3::ZERO, 1.0, 1.0, Vec3::ONE, 100.0)),
+        (
+            "rect_on_axis",
+            Light::area_rect(
+                "l",
+                Vec3::new(0.0, 0.0, 1.5),
+                Vec3::ZERO,
+                1.0,
+                1.0,
+                Vec3::ONE,
+                100.0,
+            ),
+        ),
         (
             "rect_tilted_offset",
-            Light::area_rect("l", Vec3::new(1.2, 0.4, 1.0), Vec3::new(0.6, -0.2, 0.0), 2.0, 0.6, Vec3::ONE, 150.0),
+            Light::area_rect(
+                "l",
+                Vec3::new(1.2, 0.4, 1.0),
+                Vec3::new(0.6, -0.2, 0.0),
+                2.0,
+                0.6,
+                Vec3::ONE,
+                150.0,
+            ),
         ),
-        ("disk_on_axis", Light::area_disk("l", Vec3::new(0.0, 0.0, 1.2), Vec3::ZERO, 0.5, Vec3::ONE, 80.0)),
+        (
+            "disk_on_axis",
+            Light::area_disk(
+                "l",
+                Vec3::new(0.0, 0.0, 1.2),
+                Vec3::ZERO,
+                0.5,
+                Vec3::ONE,
+                80.0,
+            ),
+        ),
     ];
     let modes = [MisMode::FullMis, MisMode::NeeOnly, MisMode::BsdfOnly];
     let alpha = 0.01 / (lights.len() * modes.len()) as f64;
@@ -1088,7 +1254,10 @@ fn test_area_light_direct_illumination_matches_closed_form() {
                 let (hx, hy) = (lr * (0.5 * size_x), lu * (0.5 * size_y));
                 let c = light.pos;
                 let verts = [c - hx - hy, c + hx - hy, c + hx + hy, c - hx + hy];
-                assert!(verts.iter().all(|v| v.z > 0.0), "{name}: light must stay above the floor");
+                assert!(
+                    verts.iter().all(|v| v.z > 0.0),
+                    "{name}: light must stay above the floor"
+                );
                 polygon_projected_solid_angle(Vec3::ZERO, Vec3::Z, &verts)
             }
             jolteon_ir::LightKind::AreaDisk { radius, .. } => {
@@ -1118,7 +1287,13 @@ fn test_area_light_direct_illumination_matches_closed_form() {
         for (mi, &mode) in modes.iter().enumerate() {
             let cfg = unbiased_path_cfg(16, 16, 256, 4, 31 + (li * 3 + mi) as u32);
             let buf = render_path_cycles_with_mode(&scene, &bvh, &env, &cfg, mode);
-            assert_mean_matches(&format!("{name}[{mode:?}]"), &grey_mean(&buf), reference, alpha, 0.01);
+            assert_mean_matches(
+                &format!("{name}[{mode:?}]"),
+                &grey_mean(&buf),
+                reference,
+                alpha,
+                0.01,
+            );
         }
     }
 }
@@ -1149,8 +1324,14 @@ fn assert_means_agree(name: &str, a: &[f64], b: &[f64], alpha: f64, max_rel_se: 
     let t = excess / se;
     let p = chi2_p_value(t * t, 1);
     let rel = (ma - mb) / mb;
-    eprintln!("{name}: {ma:.6} vs {mb:.6} rel={:+.3}% se={se:.2e} t_excess={t:.2} p={p:.4}", rel * 100.0);
-    assert!(se / mb.abs() < max_rel_se, "{name}: standard error {se:.3e} too large to detect bias");
+    eprintln!(
+        "{name}: {ma:.6} vs {mb:.6} rel={:+.3}% se={se:.2e} t_excess={t:.2} p={p:.4}",
+        rel * 100.0
+    );
+    assert!(
+        se / mb.abs() < max_rel_se,
+        "{name}: standard error {se:.3e} too large to detect bias"
+    );
     assert!(
         p > alpha,
         "{name}: {ma:.6} vs {mb:.6} ({:+.3}%, beyond the {:.1}% margin: t={t:.2}, p={p:.2e} < {alpha:.1e})",
@@ -1170,8 +1351,14 @@ fn test_light_through_rough_glass_agrees_across_mis_modes() {
         thin_walled: bool,
     }
     let cases = [
-        Case { name: "thin_sheet_area_light", thin_walled: true },
-        Case { name: "solid_slab_area_light", thin_walled: false },
+        Case {
+            name: "thin_sheet_area_light",
+            thin_walled: true,
+        },
+        Case {
+            name: "solid_slab_area_light",
+            thin_walled: false,
+        },
     ];
     let alpha = 0.01 / (cases.len() * 2) as f64;
     for (ci, case) in cases.iter().enumerate() {
@@ -1188,13 +1375,25 @@ fn test_light_through_rough_glass_agrees_across_mis_modes() {
             pbr.flags |= jolteon_ir::LOBE_THIN_WALLED;
         }
         pbr.recompute_flags();
-        let mesh = if case.thin_walled { make_plane("glass", 6.0) } else { make_box("glass", 6.0, 6.0, 0.3) };
+        let mesh = if case.thin_walled {
+            make_plane("glass", 6.0)
+        } else {
+            make_box("glass", 6.0, 6.0, 0.3)
+        };
         let m = scene.add_mesh(mesh);
         let mat = scene.add_material(Material::from_pbr("rough_glass", pbr));
         let mut obj = SceneObject::new(0, "glass", m);
         obj.material_override = Some(mat);
         scene.add_object(obj);
-        scene.lights.push(Light::area_rect("under", Vec3::new(0.0, 0.0, -1.0), Vec3::ZERO, 1.5, 1.5, Vec3::ONE, 60.0));
+        scene.lights.push(Light::area_rect(
+            "under",
+            Vec3::new(0.0, 0.0, -1.0),
+            Vec3::ZERO,
+            1.5,
+            1.5,
+            Vec3::ONE,
+            60.0,
+        ));
         scene.camera.pos = Vec3::new(0.0, -0.4, 1.6);
         scene.camera.target = Vec3::ZERO;
         scene.camera.fov_y_deg = 25.0;
@@ -1203,15 +1402,33 @@ fn test_light_through_rough_glass_agrees_across_mis_modes() {
         let env = BakedEnv::build(&scene.env);
         let render = |mode: MisMode, seed: u32| {
             let cfg = unbiased_path_cfg(24, 24, 512, 8, seed);
-            grey_mean(&render_path_cycles_with_mode(&scene, &bvh, &env, &cfg, mode))
+            grey_mean(&render_path_cycles_with_mode(
+                &scene, &bvh, &env, &cfg, mode,
+            ))
         };
         let mis = render(MisMode::FullMis, 501 + ci as u32 * 3);
         let nee = render(MisMode::NeeOnly, 502 + ci as u32 * 3);
         let bsdf = render(MisMode::BsdfOnly, 503 + ci as u32 * 3);
         let (m_mis, _) = mean_and_se(&mis);
-        assert!(m_mis > 0.05, "{}: expected light through the glass, got mean {m_mis:.4}", case.name);
-        assert_means_agree(&format!("{}[NeeOnly vs FullMis]", case.name), &nee, &mis, alpha, 0.02);
-        assert_means_agree(&format!("{}[BsdfOnly vs FullMis]", case.name), &bsdf, &mis, alpha, 0.02);
+        assert!(
+            m_mis > 0.05,
+            "{}: expected light through the glass, got mean {m_mis:.4}",
+            case.name
+        );
+        assert_means_agree(
+            &format!("{}[NeeOnly vs FullMis]", case.name),
+            &nee,
+            &mis,
+            alpha,
+            0.02,
+        );
+        assert_means_agree(
+            &format!("{}[BsdfOnly vs FullMis]", case.name),
+            &bsdf,
+            &mis,
+            alpha,
+            0.02,
+        );
     }
 }
 
@@ -1244,7 +1461,13 @@ fn test_uniform_environment_matches_closed_form() {
     for (mi, &mode) in modes.iter().enumerate() {
         let cfg = unbiased_path_cfg(16, 16, 256, 1, 61 + mi as u32);
         let buf = render_path_cycles_with_mode(&scene, &bvh, &env, &cfg, mode);
-        assert_mean_matches(&format!("uniform_env[{mode:?}]"), &grey_mean(&buf), (albedo * le) as f64, alpha, 0.01);
+        assert_mean_matches(
+            &format!("uniform_env[{mode:?}]"),
+            &grey_mean(&buf),
+            (albedo * le) as f64,
+            alpha,
+            0.01,
+        );
     }
 }
 
@@ -1255,10 +1478,15 @@ fn test_studio_environment_agrees_across_mis_modes() {
     let scene = env_floor_scene(EnvPreset::StudioSoft, 0.6);
     let bvh = SceneBvh::build(&scene, false, 0);
     let env = BakedEnv::build(&scene.env);
-    assert!(env.total_weight > 0.0, "studio environment must be importance sampled");
+    assert!(
+        env.total_weight > 0.0,
+        "studio environment must be importance sampled"
+    );
     let render = |mode: MisMode, seed: u32| {
         let cfg = unbiased_path_cfg(16, 16, 1024, 1, seed);
-        grey_mean(&render_path_cycles_with_mode(&scene, &bvh, &env, &cfg, mode))
+        grey_mean(&render_path_cycles_with_mode(
+            &scene, &bvh, &env, &cfg, mode,
+        ))
     };
     let mis = render(MisMode::FullMis, 71);
     let nee = render(MisMode::NeeOnly, 72);
@@ -1321,14 +1549,31 @@ fn test_near_mirror_reflection_agrees_across_mis_modes() {
         let env = BakedEnv::build(&scene.env);
         let render = |mode: MisMode, seed: u32| {
             let cfg = unbiased_path_cfg(16, 16, 512, 2, seed);
-            grey_mean(&render_path_cycles_with_mode(&scene, &bvh, &env, &cfg, mode))
+            grey_mean(&render_path_cycles_with_mode(
+                &scene, &bvh, &env, &cfg, mode,
+            ))
         };
         let mis = render(MisMode::FullMis, 601 + ci as u32 * 3);
         let nee = render(MisMode::NeeOnly, 602 + ci as u32 * 3);
         let bsdf = render(MisMode::BsdfOnly, 603 + ci as u32 * 3);
         let (m_mis, _) = mean_and_se(&mis);
-        assert!(m_mis > 0.05, "{name}: expected visible reflection of area light, got mean {m_mis:.4}");
-        assert_means_agree(&format!("{name}[NeeOnly vs FullMis]"), &nee, &mis, alpha, 0.02);
-        assert_means_agree(&format!("{name}[BsdfOnly vs FullMis]"), &bsdf, &mis, alpha, 0.02);
+        assert!(
+            m_mis > 0.05,
+            "{name}: expected visible reflection of area light, got mean {m_mis:.4}"
+        );
+        assert_means_agree(
+            &format!("{name}[NeeOnly vs FullMis]"),
+            &nee,
+            &mis,
+            alpha,
+            0.02,
+        );
+        assert_means_agree(
+            &format!("{name}[BsdfOnly vs FullMis]"),
+            &bsdf,
+            &mis,
+            alpha,
+            0.02,
+        );
     }
 }

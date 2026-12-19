@@ -67,7 +67,12 @@ pub fn export_forma_script(doc: &Document, opts: FormaOptions) -> String {
         // Sort largest area first: largest is outer shell, smaller contained loops become holes
         let mut rings: Vec<(f64, Vec<clipen_geom::Vec2>)> = closed
             .iter()
-            .map(|sp| (sp.signed_area().abs(), sp.flatten(opts.flatten_tol * unit_to_m)))
+            .map(|sp| {
+                (
+                    sp.signed_area().abs(),
+                    sp.flatten(opts.flatten_tol * unit_to_m),
+                )
+            })
             .filter(|(a, pts)| *a > 1e-12 && pts.len() >= 3)
             .collect();
         rings.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -124,7 +129,13 @@ fn fmt_poly(pts: &[clipen_geom::Vec2]) -> String {
 fn sanitize_ident(s: &str) -> String {
     let mut out: String = s
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if out.is_empty() || out.as_bytes()[0].is_ascii_digit() {
         out.insert(0, 's');

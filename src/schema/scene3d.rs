@@ -105,9 +105,5 @@ pub fn parse_hex_linear(hex: &str) -> Option<[f32; 3]> {
             ((v + 0.055) / 1.055).powf(2.4)
         }
     };
-    Some([
-        srgb_to_linear(r),
-        srgb_to_linear(g),
-        srgb_to_linear(b),
-    ])
+    Some([srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)])
 }

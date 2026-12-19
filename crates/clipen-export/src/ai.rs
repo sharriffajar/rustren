@@ -33,8 +33,12 @@ pub enum AiImportError {
 impl fmt::Display for AiImportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnrecognizedFormat => f.write_str("unrecognized .ai file (expected PDF-compatible .ai or AI8 PostScript)"),
-            Self::DecompressFailed(msg) => write!(f, "failed decompressing .ai FlateDecode stream: {msg}"),
+            Self::UnrecognizedFormat => {
+                f.write_str("unrecognized .ai file (expected PDF-compatible .ai or AI8 PostScript)")
+            }
+            Self::DecompressFailed(msg) => {
+                write!(f, "failed decompressing .ai FlateDecode stream: {msg}")
+            }
         }
     }
 }
@@ -87,8 +91,8 @@ pub fn export_ai(doc: &Document, opts: AiOptions) -> Vec<u8> {
         let media_h = h_pt + 2.0 * bleed_pt;
 
         let to_svg = ab.to_svg_transform();
-        let svg_to_pdf = Affine2::translate(bleed_pt, h_pt + bleed_pt)
-            .then(Affine2::scale(pt_scale, -pt_scale));
+        let svg_to_pdf =
+            Affine2::translate(bleed_pt, h_pt + bleed_pt).then(Affine2::scale(pt_scale, -pt_scale));
         let xf = svg_to_pdf.then(to_svg);
 
         let mut stream = String::with_capacity(4096);
@@ -407,10 +411,16 @@ pub fn export_ai8(doc: &Document) -> String {
     }
 
     for (lname, shapes) in layers {
-        let _ = writeln!(out, "%AI5_BeginLayer\n1 1 1 1 0 0 0 79 128 255 Lb\n({lname}) Ln");
+        let _ = writeln!(
+            out,
+            "%AI5_BeginLayer\n1 1 1 1 0 0 0 79 128 255 Lb\n({lname}) Ln"
+        );
         for shape in shapes {
             let path = shape.path.transform(xf);
-            let fill_c = shape.all_fills().next().map(|f| f.sample_at(shape.path.bbox().center()));
+            let fill_c = shape
+                .all_fills()
+                .next()
+                .map(|f| f.sample_at(shape.path.bbox().center()));
             let stroke_st = shape.all_strokes().next();
 
             if let Some(fc) = fill_c {
@@ -520,8 +530,7 @@ fn import_pdf_ai(bytes: &[u8]) -> Document {
             || dict_slice.contains("/Subtype /Image")
             || dict_slice.contains("/Subtype/Image")
             || dict_slice.contains("/Length1");
-        let is_form =
-            dict_slice.contains("/Subtype /Form") || dict_slice.contains("/Subtype/Form");
+        let is_form = dict_slice.contains("/Subtype /Form") || dict_slice.contains("/Subtype/Form");
         let is_flate = dict_slice.contains("/FlateDecode");
         let obj_id = extract_last_obj_id(&dict_slice);
         let form_matrix = if is_form {
@@ -559,9 +568,7 @@ fn import_pdf_ai(bytes: &[u8]) -> Document {
             payload.to_vec()
         };
         let text = String::from_utf8_lossy(&decoded);
-        if text.starts_with("%!PS-Adobe")
-            || text.starts_with("%AI")
-            || text.contains("<x:xmpmeta")
+        if text.starts_with("%!PS-Adobe") || text.starts_with("%AI") || text.contains("<x:xmpmeta")
         {
             continue;
         }
@@ -610,16 +617,22 @@ fn extract_pdf_resource_map(bytes: &[u8], key: &[u8]) -> BTreeMap<String, usize>
         let start = cursor + pos + key.len();
         cursor = start;
         let slice = String::from_utf8_lossy(&bytes[start..(start + 1024).min(bytes.len())]);
-        let Some(open) = slice.find("<<") else { continue };
-        let Some(close) = slice[open + 2..].find(">>") else { continue };
+        let Some(open) = slice.find("<<") else {
+            continue;
+        };
+        let Some(close) = slice[open + 2..].find(">>") else {
+            continue;
+        };
         let body = &slice[open + 2..open + 2 + close];
         let toks: Vec<&str> = body.split_whitespace().collect();
         let mut i = 0usize;
         while i + 3 < toks.len() {
             if let Some(name) = toks[i].strip_prefix('/') {
-                if let (Ok(obj_id), Ok(_gen), "R") =
-                    (toks[i + 1].parse::<usize>(), toks[i + 2].parse::<usize>(), toks[i + 3])
-                {
+                if let (Ok(obj_id), Ok(_gen), "R") = (
+                    toks[i + 1].parse::<usize>(),
+                    toks[i + 2].parse::<usize>(),
+                    toks[i + 3],
+                ) {
                     out.insert(name.to_owned(), obj_id);
                     i += 4;
                     continue;
@@ -644,7 +657,9 @@ fn extract_pdf_shadings(bytes: &[u8]) -> BTreeMap<String, Paint> {
         cursor = s_pos + 12;
         let head_start = s_pos.saturating_sub(64);
         let head = String::from_utf8_lossy(&bytes[head_start..s_pos]);
-        let Some(oid) = extract_last_obj_id(&head) else { continue };
+        let Some(oid) = extract_last_obj_id(&head) else {
+            continue;
+        };
         let end_rel = find_bytes(&bytes[s_pos..], b"endobj").unwrap_or(bytes.len() - s_pos);
         let body = String::from_utf8_lossy(&bytes[s_pos..s_pos + end_rel.min(4096)]);
         if let Some(paint) = parse_pdf_shading_dict(&body) {
@@ -681,7 +696,10 @@ fn parse_pdf_shading_dict(body: &str) -> Option<Paint> {
         let idx = cur + p;
         cur = idx + 3;
         if let Some(arr) = extract_pdf_array_str(&body[idx..], "/C0") {
-            let ns: Vec<f64> = arr.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+            let ns: Vec<f64> = arr
+                .split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect();
             if ns.len() >= 3 {
                 c0s.push(Color::rgb(ns[0], ns[1], ns[2]));
             }
@@ -692,7 +710,10 @@ fn parse_pdf_shading_dict(body: &str) -> Option<Paint> {
         let idx = cur + p;
         cur = idx + 3;
         if let Some(arr) = extract_pdf_array_str(&body[idx..], "/C1") {
-            let ns: Vec<f64> = arr.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+            let ns: Vec<f64> = arr
+                .split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect();
             if ns.len() >= 3 {
                 c1s.push(Color::rgb(ns[0], ns[1], ns[2]));
             }
@@ -908,12 +929,14 @@ fn parse_ai_ps_stream(
                 }
                 "k" if stack.len() >= 4 => {
                     let n = stack.len();
-                    fill_color = cmyk_to_rgb(stack[n - 4], stack[n - 3], stack[n - 2], stack[n - 1]);
+                    fill_color =
+                        cmyk_to_rgb(stack[n - 4], stack[n - 3], stack[n - 2], stack[n - 1]);
                     stack.clear();
                 }
                 "K" if stack.len() >= 4 => {
                     let n = stack.len();
-                    stroke_color = cmyk_to_rgb(stack[n - 4], stack[n - 3], stack[n - 2], stack[n - 1]);
+                    stroke_color =
+                        cmyk_to_rgb(stack[n - 4], stack[n - 3], stack[n - 2], stack[n - 1]);
                     stack.clear();
                 }
                 "w" if !stack.is_empty() => {
@@ -1174,8 +1197,8 @@ fn emit_pdf_path(path: &Path2D, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clipen_scene::BlendMode;
     use clipen_geom::{circle, rect};
+    use clipen_scene::BlendMode;
 
     #[test]
     fn ai_modern_and_ai8_round_trip() {
@@ -1195,7 +1218,11 @@ mod tests {
         assert!(ai_str.contains("/BM /Multiply"));
 
         let imported = import_ai(&ai_bytes).expect("modern .ai imports cleanly");
-        assert!(imported.shapes.len() >= 2, "got {} shapes", imported.shapes.len());
+        assert!(
+            imported.shapes.len() >= 2,
+            "got {} shapes",
+            imported.shapes.len()
+        );
 
         let ai8_str = export_ai8(&doc);
         assert!(ai8_str.starts_with("%!PS-Adobe-3.0"));

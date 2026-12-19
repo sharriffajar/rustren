@@ -30,6 +30,4 @@ impl CompiledScene {
         let CompiledScene::Static(s) = self;
         s
     }
-
-
 }

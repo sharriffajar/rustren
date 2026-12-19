@@ -9,7 +9,8 @@ fn root() -> PathBuf {
 }
 
 fn read(rel: &str) -> String {
-    std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("failed to read {rel}: {e}"))
+    std::fs::read_to_string(root().join(rel))
+        .unwrap_or_else(|e| panic!("failed to read {rel}: {e}"))
 }
 
 #[test]
@@ -18,11 +19,22 @@ fn skills_manifest_matches_repo_directory_installers_and_readme() {
         .expect("skills/manifest.json must be valid JSON");
 
     // 1. Core skill & docs exist on disk.
-    let core_path = manifest["core_skill"]["path"].as_str().expect("core_skill.path");
-    assert!(root().join(core_path).is_file(), "missing core skill {core_path}");
-    for doc in manifest["core_skill"]["docs"].as_array().expect("core_skill.docs") {
+    let core_path = manifest["core_skill"]["path"]
+        .as_str()
+        .expect("core_skill.path");
+    assert!(
+        root().join(core_path).is_file(),
+        "missing core skill {core_path}"
+    );
+    for doc in manifest["core_skill"]["docs"]
+        .as_array()
+        .expect("core_skill.docs")
+    {
         let doc_path = doc.as_str().expect("doc string");
-        assert!(root().join(doc_path).is_file(), "missing core doc {doc_path}");
+        assert!(
+            root().join(doc_path).is_file(),
+            "missing core doc {doc_path}"
+        );
     }
 
     // 2. Exact set equality between `skills/manifest.json` and `skills/*/SKILL.md` on disk.
@@ -57,7 +69,11 @@ fn skills_manifest_matches_repo_directory_installers_and_readme() {
         manifest_genres, disk_genres,
         "skills/manifest.json drifted from skills/*/SKILL.md on disk"
     );
-    assert_eq!(manifest_genres.len(), 11, "expected all 11 genre skills in manifest");
+    assert_eq!(
+        manifest_genres.len(),
+        11,
+        "expected all 11 genre skills in manifest"
+    );
 
     // 3. `scripts/install.sh` fetches manifest & keeps fallback synchronized.
     let install_sh = read("scripts/install.sh");

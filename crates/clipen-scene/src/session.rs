@@ -68,7 +68,8 @@ impl Session {
 
     /// Save an O(1) named checkpoint snapshot.
     pub fn checkpoint(&mut self, tag: impl Into<String>) {
-        self.checkpoints.insert(tag.into(), Arc::clone(&self.current));
+        self.checkpoints
+            .insert(tag.into(), Arc::clone(&self.current));
     }
 
     /// Roll back to a named checkpoint in O(1).

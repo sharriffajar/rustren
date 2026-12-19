@@ -139,7 +139,14 @@ pub fn build_arrowhead(
                 ],
                 false,
             );
-            crate::offset::expand_stroke(&vee, stroke_w.max(0.6), CapStyle::Round, JoinStyle::Round, 4.0, &[])
+            crate::offset::expand_stroke(
+                &vee,
+                stroke_w.max(0.6),
+                CapStyle::Round,
+                JoinStyle::Round,
+                4.0,
+                &[],
+            )
         }
         ArrowStyle::Dot => clipen_geom::circle(anchor - d * (s * 0.35), s * 0.35),
         ArrowStyle::Diamond => clipen_geom::polyline(
@@ -402,8 +409,10 @@ pub fn scribble_fill(
                 continue;
             }
             if variation > 1e-4 {
-                p0 += dir * rng.range(-variation, variation) + norm * rng.range(-variation * 0.3, variation * 0.3);
-                p1 += dir * rng.range(-variation, variation) + norm * rng.range(-variation * 0.3, variation * 0.3);
+                p0 += dir * rng.range(-variation, variation)
+                    + norm * rng.range(-variation * 0.3, variation * 0.3);
+                p1 += dir * rng.range(-variation, variation)
+                    + norm * rng.range(-variation * 0.3, variation * 0.3);
             }
             if flip {
                 chain.push(p1);
@@ -647,7 +656,12 @@ pub fn repeat_grid(
 
 /// Illustrator Symmetry Repeat: mirrors `path` across an axis passing through `center` at `axis_deg`,
 /// optionally clipping geometry crossing the symmetry plane so halves join cleanly without overlap.
-pub fn symmetry_repeat(path: &Path2D, center: Vec2, axis_deg: f64, clip_centerline: bool) -> Path2D {
+pub fn symmetry_repeat(
+    path: &Path2D,
+    center: Vec2,
+    axis_deg: f64,
+    clip_centerline: bool,
+) -> Path2D {
     let dir = Vec2::from_angle(axis_deg.to_radians());
     let p1 = center + dir;
     let source = if clip_centerline {
@@ -695,12 +709,25 @@ pub fn dim_linear(p0: Vec2, p1: Vec2, offset: f64, arrow_size: f64) -> (Path2D, 
 
     let mut out = Path2D::new(vec![
         // Witness lines
-        Subpath::new(vec![Segment::Line(LineSeg::new(p0 + norm * (offset.signum() * 1.5), q0 + ext))], false),
-        Subpath::new(vec![Segment::Line(LineSeg::new(p1 + norm * (offset.signum() * 1.5), q1 + ext))], false),
+        Subpath::new(
+            vec![Segment::Line(LineSeg::new(
+                p0 + norm * (offset.signum() * 1.5),
+                q0 + ext,
+            ))],
+            false,
+        ),
+        Subpath::new(
+            vec![Segment::Line(LineSeg::new(
+                p1 + norm * (offset.signum() * 1.5),
+                q1 + ext,
+            ))],
+            false,
+        ),
         // Dimension line
         Subpath::new(vec![Segment::Line(LineSeg::new(q0, q1))], false),
     ]);
-    if let Some(a0) = build_arrowhead(q0, -dir, ArrowStyle::Stealth, arrow_size * 0.35, 1.0, false) {
+    if let Some(a0) = build_arrowhead(q0, -dir, ArrowStyle::Stealth, arrow_size * 0.35, 1.0, false)
+    {
         out.extend(a0);
     }
     if let Some(a1) = build_arrowhead(q1, dir, ArrowStyle::Stealth, arrow_size * 0.35, 1.0, false) {
@@ -718,14 +745,32 @@ pub fn centermark(center: Vec2, r: f64, ext: f64) -> Path2D {
     let outer = r + ext.max(0.0);
     let seg = |a: Vec2, b: Vec2| Subpath::new(vec![Segment::Line(LineSeg::new(a, b))], false);
     let mut subs = vec![
-        seg(center - Vec2::new(inner, 0.0), center + Vec2::new(inner, 0.0)),
-        seg(center - Vec2::new(0.0, inner), center + Vec2::new(0.0, inner)),
+        seg(
+            center - Vec2::new(inner, 0.0),
+            center + Vec2::new(inner, 0.0),
+        ),
+        seg(
+            center - Vec2::new(0.0, inner),
+            center + Vec2::new(0.0, inner),
+        ),
     ];
     if outer > inner + gap + 0.5 {
-        subs.push(seg(center + Vec2::new(inner + gap, 0.0), center + Vec2::new(outer, 0.0)));
-        subs.push(seg(center - Vec2::new(inner + gap, 0.0), center - Vec2::new(outer, 0.0)));
-        subs.push(seg(center + Vec2::new(0.0, inner + gap), center + Vec2::new(0.0, outer)));
-        subs.push(seg(center - Vec2::new(0.0, inner + gap), center - Vec2::new(0.0, outer)));
+        subs.push(seg(
+            center + Vec2::new(inner + gap, 0.0),
+            center + Vec2::new(outer, 0.0),
+        ));
+        subs.push(seg(
+            center - Vec2::new(inner + gap, 0.0),
+            center - Vec2::new(outer, 0.0),
+        ));
+        subs.push(seg(
+            center + Vec2::new(0.0, inner + gap),
+            center + Vec2::new(0.0, outer),
+        ));
+        subs.push(seg(
+            center - Vec2::new(0.0, inner + gap),
+            center - Vec2::new(0.0, outer),
+        ));
     }
     Path2D::new(subs)
 }
@@ -747,9 +792,14 @@ pub fn callout_leader(
         false,
     )]);
     if dir.length_sq() > 1e-12 {
-        if let Some(ah) =
-            build_arrowhead(target, -dir, ArrowStyle::Stealth, arrow_size * 0.35, 1.0, false)
-        {
+        if let Some(ah) = build_arrowhead(
+            target,
+            -dir,
+            ArrowStyle::Stealth,
+            arrow_size * 0.35,
+            1.0,
+            false,
+        ) {
             out.extend(ah);
         }
     }
@@ -786,9 +836,14 @@ pub fn dim_radial(
             ],
             false,
         ));
-        if let Some(a0) =
-            build_arrowhead(opp, -dir, ArrowStyle::Stealth, arrow_size * 0.35, 1.0, false)
-        {
+        if let Some(a0) = build_arrowhead(
+            opp,
+            -dir,
+            ArrowStyle::Stealth,
+            arrow_size * 0.35,
+            1.0,
+            false,
+        ) {
             out.extend(a0);
         }
         if let Some(a1) =
@@ -855,11 +910,17 @@ pub fn dim_angle(
     // Witness ray extensions
     let w_ext = r + (arrow_size * 1.1).max(3.0);
     out.subpaths.push(Subpath::new(
-        vec![Segment::Line(LineSeg::new(vertex + d1 * 2.0, vertex + d1 * w_ext))],
+        vec![Segment::Line(LineSeg::new(
+            vertex + d1 * 2.0,
+            vertex + d1 * w_ext,
+        ))],
         false,
     ));
     out.subpaths.push(Subpath::new(
-        vec![Segment::Line(LineSeg::new(vertex + d2 * 2.0, vertex + d2 * w_ext))],
+        vec![Segment::Line(LineSeg::new(
+            vertex + d2 * 2.0,
+            vertex + d2 * w_ext,
+        ))],
         false,
     ));
 

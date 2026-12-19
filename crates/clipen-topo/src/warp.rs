@@ -161,7 +161,10 @@ fn eval_warp_uv(u: f64, v: f64, style: WarpStyle, b: f64) -> (f64, f64) {
             let nu = r * theta.sin();
             let nv = (r_base - r * theta.cos()) * 2.0 - v * 0.0;
             // Smooth blend with linear coordinate near center
-            (nu, nv + v * (1.0 - (b * PI * 0.5).sin().abs().min(1.0) * 0.15))
+            (
+                nu,
+                nv + v * (1.0 - (b * PI * 0.5).sin().abs().min(1.0) * 0.15),
+            )
         }
         WarpStyle::ArcLower => {
             let weight = (v + 1.0) * 0.5;
@@ -187,10 +190,16 @@ fn eval_warp_uv(u: f64, v: f64, style: WarpStyle, b: f64) -> (f64, f64) {
             (nu, nv)
         }
         WarpStyle::Flag => (u, v - b * 0.65 * (u * PI).sin()),
-        WarpStyle::Wave => (u, v - b * 0.55 * (u * PI * 1.5).sin() * (1.0 - 0.15 * v * v)),
+        WarpStyle::Wave => (
+            u,
+            v - b * 0.55 * (u * PI * 1.5).sin() * (1.0 - 0.15 * v * v),
+        ),
         WarpStyle::Fish => {
             let env = (1.0 - u * u) * (u + 0.35);
-            (u, v * (1.0 + b * 0.85 * (u * PI * 0.75).cos() - b * 0.35 * env))
+            (
+                u,
+                v * (1.0 + b * 0.85 * (u * PI * 0.75).cos() - b * 0.35 * env),
+            )
         }
         WarpStyle::Rise => (u, v - b * 0.65 * (0.5 * u + 0.25 * (u * PI * 0.5).sin())),
         WarpStyle::Fisheye => {

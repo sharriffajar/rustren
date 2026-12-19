@@ -120,7 +120,13 @@ pub fn render_scene_with_cache(
             realtime::apply_fxaa_rgba8(&mut rgba8, buffers.width, buffers.height);
         }
         if buffers.width != cfg.width || buffers.height != cfg.height {
-            rgba8 = realtime::upscale_rgba8(&rgba8, buffers.width, buffers.height, cfg.width, cfg.height);
+            rgba8 = realtime::upscale_rgba8(
+                &rgba8,
+                buffers.width,
+                buffers.height,
+                cfg.width,
+                cfg.height,
+            );
         }
         if cfg.rt_sharpen > 1e-3 {
             realtime::apply_cas_rgba8(&mut rgba8, cfg.width, cfg.height, cfg.rt_sharpen);
@@ -137,7 +143,13 @@ pub fn render_scene_with_cache(
     let audit = if buffers.width != cfg.width || buffers.height != cfg.height {
         audit_cfg.width = buffers.width;
         audit_cfg.height = buffers.height;
-        let scaled_rgba = postfx::resolve_to_rgba8(&buffers, cfg.tonemap, cfg.exposure_ev, cfg.auto_exposure, cfg.transparent_bg);
+        let scaled_rgba = postfx::resolve_to_rgba8(
+            &buffers,
+            cfg.tonemap,
+            cfg.exposure_ev,
+            cfg.auto_exposure,
+            cfg.transparent_bg,
+        );
         oracle::audit_render(scene, bvh, &buffers, &scaled_rgba, &audit_cfg, elapsed_ms)
     } else {
         oracle::audit_render(scene, bvh, &buffers, &rgba8, &audit_cfg, elapsed_ms)
@@ -155,7 +167,12 @@ pub fn render_scene_with_cache(
         ));
     }
 
-    RenderOutput { buffers, rgba8, audit, summary }
+    RenderOutput {
+        buffers,
+        rgba8,
+        audit,
+        summary,
+    }
 }
 
 /// Fast interactive/turntable Real-Time step reusing an already-built `SceneBvh` and `BakedEnv` (0 ms rebuild).
@@ -177,7 +194,9 @@ pub fn render_realtime_step(
         .scratch_buf
         .take()
         .unwrap_or_else(|| postfx::RenderBuffers::new_realtime(rw, rh, scene.lights.len()));
-    realtime::render_realtime_frame_into(&mut buf, scene, bvh, baked_env, &rt_cfg, history, use_taa);
+    realtime::render_realtime_frame_into(
+        &mut buf, scene, bvh, baked_env, &rt_cfg, history, use_taa,
+    );
     let mut rgba8 = postfx::resolve_to_rgba8(
         &buf,
         cfg.tonemap,
@@ -199,7 +218,11 @@ pub fn render_realtime_step(
 }
 
 /// Render a 1-call `turn6` (6-angle turntable) or `4view` studio contact sheet PNG reusing the built BVH & IBL!
-pub fn render_contact_sheet(scene: &Scene, cfg: &RenderConfig, kind: &str) -> Result<Vec<u8>, String> {
+pub fn render_contact_sheet(
+    scene: &Scene,
+    cfg: &RenderConfig,
+    kind: &str,
+) -> Result<Vec<u8>, String> {
     let bvh = SceneBvh::build(scene, cfg.include_collision_hulls, cfg.lod_level);
     let baked_env = env::BakedEnv::build(&scene.env);
     render_contact_sheet_with(scene, cfg, kind, |s, tile_cfg| {
@@ -209,12 +232,20 @@ pub fn render_contact_sheet(scene: &Scene, cfg: &RenderConfig, kind: &str) -> Re
             RenderEngineKind::Realtime => {
                 realtime::render_realtime_frame(s, &bvh, &baked_env, tile_cfg, &mut hist, false)
             }
-            RenderEngineKind::Path => path_cycles::render_path_cycles(s, &bvh, &baked_env, tile_cfg),
+            RenderEngineKind::Path => {
+                path_cycles::render_path_cycles(s, &bvh, &baked_env, tile_cfg)
+            }
         };
         if tile_cfg.engine == RenderEngineKind::Path {
             postfx::denoise_atrous(&mut buf, tile_cfg.denoise);
         }
-        let mut rgba = postfx::resolve_to_rgba8(&buf, tile_cfg.tonemap, tile_cfg.exposure_ev, tile_cfg.auto_exposure, tile_cfg.transparent_bg);
+        let mut rgba = postfx::resolve_to_rgba8(
+            &buf,
+            tile_cfg.tonemap,
+            tile_cfg.exposure_ev,
+            tile_cfg.auto_exposure,
+            tile_cfg.transparent_bg,
+        );
         if tile_cfg.engine == RenderEngineKind::Realtime && tile_cfg.fxaa_enabled {
             realtime::apply_fxaa_rgba8(&mut rgba, tile_cfg.width, tile_cfg.height);
         }
@@ -235,8 +266,23 @@ pub fn render_contact_sheet_with(
     let aspect = tile_w as f32 / tile_h as f32;
 
     let (cols, rows, angles): (u32, u32, Vec<(f32, f32)>) = match kind {
-        "turn6" => (3, 2, vec![(0.0, 20.0), (60.0, 20.0), (120.0, 20.0), (180.0, 20.0), (240.0, 20.0), (300.0, 20.0)]),
-        "4view" | _ => (2, 2, vec![(35.0, 24.0), (0.0, 8.0), (90.0, 8.0), (0.0, 82.0)]),
+        "turn6" => (
+            3,
+            2,
+            vec![
+                (0.0, 20.0),
+                (60.0, 20.0),
+                (120.0, 20.0),
+                (180.0, 20.0),
+                (240.0, 20.0),
+                (300.0, 20.0),
+            ],
+        ),
+        "4view" | _ => (
+            2,
+            2,
+            vec![(35.0, 24.0), (0.0, 8.0), (90.0, 8.0), (0.0, 82.0)],
+        ),
     };
 
     let mut tile_cfg = *cfg;
@@ -255,7 +301,9 @@ pub fn render_contact_sheet_with(
         tiles.push(pixels);
     }
 
-    Ok(encode::compose_contact_sheet(&tiles, tile_w, tile_h, cols, rows))
+    Ok(encode::compose_contact_sheet(
+        &tiles, tile_w, tile_h, cols, rows,
+    ))
 }
 
 /// Constant-memory (`<32 MB` peak RSS at 4K `3840×2160`!) tiled streaming renderer + streaming PNG encoder.
@@ -298,17 +346,33 @@ pub fn render_scene_streaming_png<W: std::io::Write>(
             for px in 0..64usize {
                 let ndc_x = 2.0 * ((px as f32 + 0.5) / 64.0) - 1.0 + 2.0 * scene.camera.shift_x;
                 let dir = (cam_f + cam_r * (ndc_x * half_w) + cam_u * (ndc_y * half_h)).normalize();
-                let ray = Ray::new(scene.camera.pos, dir, scene.camera.z_near, scene.camera.z_far);
-                let col = if let Some(hit) = intersect_closest_alpha(scene, bvh, &ray, has_alpha_mask) {
-                    let tri = &bvh.tris[hit.tri_idx as usize];
-                    let pos = ray.at(hit.t);
-                    let (n, uv, tan) = tri.interp_shading(scene, hit.u, hit.v);
-                    let gn = tri.geom_normal();
-                    let sp = SurfacePoint::resolve(&scene.materials[tri.mat_idx as usize], &scene.textures, pos, gn, n, tan, uv, ray.dir.dot(gn) <= 0.0);
-                    baked_env.eval_irradiance_sh(sp.shading_n) * sp.base_color * INV_PI + sp.emission
-                } else {
-                    baked_env.eval_dir(ray.dir)
-                };
+                let ray = Ray::new(
+                    scene.camera.pos,
+                    dir,
+                    scene.camera.z_near,
+                    scene.camera.z_far,
+                );
+                let col =
+                    if let Some(hit) = intersect_closest_alpha(scene, bvh, &ray, has_alpha_mask) {
+                        let tri = &bvh.tris[hit.tri_idx as usize];
+                        let pos = ray.at(hit.t);
+                        let (n, uv, tan) = tri.interp_shading(scene, hit.u, hit.v);
+                        let gn = tri.geom_normal();
+                        let sp = SurfacePoint::resolve(
+                            &scene.materials[tri.mat_idx as usize],
+                            &scene.textures,
+                            pos,
+                            gn,
+                            n,
+                            tan,
+                            uv,
+                            ray.dir.dot(gn) <= 0.0,
+                        );
+                        baked_env.eval_irradiance_sh(sp.shading_n) * sp.base_color * INV_PI
+                            + sp.emission
+                    } else {
+                        baked_env.eval_dir(ray.dir)
+                    };
                 probe_lums.push(col);
             }
         }
@@ -360,13 +424,22 @@ pub fn render_scene_streaming_png<W: std::io::Write>(
             parallel_for_chunks(bh, |dy| {
                 let py = y0 + dy;
                 let off = dy * w;
-                let b_row = unsafe { std::slice::from_raw_parts((b_ptr as *const Vec3).add(off), w) };
-                let a_row = unsafe { std::slice::from_raw_parts((a_ptr as *const f32).add(off), w) };
-                let o_row = unsafe { std::slice::from_raw_parts((o_ptr as *const u32).add(off), w) };
-                let r_row = unsafe { std::slice::from_raw_parts_mut((r_ptr as *mut u8).add(off * 4), w * 4) };
+                let b_row =
+                    unsafe { std::slice::from_raw_parts((b_ptr as *const Vec3).add(off), w) };
+                let a_row =
+                    unsafe { std::slice::from_raw_parts((a_ptr as *const f32).add(off), w) };
+                let o_row =
+                    unsafe { std::slice::from_raw_parts((o_ptr as *const u32).add(off), w) };
+                let r_row = unsafe {
+                    std::slice::from_raw_parts_mut((r_ptr as *mut u8).add(off * 4), w * 4)
+                };
                 for px in 0..w {
                     let raw = b_row[px];
-                    let lin = if raw.is_finite() { raw * exp_scale } else { Vec3::ZERO };
+                    let lin = if raw.is_finite() {
+                        raw * exp_scale
+                    } else {
+                        Vec3::ZERO
+                    };
                     let mapped = postfx::apply_tonemap(lin, cfg.tonemap);
                     let d1 = interleaved_gradient_noise(px as u32, py as u32);
                     let d2 = interleaved_gradient_noise(px as u32 + 17, py as u32 + 31);
@@ -374,7 +447,11 @@ pub fn render_scene_streaming_png<W: std::io::Write>(
                     let r = (fast_linear_to_srgb(mapped.x) + dither).clamp(0.0, 1.0);
                     let g = (fast_linear_to_srgb(mapped.y) + dither).clamp(0.0, 1.0);
                     let b = (fast_linear_to_srgb(mapped.z) + dither).clamp(0.0, 1.0);
-                    let a = if cfg.transparent_bg && o_row[px] == 0 { 0.0 } else { a_row[px].clamp(0.0, 1.0) };
+                    let a = if cfg.transparent_bg && o_row[px] == 0 {
+                        0.0
+                    } else {
+                        a_row[px].clamp(0.0, 1.0)
+                    };
                     let o = px * 4;
                     r_row[o] = (r * 255.0 + 0.5) as u8;
                     r_row[o + 1] = (g * 255.0 + 0.5) as u8;
@@ -394,10 +471,15 @@ pub fn render_scene_streaming_png<W: std::io::Write>(
             parallel_for_chunks(bh, |dy| {
                 let py = y0 + dy;
                 let off = dy * w;
-                let b_row = unsafe { std::slice::from_raw_parts_mut((b_ptr as *mut Vec3).add(off), w) };
-                let a_row = unsafe { std::slice::from_raw_parts_mut((a_ptr as *mut f32).add(off), w) };
-                let o_row = unsafe { std::slice::from_raw_parts_mut((o_ptr as *mut u32).add(off), w) };
-                let r_row = unsafe { std::slice::from_raw_parts_mut((r_ptr as *mut u8).add(off * 4), w * 4) };
+                let b_row =
+                    unsafe { std::slice::from_raw_parts_mut((b_ptr as *mut Vec3).add(off), w) };
+                let a_row =
+                    unsafe { std::slice::from_raw_parts_mut((a_ptr as *mut f32).add(off), w) };
+                let o_row =
+                    unsafe { std::slice::from_raw_parts_mut((o_ptr as *mut u32).add(off), w) };
+                let r_row = unsafe {
+                    std::slice::from_raw_parts_mut((r_ptr as *mut u8).add(off * 4), w * 4)
+                };
                 let ndc_y = 1.0 - 2.0 * ((py as f32 + 0.5) / hf) + 2.0 * scene.camera.shift_y;
 
                 let mut row_l = vec![0.0f64; scene.lights.len()];
@@ -409,21 +491,40 @@ pub fn render_scene_streaming_png<W: std::io::Write>(
                     let ndc_x = 2.0 * ((px as f32 + 0.5) / wf) - 1.0 + 2.0 * scene.camera.shift_x;
                     let ray = match scene.camera.projection {
                         CameraProjection::Perspective => {
-                            let dir = (cam_f + cam_r * (ndc_x * half_w) + cam_u * (ndc_y * half_h)).normalize();
-                            Ray::new(scene.camera.pos, dir, scene.camera.z_near, scene.camera.z_far)
+                            let dir = (cam_f + cam_r * (ndc_x * half_w) + cam_u * (ndc_y * half_h))
+                                .normalize();
+                            Ray::new(
+                                scene.camera.pos,
+                                dir,
+                                scene.camera.z_near,
+                                scene.camera.z_far,
+                            )
                         }
                         CameraProjection::Orthographic { ortho_scale } => {
                             let hw = ortho_scale * 0.5;
                             let hh = hw / aspect.max(0.01);
-                            let origin = scene.camera.pos + cam_r * (ndc_x * hw) + cam_u * (ndc_y * hh);
+                            let origin =
+                                scene.camera.pos + cam_r * (ndc_x * hw) + cam_u * (ndc_y * hh);
                             Ray::new(origin, cam_f, scene.camera.z_near, scene.camera.z_far)
                         }
                     };
 
-                    let (col, alpha, oid) = if let Some(hit) = intersect_closest_alpha(scene, bvh, &ray, has_alpha_mask) {
+                    let (col, alpha, oid) = if let Some(hit) =
+                        intersect_closest_alpha(scene, bvh, &ray, has_alpha_mask)
+                    {
                         let (c, oid, _, _, _) = realtime::shade_bvh_hit_fast(
-                            scene, bvh, baked_env, &ray, hit, 0, 0.5, 0,
-                            &mut row_l, &mut row_env, &mut sh_hits, &mut sh_tests,
+                            scene,
+                            bvh,
+                            baked_env,
+                            &ray,
+                            hit,
+                            0,
+                            0.5,
+                            0,
+                            &mut row_l,
+                            &mut row_env,
+                            &mut sh_hits,
+                            &mut sh_tests,
                         );
                         (c, 1.0, oid)
                     } else {
@@ -436,7 +537,11 @@ pub fn render_scene_streaming_png<W: std::io::Write>(
                     a_row[px] = alpha;
                     o_row[px] = oid;
 
-                    let lin = if col.is_finite() { col * exp_scale } else { Vec3::ZERO };
+                    let lin = if col.is_finite() {
+                        col * exp_scale
+                    } else {
+                        Vec3::ZERO
+                    };
                     let mapped = postfx::apply_tonemap(lin, cfg.tonemap);
                     let d1 = interleaved_gradient_noise(px as u32, py as u32);
                     let d2 = interleaved_gradient_noise(px as u32 + 17, py as u32 + 31);
@@ -450,11 +555,16 @@ pub fn render_scene_streaming_png<W: std::io::Write>(
                     r_row[o + 2] = (b * 255.0 + 0.5) as u8;
                     r_row[o + 3] = (alpha * 255.0 + 0.5) as u8;
                 }
-                stats.lock().unwrap().push((row_l, row_env, sh_hits, sh_tests));
+                stats
+                    .lock()
+                    .unwrap()
+                    .push((row_l, row_env, sh_hits, sh_tests));
             });
 
             for (rl, re, sh, st) in stats.into_inner().unwrap() {
-                for (a, b) in audit_acc.light_energy.iter_mut().zip(rl) { *a += b; }
+                for (a, b) in audit_acc.light_energy.iter_mut().zip(rl) {
+                    *a += b;
+                }
                 audit_acc.env_energy += re;
                 audit_acc.shadow_hits += sh;
                 audit_acc.shadow_tests += st;
@@ -465,7 +575,8 @@ pub fn render_scene_streaming_png<W: std::io::Write>(
         for dy in 0..bh {
             let off = dy * w;
             let row_rgba = &band_rgba[off * 4..(off + w) * 4];
-            png.write_row(row_rgba).map_err(|e| format!("stream png row: {e}"))?;
+            png.write_row(row_rgba)
+                .map_err(|e| format!("stream png row: {e}"))?;
             audit_acc.push_row(
                 y0 + dy,
                 &band_beauty[off..off + w],
@@ -477,7 +588,8 @@ pub fn render_scene_streaming_png<W: std::io::Write>(
         y0 = y1;
     }
 
-    png.finish().map_err(|e| format!("stream png finish: {e}"))?;
+    png.finish()
+        .map_err(|e| format!("stream png finish: {e}"))?;
 
     if cfg.engine == RenderEngineKind::Path {
         audit_acc.converged_pct = 100.0 * total_conv as f32 / (w * h).max(1) as f32;

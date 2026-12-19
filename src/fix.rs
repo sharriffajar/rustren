@@ -17,20 +17,86 @@ pub struct AppliedFix {
 }
 
 const NUMERIC_FIELDS: &[&str] = &[
-    "x", "y", "width", "height", "radius", "cx", "cy", "r", "opacity", "scale", "scale_x",
-    "scale_y", "pivot_x", "pivot_y", "focal_x", "focal_y", "luma_key", "rotation", "border_width",
-    "font_size", "line_height", "letter_spacing", "blur", "skew_x", "skew_y", "rotate_x",
-    "rotate_y", "perspective", "z_index", "z", "grain", "vignette", "halftone", "clip_feather",
-    "path_progress", "stroke_dashoffset", "overlap_secs", "flex_grow", "margin", "margin_top",
-    "margin_right", "margin_bottom", "margin_left", "start_sec", "end_sec", "duration_secs",
-    "offset_x", "offset_y", "stagger_secs", "speed", "gravity", "spread", "angle", "size",
-    "bar_gap", "volume", "playback_rate", "trim_start_sec", "trim_end_sec", "fade_in_secs",
-    "fade_out_secs", "padding", "padding_top", "padding_right", "padding_bottom", "padding_left",
-    "gap", "row_gap", "column_gap", "from_sec", "to_sec",
+    "x",
+    "y",
+    "width",
+    "height",
+    "radius",
+    "cx",
+    "cy",
+    "r",
+    "opacity",
+    "scale",
+    "scale_x",
+    "scale_y",
+    "pivot_x",
+    "pivot_y",
+    "focal_x",
+    "focal_y",
+    "luma_key",
+    "rotation",
+    "border_width",
+    "font_size",
+    "line_height",
+    "letter_spacing",
+    "blur",
+    "skew_x",
+    "skew_y",
+    "rotate_x",
+    "rotate_y",
+    "perspective",
+    "z_index",
+    "z",
+    "grain",
+    "vignette",
+    "halftone",
+    "clip_feather",
+    "path_progress",
+    "stroke_dashoffset",
+    "overlap_secs",
+    "flex_grow",
+    "margin",
+    "margin_top",
+    "margin_right",
+    "margin_bottom",
+    "margin_left",
+    "start_sec",
+    "end_sec",
+    "duration_secs",
+    "offset_x",
+    "offset_y",
+    "stagger_secs",
+    "speed",
+    "gravity",
+    "spread",
+    "angle",
+    "size",
+    "bar_gap",
+    "volume",
+    "playback_rate",
+    "trim_start_sec",
+    "trim_end_sec",
+    "fade_in_secs",
+    "fade_out_secs",
+    "padding",
+    "padding_top",
+    "padding_right",
+    "padding_bottom",
+    "padding_left",
+    "gap",
+    "row_gap",
+    "column_gap",
+    "from_sec",
+    "to_sec",
 ];
 
 const COLOR_FIELDS: &[&str] = &[
-    "color", "background", "border_color", "fill", "stroke", "shadow_color",
+    "color",
+    "background",
+    "border_color",
+    "fill",
+    "stroke",
+    "shadow_color",
 ];
 
 /// Minimal named-color map for the names most often produced by LLMs.
@@ -126,7 +192,12 @@ fn walk(node: &mut Value, path: &str, applied: &mut Vec<AppliedFix>) {
                     };
                     let after = after_val.to_string();
                     map.insert(key.to_string(), after_val);
-                    applied.push(AppliedFix { path: path.into(), field: key.into(), before, after });
+                    applied.push(AppliedFix {
+                        path: path.into(),
+                        field: key.into(),
+                        before,
+                        after,
+                    });
                 }
             }
 
@@ -136,7 +207,12 @@ fn walk(node: &mut Value, path: &str, applied: &mut Vec<AppliedFix>) {
                 {
                     let before = s.clone();
                     map.insert(key.to_string(), Value::String(after.clone()));
-                    applied.push(AppliedFix { path: path.into(), field: key.into(), before, after });
+                    applied.push(AppliedFix {
+                        path: path.into(),
+                        field: key.into(),
+                        before,
+                        after,
+                    });
                 }
             }
 
@@ -187,8 +263,16 @@ mod tests {
     fn fixes_numeric_units_and_named_colors() {
         let raw = r##"{"canvas":{"width":"1280px","height":"720px","fps":30,"duration_secs":"2.0s"},"layers":[{"type":"rect","x":"0px","y":"0px","width":"100px","height":"100px","color":"white"}]}"##;
         let (fixed, applied) = fix_json_str(raw).unwrap();
-        assert!(applied.iter().any(|f| f.path == "root.canvas" && f.field == "width" && f.after == "1280"));
-        assert!(applied.iter().any(|f| f.path == "root.layers[0]" && f.field == "color" && f.after == "#FFFFFF"));
+        assert!(
+            applied
+                .iter()
+                .any(|f| f.path == "root.canvas" && f.field == "width" && f.after == "1280")
+        );
+        assert!(
+            applied
+                .iter()
+                .any(|f| f.path == "root.layers[0]" && f.field == "color" && f.after == "#FFFFFF")
+        );
         let v: Value = serde_json::from_str(&fixed).unwrap();
         assert_eq!(v["canvas"]["width"], 1280);
         assert_eq!(v["layers"][0]["color"], "#FFFFFF");
@@ -225,6 +309,4 @@ mod tests {
         assert_eq!(v["layers"][0]["color"], "#FFFFFF");
         assert_eq!(v["layers"][0]["position"], "absolute");
     }
-
-
 }

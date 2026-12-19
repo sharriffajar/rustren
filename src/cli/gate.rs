@@ -21,7 +21,11 @@ struct GateStage {
 
 impl GateStage {
     fn new(name: &'static str, status: &'static str, detail: impl Into<String>) -> Self {
-        Self { name, status, detail: detail.into() }
+        Self {
+            name,
+            status,
+            detail: detail.into(),
+        }
     }
 }
 
@@ -73,7 +77,12 @@ pub(crate) fn cmd_validate(
         let raw = fs::read_to_string(&input)
             .with_context(|| format!("Failed to read input: {}", input.display()))?;
         let Some((fixed, applied)) = fix::fix_json_str(&raw) else {
-            fail(&error_format, "invalid_scene", "cannot --fix: input is not valid JSON", 2);
+            fail(
+                &error_format,
+                "invalid_scene",
+                "cannot --fix: input is not valid JSON",
+                2,
+            );
         };
         if in_place {
             fs::write(&input, &fixed)
@@ -96,7 +105,11 @@ pub(crate) fn cmd_validate(
             }
         }
         if in_place {
-            eprintln!("rustren: rewrote {} ({} fix(es))", input.display(), applied.len());
+            eprintln!(
+                "rustren: rewrote {} ({} fix(es))",
+                input.display(),
+                applied.len()
+            );
         }
         return Ok(());
     }
@@ -105,12 +118,8 @@ pub(crate) fn cmd_validate(
         check_json_unknown_fields(&input, &error_format);
     }
     let (scene, format) = compile_and_validate(&input, composition.as_deref(), &error_format);
-    let mut warnings = lint::collect_scene_warnings(
-        &scene,
-        strict_determinism,
-        check_assets,
-        input.parent(),
-    );
+    let mut warnings =
+        lint::collect_scene_warnings(&scene, strict_determinism, check_assets, input.parent());
     let scene3d_audits = crate::scene3d::validate::validate_scene3d_layers(&scene, input.parent());
     for audit in &scene3d_audits {
         if !audit.strict_pass {
@@ -202,19 +211,19 @@ pub(crate) fn cmd_gate(
         "PASS",
         format!(
             "{}x{} @ {}fps, {:.2}s, {} layers",
-            scene.canvas.width, scene.canvas.height, scene.canvas.fps, scene.canvas.duration_secs, scene.layers.len()
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            scene.canvas.duration_secs,
+            scene.layers.len()
         ),
     )];
 
-    let warnings: Vec<String> = lint::collect_scene_warnings(
-        &scene,
-        strict_determinism,
-        true,
-        input.parent(),
-    )
-    .into_iter()
-    .map(|w| w.to_text())
-    .collect();
+    let warnings: Vec<String> =
+        lint::collect_scene_warnings(&scene, strict_determinism, true, input.parent())
+            .into_iter()
+            .map(|w| w.to_text())
+            .collect();
     stages.push(if warnings.is_empty() {
         GateStage::new("lint", "PASS", "0 warnings")
     } else {
@@ -317,7 +326,9 @@ pub(crate) fn cmd_gate(
                     status,
                     match error {
                         Some(e) => format!("render failed: {e}"),
-                        None => format!("{rendered}/{n} rendered (t={times}), {} blank", blank.len()),
+                        None => {
+                            format!("{rendered}/{n} rendered (t={times}), {} blank", blank.len())
+                        }
                     },
                 ));
                 local_stages.push(if layout_issues.is_empty() {

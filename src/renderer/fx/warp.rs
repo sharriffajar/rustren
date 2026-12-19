@@ -206,10 +206,7 @@ pub(in crate::renderer) fn warp_perspective_3d_cropped(
     canvas_w: u32,
     canvas_h: u32,
 ) -> Result<Option<(Pixmap, i32, i32)>> {
-    if !scale.is_finite()
-        || scale <= 0.0
-        || !rotate_x_deg.is_finite()
-        || !rotate_y_deg.is_finite()
+    if !scale.is_finite() || scale <= 0.0 || !rotate_x_deg.is_finite() || !rotate_y_deg.is_finite()
     {
         return Ok(None);
     }
@@ -552,7 +549,11 @@ mod tests {
     ) -> Option<(Vec<u8>, u32, u32, i32, i32)> {
         let rx = rotate_x_deg.to_radians();
         let ry = rotate_y_deg.to_radians();
-        let d = if perspective > 1.0 { perspective } else { 800.0 };
+        let d = if perspective > 1.0 {
+            perspective
+        } else {
+            800.0
+        };
         let (srx, crx) = rx.sin_cos();
         let (sry, cry) = ry.sin_cos();
         let eu = (cry, 0.0, -sry);
@@ -691,7 +692,10 @@ mod tests {
                 &src, 100, 80, 124.0, 98.0, sc, rx, ry, persp, backface, 640, 360,
             )
             .unwrap();
-            assert_eq!((fast_pm.width(), fast_pm.height(), fx0, fy0), (rw, rh, rx0, ry0));
+            assert_eq!(
+                (fast_pm.width(), fast_pm.height(), fx0, fy0),
+                (rw, rh, rx0, ry0)
+            );
             let max_diff = fast_pm
                 .data()
                 .iter()
@@ -708,7 +712,18 @@ mod tests {
         // Non-finite parameters must cleanly return None.
         assert!(
             warp_perspective_3d_cropped(
-                &src, 0, 0, 24.0, 18.0, f32::NAN, 10.0, 10.0, 800.0, false, 640, 360
+                &src,
+                0,
+                0,
+                24.0,
+                18.0,
+                f32::NAN,
+                10.0,
+                10.0,
+                800.0,
+                false,
+                640,
+                360
             )
             .unwrap()
             .is_none()

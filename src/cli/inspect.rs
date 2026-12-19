@@ -20,7 +20,10 @@ pub(crate) fn run_examples(
             fail(
                 format,
                 "unknown_example",
-                &format!("unknown example '{name}'; run `rustren examples` to list {} examples", examples_cmd::EXAMPLES.len()),
+                &format!(
+                    "unknown example '{name}'; run `rustren examples` to list {} examples",
+                    examples_cmd::EXAMPLES.len()
+                ),
                 2,
             );
         };
@@ -44,7 +47,10 @@ pub(crate) fn run_examples(
         fail(
             format,
             "unknown_example_tag",
-            &format!("no example has tag '{t}'; available tags: {}", examples_cmd::all_tags().join(", ")),
+            &format!(
+                "no example has tag '{t}'; available tags: {}",
+                examples_cmd::all_tags().join(", ")
+            ),
             2,
         );
     }
@@ -87,11 +93,7 @@ fn resolve_layout_times(duration_secs: f32, t: &[f32], samples: Option<usize>) -
             .map(|i| start + (end - start) * (i as f32 / (n - 1) as f32))
             .collect();
     }
-    if t.is_empty() {
-        vec![0.0]
-    } else {
-        t.to_vec()
-    }
+    if t.is_empty() { vec![0.0] } else { t.to_vec() }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -108,7 +110,11 @@ pub(crate) fn cmd_layout(
     require_input(&input, &error_format);
     check_json_unknown_fields(&input, &error_format);
     let (scene, _) = compile_and_validate(&input, composition.as_deref(), &error_format);
-    let assets = match AssetStore::load_for_layout_with_base(&scene, Path::new(&cache_dir), input.parent()) {
+    let assets = match AssetStore::load_for_layout_with_base(
+        &scene,
+        Path::new(&cache_dir),
+        input.parent(),
+    ) {
         Ok(a) => a,
         Err(e) => fail(&error_format, "missing_asset", &format!("{e:#}"), 1),
     };
@@ -150,7 +156,10 @@ pub(crate) fn cmd_layout(
                 Ok(d) => d,
                 Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
             };
-            eprintln!("rustren: layout diagnostics: {} issue(s) found", diagnostics.len());
+            eprintln!(
+                "rustren: layout diagnostics: {} issue(s) found",
+                diagnostics.len()
+            );
             let out = serde_json::json!({ "layout": layout, "diagnostics": diagnostics });
             println!("{}", serde_json::to_string_pretty(&out).unwrap());
         } else {
@@ -222,7 +231,12 @@ fn render_diff_frame(
     let compiled = compilers::detect(path)?.compile(path)?;
     let scene = compiled.as_static();
     capabilities::validate_scene_capabilities(scene)?;
-    let assets = AssetStore::load_for_scene_with_budget(scene, cache_dir, path.parent(), max_video_cache_bytes)?;
+    let assets = AssetStore::load_for_scene_with_budget(
+        scene,
+        cache_dir,
+        path.parent(),
+        max_video_cache_bytes,
+    )?;
     let rgba = renderer::render_frame_at_time(scene, &assets, t)?;
     Ok((scene.canvas.width, scene.canvas.height, rgba))
 }
@@ -318,17 +332,27 @@ pub(crate) fn cmd_diff(
             ErrorFormat::Text => {
                 println!(
                     "Structural diff: {} changed, {} added, {} removed ({} total)",
-                    report.changed.len(), report.added.len(), report.removed.len(), report.total()
+                    report.changed.len(),
+                    report.added.len(),
+                    report.removed.len(),
+                    report.total()
                 );
                 let mut shown = 0usize;
-                for (sigil, paths) in [('~', &report.changed), ('+', &report.added), ('-', &report.removed)] {
+                for (sigil, paths) in [
+                    ('~', &report.changed),
+                    ('+', &report.added),
+                    ('-', &report.removed),
+                ] {
                     for path in paths.iter().take(40 - shown) {
                         println!("  {sigil} {path}");
                         shown += 1;
                     }
                 }
                 if report.total() > shown {
-                    println!("  ... and {} more (rerun with --error-format json)", report.total() - shown);
+                    println!(
+                        "  ... and {} more (rerun with --error-format json)",
+                        report.total() - shown
+                    );
                 }
             }
             ErrorFormat::Json => {
@@ -351,7 +375,15 @@ pub(crate) fn cmd_diff(
     check_json_unknown_fields(&baseline, &error_format);
     check_json_unknown_fields(&current, &error_format);
     let video_cache_bytes = max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
-    let report = match run_diff_with_budget(&baseline, &current, t, threshold, out.as_deref(), &cache_dir, video_cache_bytes) {
+    let report = match run_diff_with_budget(
+        &baseline,
+        &current,
+        t,
+        threshold,
+        out.as_deref(),
+        &cache_dir,
+        video_cache_bytes,
+    ) {
         Ok(r) => r,
         Err(e) => fail(&error_format, "diff_failed", &format!("{e:#}"), 1),
     };
@@ -366,7 +398,10 @@ pub(crate) fn cmd_diff(
                 fail(
                     &error_format,
                     "visual_regression",
-                    &format!("Visual regression detected: MAE {:.6} > threshold {threshold:.6}", report.mae),
+                    &format!(
+                        "Visual regression detected: MAE {:.6} > threshold {threshold:.6}",
+                        report.mae
+                    ),
                     1,
                 );
             }

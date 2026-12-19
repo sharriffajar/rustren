@@ -405,9 +405,7 @@ pub(super) fn get_or_rasterize_text(
             Some((Arc::new(pm), min_x as f32, min_y as f32, true))
         }
     } else {
-        let pad = outline
-            .map(|o| o.width.ceil().max(0.0) as i32)
-            .unwrap_or(0);
+        let pad = outline.map(|o| o.width.ceil().max(0.0) as i32).unwrap_or(0);
         let tb_w = (bw.ceil() as i32 + pad * 2 + 4).max(1) as u32;
         let tb_h = (mh.ceil() as i32 + pad * 2 + 4).max(1) as u32;
         let mut fill_pm = Pixmap::new(tb_w, tb_h)
@@ -489,8 +487,7 @@ pub(super) fn get_or_rasterize_text(
                         let a_f = (max_a as f32 / 255.0) * oc.alpha();
                         let idx = ((oy * uw + ox) * 4) as usize;
                         dst_d[idx] = (oc.red() * a_f * 255.0).round().clamp(0.0, 255.0) as u8;
-                        dst_d[idx + 1] =
-                            (oc.green() * a_f * 255.0).round().clamp(0.0, 255.0) as u8;
+                        dst_d[idx + 1] = (oc.green() * a_f * 255.0).round().clamp(0.0, 255.0) as u8;
                         dst_d[idx + 2] = (oc.blue() * a_f * 255.0).round().clamp(0.0, 255.0) as u8;
                         dst_d[idx + 3] = (a_f * 255.0).round().clamp(0.0, 255.0) as u8;
                     }

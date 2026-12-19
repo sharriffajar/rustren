@@ -5,7 +5,6 @@ fn parse_scene(json: &str) -> Scene {
     serde_json::from_str(json).expect("valid test scene json")
 }
 
-
 #[test]
 fn test_position_keyframe_at_origin_warning_and_clean() {
     // Offset settle on a layer placed elsewhere -> warn with the absolute pair.
@@ -46,8 +45,6 @@ fn test_position_keyframe_at_origin_warning_and_clean() {
             .iter()
             .any(|w| w.code == "POSITION_KEYFRAME_AT_ORIGIN")
     );
-
-
 }
 
 #[test]

@@ -78,7 +78,12 @@ impl TtfFont {
 
     /// Return horizontal kerning adjustment in font units for `(left_gid, right_gid)`.
     pub fn kerning(&self, left_gid: u16, right_gid: u16) -> f64 {
-        f64::from(self.kern_pairs.get(&(left_gid, right_gid)).copied().unwrap_or(0))
+        f64::from(
+            self.kern_pairs
+                .get(&(left_gid, right_gid))
+                .copied()
+                .unwrap_or(0),
+        )
     }
 
     /// Number of parsed kerning pairs from the TrueType `kern` table.
@@ -112,7 +117,13 @@ impl TtfFont {
 
     /// Layout a string into exact TrueType quadratic Bezier outlines at `origin` with cap `size`
     /// and automatic `kern`-table pair kerning.
-    pub fn layout_text(&self, text: &str, origin: Vec2, size: f64, tracking: f64) -> Result<Path2D, TtfError> {
+    pub fn layout_text(
+        &self,
+        text: &str,
+        origin: Vec2,
+        size: f64,
+        tracking: f64,
+    ) -> Result<Path2D, TtfError> {
         let scale = size / self.units_per_em;
         let mut pen_x = origin.x;
         let mut out = Path2D::default();
@@ -246,13 +257,19 @@ impl TtfFont {
     }
 
     fn advance_width(&self, gid: u16) -> Result<f64, TtfError> {
-        let &(hmtx_off, _) = self.tables.get(b"hmtx").ok_or(TtfError::MissingTable("hmtx"))?;
+        let &(hmtx_off, _) = self
+            .tables
+            .get(b"hmtx")
+            .ok_or(TtfError::MissingTable("hmtx"))?;
         let idx = (gid as usize).min(self.num_hmetrics.saturating_sub(1));
         Ok(f64::from(read_u16(&self.data, hmtx_off + idx * 4)?))
     }
 
     fn lookup_glyph_id(&self, codepoint: u32) -> Result<u16, TtfError> {
-        let &(cmap_off, _) = self.tables.get(b"cmap").ok_or(TtfError::MissingTable("cmap"))?;
+        let &(cmap_off, _) = self
+            .tables
+            .get(b"cmap")
+            .ok_or(TtfError::MissingTable("cmap"))?;
         let num_sub = read_u16(&self.data, cmap_off + 2)? as usize;
         for i in 0..num_sub {
             let rec = cmap_off + 4 + i * 8;
@@ -288,9 +305,20 @@ impl TtfFont {
         Ok(0)
     }
 
-    fn extract_glyph(&self, gid: u16, origin: Vec2, scale: f64) -> Result<Option<Path2D>, TtfError> {
-        let &(loca_off, _) = self.tables.get(b"loca").ok_or(TtfError::MissingTable("loca"))?;
-        let &(glyf_off, _) = self.tables.get(b"glyf").ok_or(TtfError::MissingTable("glyf"))?;
+    fn extract_glyph(
+        &self,
+        gid: u16,
+        origin: Vec2,
+        scale: f64,
+    ) -> Result<Option<Path2D>, TtfError> {
+        let &(loca_off, _) = self
+            .tables
+            .get(b"loca")
+            .ok_or(TtfError::MissingTable("loca"))?;
+        let &(glyf_off, _) = self
+            .tables
+            .get(b"glyf")
+            .ok_or(TtfError::MissingTable("glyf"))?;
         let (g0, g1) = if self.index_to_loc_format == 0 {
             let a = usize::from(read_u16(&self.data, loca_off + usize::from(gid) * 2)?) * 2;
             let b = usize::from(read_u16(&self.data, loca_off + (usize::from(gid) + 1) * 2)?) * 2;
@@ -338,7 +366,11 @@ impl TtfFont {
             let dx = if fl & 2 != 0 {
                 let v = i32::from(*self.data.get(cursor).ok_or(TtfError::InvalidHeader)?);
                 cursor += 1;
-                if fl & 16 != 0 { v } else { -v }
+                if fl & 16 != 0 {
+                    v
+                } else {
+                    -v
+                }
             } else if fl & 16 != 0 {
                 0
             } else {
@@ -356,7 +388,11 @@ impl TtfFont {
             let dy = if fl & 4 != 0 {
                 let v = i32::from(*self.data.get(cursor).ok_or(TtfError::InvalidHeader)?);
                 cursor += 1;
-                if fl & 32 != 0 { v } else { -v }
+                if fl & 32 != 0 {
+                    v
+                } else {
+                    -v
+                }
             } else if fl & 32 != 0 {
                 0
             } else {
@@ -650,7 +686,10 @@ mod tests {
         assert!((w_av - 105.0).abs() < 1e-6, "got {w_av}");
 
         let guide = Path2D::new(vec![Subpath::new(
-            vec![Segment::Line(LineSeg::new(Vec2::new(0.0, 0.0), Vec2::new(200.0, 50.0)))],
+            vec![Segment::Line(LineSeg::new(
+                Vec2::new(0.0, 0.0),
+                Vec2::new(200.0, 50.0),
+            ))],
             false,
         )]);
         let curved = font

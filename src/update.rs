@@ -99,7 +99,9 @@ fn now_unix_secs() -> u64 {
 fn cache_path() -> PathBuf {
     #[cfg(target_os = "windows")]
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local).join("rustren").join("update_check.json");
+        return PathBuf::from(local)
+            .join("rustren")
+            .join("update_check.json");
     }
     if let Ok(xdg) = std::env::var("XDG_CACHE_HOME")
         && !xdg.trim().is_empty()
@@ -278,8 +280,14 @@ pub(crate) fn verify_sha256_manifest(
             }
             let mut parts = trimmed.split_whitespace();
             let hash = parts.next()?;
-            let file = parts.next()?.trim_start_matches('*').trim_start_matches("./");
-            let base = Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or(file);
+            let file = parts
+                .next()?
+                .trim_start_matches('*')
+                .trim_start_matches("./");
+            let base = Path::new(file)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(file);
             (base == asset_name || file == asset_name).then(|| hash.to_ascii_lowercase())
         })
         .next()
@@ -342,16 +350,22 @@ fn extract_archive(archive_path: &Path, dest_dir: &Path) -> Result<()> {
     };
 
     if !status.success() {
-        bail!("Failed to extract archive {} (exit {status})", archive_path.display());
+        bail!(
+            "Failed to extract archive {} (exit {status})",
+            archive_path.display()
+        );
     }
     Ok(())
 }
 
 /// Atomically swap `target_exe` with `new_binary_path` by staging on the same filesystem.
 pub(crate) fn replace_binary_atomically(new_binary_path: &Path, target_exe: &Path) -> Result<()> {
-    let parent = target_exe
-        .parent()
-        .ok_or_else(|| anyhow!("Target executable has no parent directory: {}", target_exe.display()))?;
+    let parent = target_exe.parent().ok_or_else(|| {
+        anyhow!(
+            "Target executable has no parent directory: {}",
+            target_exe.display()
+        )
+    })?;
     fs::create_dir_all(parent)
         .with_context(|| format!("Cannot access install directory {}", parent.display()))?;
 
@@ -396,7 +410,10 @@ pub(crate) fn replace_binary_atomically(new_binary_path: &Path, target_exe: &Pat
             if let Err(e) = fs::rename(target_exe, &old_path) {
                 let _ = fs::remove_file(&staged);
                 return Err(e).with_context(|| {
-                    format!("Failed to move running binary {} aside", target_exe.display())
+                    format!(
+                        "Failed to move running binary {} aside",
+                        target_exe.display()
+                    )
                 });
             }
         }
@@ -580,7 +597,9 @@ pub fn check_update_status(live: bool) -> Result<UpdateReport> {
         runtime_updated: false,
         skills_updated: 0,
         release_url,
-        binary_path: std::env::current_exe().ok().map(|p| p.display().to_string()),
+        binary_path: std::env::current_exe()
+            .ok()
+            .map(|p| p.display().to_string()),
         share_dir: crate::assets::rustren_share_dir().map(|p| p.display().to_string()),
         upgrade_command: "rustren update",
     })
@@ -639,10 +658,7 @@ fn perform_update_with_paths(
     {
         Some(sums_asset) => {
             let bytes = download_bytes(&sums_asset.browser_download_url, 20)?;
-            Some(
-                String::from_utf8(bytes)
-                    .context("SHA256SUMS.txt is not valid UTF-8")?,
-            )
+            Some(String::from_utf8(bytes).context("SHA256SUMS.txt is not valid UTF-8")?)
         }
         None => None,
     };
@@ -671,9 +687,7 @@ fn perform_update_with_paths(
 
         let new_bin = extract_dir.join(bin_name);
         if !new_bin.is_file() {
-            bail!(
-                "Extracted archive `{asset_name}` did not contain expected binary `{bin_name}`"
-            );
+            bail!("Extracted archive `{asset_name}` did not contain expected binary `{bin_name}`");
         }
         replace_binary_atomically(&new_bin, target_exe)?;
 
@@ -785,7 +799,10 @@ pub fn run_update_command(
             );
         }
         if report.skills_updated > 0 {
-            println!("  skills  : refreshed {} genre skill(s)", report.skills_updated);
+            println!(
+                "  skills  : refreshed {} genre skill(s)",
+                report.skills_updated
+            );
         }
     } else if report.update_available {
         println!(
@@ -849,7 +866,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn self_update_verifies_sha256_swaps_binary_and_syncs_runtime_and_rolls_back_on_tamper() {
-        let dir = std::env::temp_dir().join(format!("rustren_self_upd_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rustren_self_upd_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 

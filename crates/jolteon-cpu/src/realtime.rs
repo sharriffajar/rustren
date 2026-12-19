@@ -39,7 +39,9 @@ pub struct TemporalHistory {
 }
 
 impl TemporalHistory {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn reset(&mut self) {
         self.frame_index = 0;
@@ -62,10 +64,22 @@ impl TemporalHistory {
 #[inline]
 pub fn halton_jitter_16(frame_idx: u32) -> (f32, f32) {
     const HALTON_2_3: [(f32, f32); 16] = [
-        (0.500000, 0.333333), (0.250000, 0.666667), (0.750000, 0.111111), (0.125000, 0.444444),
-        (0.625000, 0.777778), (0.375000, 0.222222), (0.875000, 0.555556), (0.062500, 0.888889),
-        (0.562500, 0.037037), (0.312500, 0.370370), (0.812500, 0.703704), (0.187500, 0.148148),
-        (0.687500, 0.481481), (0.437500, 0.814815), (0.937500, 0.259259), (0.031250, 0.592593),
+        (0.500000, 0.333333),
+        (0.250000, 0.666667),
+        (0.750000, 0.111111),
+        (0.125000, 0.444444),
+        (0.625000, 0.777778),
+        (0.375000, 0.222222),
+        (0.875000, 0.555556),
+        (0.062500, 0.888889),
+        (0.562500, 0.037037),
+        (0.312500, 0.370370),
+        (0.812500, 0.703704),
+        (0.187500, 0.148148),
+        (0.687500, 0.481481),
+        (0.437500, 0.814815),
+        (0.937500, 0.259259),
+        (0.031250, 0.592593),
     ];
     let (jx, jy) = HALTON_2_3[(frame_idx as usize) & 15];
     (jx - 0.5, jy - 0.5)
@@ -77,7 +91,6 @@ fn cameras_equal(a: &Camera, b: &Camera) -> bool {
         && (a.target - b.target).len_sq() < 1e-10
         && (a.fov_y_deg - b.fov_y_deg).abs() < 1e-5
 }
-
 
 /// Render a single Real-Time frame (`O(pixels * log N_tris)` unified BVH4 ray engine + GTAO + TAA).
 pub fn render_realtime_frame(
@@ -117,7 +130,11 @@ pub fn render_realtime_frame_into(
     let half_w = half_h * aspect;
 
     let frame_idx = history.frame_index;
-    let (jit_px_x, jit_px_y) = if use_taa { halton_jitter_16(frame_idx) } else { (0.0, 0.0) };
+    let (jit_px_x, jit_px_y) = if use_taa {
+        halton_jitter_16(frame_idx)
+    } else {
+        (0.0, 0.0)
+    };
 
     history.scratch_pos.resize(n_px, Vec3::ZERO);
     history.scratch_z.resize(n_px, f32::INFINITY);
@@ -137,8 +154,8 @@ pub fn render_realtime_frame_into(
     }
     tiles.sort_by_key(|&(tx, ty)| morton2d(tx as u32, ty as u32));
 
-    use std::sync::Mutex;
     use crate::sampler::PixelPlane;
+    use std::sync::Mutex;
     let albedo_plane = PixelPlane::new(&mut buf.albedo);
     let alpha_plane = PixelPlane::new(&mut buf.alpha);
     let beauty_plane = PixelPlane::new(&mut buf.beauty);
@@ -190,7 +207,8 @@ pub fn render_realtime_frame_into(
 
                 let ray = match cam.projection {
                     CameraProjection::Perspective => {
-                        let dir = (cam_f + cam_r * (ndc_x * half_w) + cam_u * (ndc_y * half_h)).normalize();
+                        let dir = (cam_f + cam_r * (ndc_x * half_w) + cam_u * (ndc_y * half_h))
+                            .normalize();
                         Ray::new(cam.pos, dir, cam.z_near, cam.z_far)
                     }
                     CameraProjection::Orthographic { ortho_scale } => {
@@ -204,7 +222,8 @@ pub fn render_realtime_frame_into(
                 let mut cur_ray = ray;
                 let mut hit_opt = None;
                 for _ in 0..16 {
-                    let Some(h) = intersect_closest_alpha(scene, bvh, &cur_ray, has_alpha_mask) else {
+                    let Some(h) = intersect_closest_alpha(scene, bvh, &cur_ray, has_alpha_mask)
+                    else {
                         break;
                     };
                     let t_cand = &bvh.tris[h.tri_idx as usize];
@@ -244,12 +263,22 @@ pub fn render_realtime_frame_into(
                 };
                 let geom_n = tri.geom_normal();
                 let front = ray.dir.dot(geom_n) <= 0.0;
-                let mut sp = SurfacePoint::resolve_realtime(mat, &scene.textures, pos, geom_n, interp_n, tan, uv, front);
+                let mut sp = SurfacePoint::resolve_realtime(
+                    mat,
+                    &scene.textures,
+                    pos,
+                    geom_n,
+                    interp_n,
+                    tan,
+                    uv,
+                    front,
+                );
                 let wo = (-ray.dir).normalize();
                 let nov_raw = sp.shading_n.dot(wo);
                 if nov_raw < 0.05 {
                     let target = (sp.geom_n + wo * 0.2).normalize();
-                    let t = ((0.05 - nov_raw) / (target.dot(wo) - nov_raw).max(0.05)).clamp(0.0, 1.0);
+                    let t =
+                        ((0.05 - nov_raw) / (target.dot(wo) - nov_raw).max(0.05)).clamp(0.0, 1.0);
                     sp.shading_n = sp.shading_n.lerp(target, t).normalize();
                 }
                 let z_dist = (pos - cam.pos).dot(cam_f).max(1e-4);
@@ -272,8 +301,16 @@ pub fn render_realtime_frame_into(
                     2
                 };
                 let frame_f = (frame_idx & 31) as f32;
-                let ign1 = (52.9829189f32 * (0.06711056f32 * px as f32 + 0.00583715f32 * py as f32 + 0.137f32 * frame_f).fract()).fract();
-                let ign2 = (52.9829189f32 * (0.06711056f32 * (px + 17) as f32 + 0.00583715f32 * (py + 31) as f32 + 0.293f32 * frame_f).fract()).fract();
+                let ign1 = (52.9829189f32
+                    * (0.06711056f32 * px as f32 + 0.00583715f32 * py as f32 + 0.137f32 * frame_f)
+                        .fract())
+                .fract();
+                let ign2 = (52.9829189f32
+                    * (0.06711056f32 * (px + 17) as f32
+                        + 0.00583715f32 * (py + 31) as f32
+                        + 0.293f32 * frame_f)
+                        .fract())
+                .fract();
                 let em_gain = if mat.detail.is_collimated() || mat.detail.laser_speckle > 1e-4 {
                     mat.detail.eval_laser_speckle_gain(pos, wo)
                 } else {
@@ -285,22 +322,37 @@ pub fn render_realtime_frame_into(
                 for (li, light) in cached_lights.iter().enumerate() {
                     let c_unocc = eval_rt_light_pre(&sp, light, wo);
                     let u_lum = c_unocc.luminance();
-                    if u_lum <= 1e-5 { continue; }
+                    if u_lum <= 1e-5 {
+                        continue;
+                    }
                     let vis = if li == 0 {
                         let is_soft = match light.kind {
-                            LightKind::Sun { angular_diameter_rad } => angular_diameter_rad > 1e-4,
-                            LightKind::Point { radius } | LightKind::Spot { radius, .. } | LightKind::AreaDisk { radius, .. } => radius > 1e-4,
-                            LightKind::AreaRect { size_x, size_y, .. } => size_x > 1e-4 || size_y > 1e-4,
+                            LightKind::Sun {
+                                angular_diameter_rad,
+                            } => angular_diameter_rad > 1e-4,
+                            LightKind::Point { radius }
+                            | LightKind::Spot { radius, .. }
+                            | LightKind::AreaDisk { radius, .. } => radius > 1e-4,
+                            LightKind::AreaRect { size_x, size_y, .. } => {
+                                size_x > 1e-4 || size_y > 1e-4
+                            }
                         };
                         let taps = if is_soft { sh_taps } else { 1 };
                         let mut lit = 0u32;
                         for tap in 0..taps {
                             let (l_dir, l_dist) = match light.kind {
-                                LightKind::Sun { angular_diameter_rad } => {
+                                LightKind::Sun {
+                                    angular_diameter_rad,
+                                } => {
                                     if angular_diameter_rad > 1e-4 {
-                                        let r = (((tap as f32 + 0.5) / taps as f32).sqrt()) * (angular_diameter_rad * 0.5).sin();
-                                        let phi = (ign1 + tap as f32 * 0.381966011f32).fract() * std::f32::consts::TAU;
-                                        let d = (light.neg_dir + light.lr * (r * phi.cos()) + light.lu * (r * phi.sin())).normalize();
+                                        let r = (((tap as f32 + 0.5) / taps as f32).sqrt())
+                                            * (angular_diameter_rad * 0.5).sin();
+                                        let phi = (ign1 + tap as f32 * 0.381966011f32).fract()
+                                            * std::f32::consts::TAU;
+                                        let d = (light.neg_dir
+                                            + light.lr * (r * phi.cos())
+                                            + light.lu * (r * phi.sin()))
+                                        .normalize();
                                         (d, 1e6)
                                     } else {
                                         (light.neg_dir, 1e6)
@@ -313,7 +365,8 @@ pub fn render_realtime_frame_into(
                                         let z = 1.0 - 2.0 * u1;
                                         let r = (1.0 - z * z).max(0.0).sqrt();
                                         let phi = u2 * std::f32::consts::TAU;
-                                        light.pos + Vec3::new(r * phi.cos(), r * phi.sin(), z) * radius
+                                        light.pos
+                                            + Vec3::new(r * phi.cos(), r * phi.sin(), z) * radius
                                     } else {
                                         light.pos
                                     };
@@ -324,22 +377,32 @@ pub fn render_realtime_frame_into(
                                 LightKind::AreaRect { size_x, size_y, .. } => {
                                     let u1 = (ign1 + tap as f32 * 0.754877666f32).fract() - 0.5;
                                     let u2 = (ign2 + tap as f32 * 0.569840291f32).fract() - 0.5;
-                                    let target = light.pos + light.lr * (u1 * size_x) + light.lu * (u2 * size_y);
+                                    let target = light.pos
+                                        + light.lr * (u1 * size_x)
+                                        + light.lu * (u2 * size_y);
                                     let to_l = target - pos;
                                     let d = to_l.len().max(1e-4);
                                     (to_l * (1.0 / d), d)
                                 }
                                 LightKind::AreaDisk { radius, .. } => {
                                     let r = (((tap as f32 + 0.5) / taps as f32).sqrt()) * radius;
-                                    let phi = (ign1 + tap as f32 * 0.381966011f32).fract() * std::f32::consts::TAU;
-                                    let target = light.pos + light.lr * (r * phi.cos()) + light.lu * (r * phi.sin());
+                                    let phi = (ign1 + tap as f32 * 0.381966011f32).fract()
+                                        * std::f32::consts::TAU;
+                                    let target = light.pos
+                                        + light.lr * (r * phi.cos())
+                                        + light.lu * (r * phi.sin());
                                     let to_l = target - pos;
                                     let d = to_l.len().max(1e-4);
                                     (to_l * (1.0 / d), d)
                                 }
                             };
                             sh_tests += 1;
-                            if bvh.intersect_occluded(&Ray::new(shadow_origin, l_dir, 1e-4, l_dist - 1e-4)) {
+                            if bvh.intersect_occluded(&Ray::new(
+                                shadow_origin,
+                                l_dir,
+                                1e-4,
+                                l_dist - 1e-4,
+                            )) {
                                 sh_hits += 1;
                             } else {
                                 lit += 1;
@@ -378,25 +441,35 @@ pub fn render_realtime_frame_into(
                     env.eval_specular_ibl_fast(r_dir, sp.roughness)
                 };
                 let spec_ibl = spec_env * f_spec * (ess + f_ms * 0.5);
-                let kd = (Vec3::ONE - f_spec) * (1.0 - sp.metalness) * (1.0 - sp.transmission_weight);
+                let kd =
+                    (Vec3::ONE - f_spec) * (1.0 - sp.metalness) * (1.0 - sp.transmission_weight);
                 let diff_ibl = irrad_n * sp.base_color * kd * INV_PI;
                 let sheen_ibl = if sp.fuzz_weight > 1e-3 {
                     let rim = om * om * om;
                     irrad_n * sp.fuzz_color * (sp.fuzz_weight * (0.28 + 0.72 * rim) * INV_PI)
-                } else { Vec3::ZERO };
+                } else {
+                    Vec3::ZERO
+                };
                 let trans_ibl = if sp.transmission_weight > 1e-3 {
                     let f_glass = fresnel_dielectric(nov, 1.0, sp.ior);
-                    sp.refracted_environment(ray.dir, |dir| env.eval_specular_ibl_fast(dir, (sp.roughness * 0.5).max(0.01)))
-                        * sp.transmission_color
+                    sp.refracted_environment(ray.dir, |dir| {
+                        env.eval_specular_ibl_fast(dir, (sp.roughness * 0.5).max(0.01))
+                    }) * sp.transmission_color
                         * sp.transmission_weight
                         * (1.0 - f_glass)
                         * (1.0 - sp.metalness)
-                } else { Vec3::ZERO };
+                } else {
+                    Vec3::ZERO
+                };
                 let ibl = (diff_ibl + spec_ibl + sheen_ibl + trans_ibl) * sp.baked_ao;
                 tile_env += ibl.luminance() as f64;
 
                 if tri.is_shadow_catcher(scene) {
-                    let ratio = if unocc_lum > 1e-5 { (occ_lum / unocc_lum).clamp(0.0, 1.0) } else { 1.0 };
+                    let ratio = if unocc_lum > 1e-5 {
+                        (occ_lum / unocc_lum).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
                     let bg = env.eval_background(ray.dir);
                     if cfg.transparent_bg {
                         beauty[column] = Vec3::ZERO;
@@ -409,11 +482,16 @@ pub fn render_realtime_frame_into(
                 }
             }
         }
-        stats.lock().unwrap().push((tile_l, tile_env, sh_hits, sh_tests));
+        stats
+            .lock()
+            .unwrap()
+            .push((tile_l, tile_env, sh_hits, sh_tests));
     });
 
     for (rl, re, sh, st) in stats.into_inner().unwrap() {
-        for (a, b) in buf.light_energy.iter_mut().zip(rl) { *a += b as f32; }
+        for (a, b) in buf.light_energy.iter_mut().zip(rl) {
+            *a += b as f32;
+        }
         buf.env_energy += re as f32;
         buf.shadow_hits += sh;
         buf.shadow_tests += st;
@@ -421,7 +499,15 @@ pub fn render_realtime_frame_into(
 
     // Pass 2: Ultra-Fast Quarter-Res 4-Tap Horizon GTAO + Jimenez Multi-Bounce AO + Lagarde Specular AO
     if cfg.ssilvb_enabled && w >= 16 && h >= 16 {
-        apply_fast_gtao_quarter(buf, &history.scratch_pos, &history.scratch_z, scene.camera.pos, w, h, frame_idx);
+        apply_fast_gtao_quarter(
+            buf,
+            &history.scratch_pos,
+            &history.scratch_z,
+            scene.camera.pos,
+            w,
+            h,
+            frame_idx,
+        );
     }
 
     // Pass 2B: Single-scattering shadowed volumetric fog & god rays (zero overhead when density == 0)
@@ -485,14 +571,20 @@ pub(crate) fn apply_world_volume_raymarch(
         .any(|m| (m.pbr.flags & LOBE_ALPHA_MASK) != 0)
         || scene.objects.iter().any(|o| !o.casts_shadow);
 
-    let lights_pre: Vec<RtLightPre> = scene.lights.iter().take(8).map(RtLightPre::from_light).collect();
+    let lights_pre: Vec<RtLightPre> = scene
+        .lights
+        .iter()
+        .take(8)
+        .map(RtLightPre::from_light)
+        .collect();
     let frame_f = (frame_idx & 31) as f32;
     let beauty_ptr = buf.beauty.as_mut_ptr() as usize;
     let depth_slice = &buf.depth;
 
     parallel_for_chunks(h, |y| {
         // SAFETY: Each row `y` exclusively accesses `[y * w .. (y + 1) * w)`.
-        let beauty_row = unsafe { std::slice::from_raw_parts_mut((beauty_ptr as *mut Vec3).add(y * w), w) };
+        let beauty_row =
+            unsafe { std::slice::from_raw_parts_mut((beauty_ptr as *mut Vec3).add(y * w), w) };
         let depth_row = &depth_slice[y * w..(y + 1) * w];
         for x in 0..w {
             let sx = (x as f32 + 0.5) / w as f32;
@@ -503,22 +595,32 @@ pub(crate) fn apply_world_volume_raymarch(
                 CameraProjection::Orthographic { ortho_scale } => {
                     let hw = ortho_scale * 0.5;
                     let hh = hw / aspect.max(0.01);
-                    (scene.camera.pos + cam_r * (ndc_x * hw) + cam_u * (ndc_y * hh), cam_f)
+                    (
+                        scene.camera.pos + cam_r * (ndc_x * hw) + cam_u * (ndc_y * hh),
+                        cam_f,
+                    )
                 }
                 CameraProjection::Perspective => {
-                    let d = (cam_f + cam_r * (ndc_x * half_w) + cam_u * (ndc_y * half_h)).normalize();
+                    let d =
+                        (cam_f + cam_r * (ndc_x * half_w) + cam_u * (ndc_y * half_h)).normalize();
                     (scene.camera.pos, d)
                 }
             };
 
             let raw_d = depth_row[x];
             let t_hit = if raw_d.is_finite() && raw_d < 1e10 {
-                if depth_is_view_z { raw_d / ray_d.dot(cam_f).max(0.05) } else { raw_d }
+                if depth_is_view_z {
+                    raw_d / ray_d.dot(cam_f).max(0.05)
+                } else {
+                    raw_d
+                }
             } else {
                 max_d
             };
             let t_end = t_hit.min(max_d);
-            if t_end <= 1e-4 { continue; }
+            if t_end <= 1e-4 {
+                continue;
+            }
 
             let ign = (52.982_92 * (0.067_110_56 * x as f32 + 0.005_837_15 * y as f32).fract()
                 + frame_f * 0.618_033_99)
@@ -536,11 +638,15 @@ pub(crate) fn apply_world_volume_raymarch(
                 let dt = next_t - prev_t;
                 let t_mid = prev_t + dt * ign;
                 prev_t = next_t;
-                if dt <= 1e-5 { continue; }
+                if dt <= 1e-5 {
+                    continue;
+                }
 
                 let p = ray_o + ray_d * t_mid;
                 let rho = vol.density_at(p.z);
-                if rho <= 1e-7 { continue; }
+                if rho <= 1e-7 {
+                    continue;
+                }
 
                 let step_tau = rho * dt;
                 let tr_mid = tr * (-0.5 * step_tau).exp();
@@ -562,7 +668,9 @@ pub(crate) fn apply_world_volume_raymarch(
                             let wi = to_l * (1.0 / d);
                             let cos_t = wi.dot(lp.neg_dir);
                             let att = ((cos_t - lp.cos_outer) * lp.inv_cos_range).clamp(0.0, 1.0);
-                            if att <= 0.0 { continue; }
+                            if att <= 0.0 {
+                                continue;
+                            }
                             (wi, d, (lp.radiance / d2) * (att * att))
                         }
                         LightKind::AreaRect { size_x, size_y, .. } => {
@@ -571,7 +679,9 @@ pub(crate) fn apply_world_volume_raymarch(
                             let d = d2.sqrt();
                             let wi = to_l * (1.0 / d);
                             let cos_l = (-wi).dot(lp.ln);
-                            if cos_l <= 1e-4 { continue; }
+                            if cos_l <= 1e-4 {
+                                continue;
+                            }
                             let area = (size_x * size_y).max(1e-5);
                             (wi, d, lp.radiance * ((area * cos_l) / d2))
                         }
@@ -581,7 +691,9 @@ pub(crate) fn apply_world_volume_raymarch(
                             let d = d2.sqrt();
                             let wi = to_l * (1.0 / d);
                             let cos_l = (-wi).dot(lp.ln);
-                            if cos_l <= 1e-4 { continue; }
+                            if cos_l <= 1e-4 {
+                                continue;
+                            }
                             let area = (PI * radius * radius).max(1e-5);
                             (wi, d, lp.radiance * ((area * cos_l) / d2))
                         }
@@ -594,12 +706,21 @@ pub(crate) fn apply_world_volume_raymarch(
                             let mut cur = sh_ray;
                             let mut hit_solid = false;
                             for _ in 0..4 {
-                                let Some(h) = bvh.intersect_closest(&cur) else { break };
-                                if !scene.objects[bvh.tris[h.tri_idx as usize].obj_idx as usize].casts_shadow {
+                                let Some(h) = bvh.intersect_closest(&cur) else {
+                                    break;
+                                };
+                                if !scene.objects[bvh.tris[h.tri_idx as usize].obj_idx as usize]
+                                    .casts_shadow
+                                {
                                     cur.t_min = h.t + 1e-4;
                                     continue;
                                 }
-                                if crate::bsdf::passes_alpha_mask(scene, &bvh.tris[h.tri_idx as usize], h.u, h.v) {
+                                if crate::bsdf::passes_alpha_mask(
+                                    scene,
+                                    &bvh.tris[h.tri_idx as usize],
+                                    h.u,
+                                    h.v,
+                                ) {
                                     hit_solid = true;
                                     break;
                                 }
@@ -619,7 +740,9 @@ pub(crate) fn apply_world_volume_raymarch(
                 let emit_local = emit_base * (rho / d0.max(1e-6));
                 inscatter += (albedo * (l_sum * rho) + emit_local) * (tr_mid * dt);
                 tr *= (-step_tau).exp();
-                if tr < 1e-3 { break; }
+                if tr < 1e-3 {
+                    break;
+                }
             }
 
             let tr_surf = (-vol.optical_depth(ray_o, ray_d, t_end)).exp();
@@ -648,14 +771,28 @@ impl RtLightPre {
         let (lr, lu, ln) = l.area_frame();
         let (rad, cos_outer, inv_cos_range) = match l.kind {
             LightKind::Sun { .. } => (l.color * l.power, 0.0, 1.0),
-            LightKind::Spot { outer_angle_rad, blend, .. } => {
+            LightKind::Spot {
+                outer_angle_rad,
+                blend,
+                ..
+            } => {
                 let co = (outer_angle_rad * 0.5).cos();
                 let ci = (outer_angle_rad * 0.5 * (1.0 - blend.clamp(0.0, 0.99))).cos();
                 (l.radiance(), co, 1.0 / (ci - co).max(1e-4))
             }
             _ => (l.radiance(), 0.0, 1.0),
         };
-        Self { kind: l.kind, pos: l.pos, neg_dir: -dir_n, radiance: rad, lr, lu, ln, cos_outer, inv_cos_range }
+        Self {
+            kind: l.kind,
+            pos: l.pos,
+            neg_dir: -dir_n,
+            radiance: rad,
+            lr,
+            lu,
+            ln,
+            cos_outer,
+            inv_cos_range,
+        }
     }
 }
 
@@ -668,7 +805,12 @@ fn eval_rt_light_pre(sp: &SurfacePoint, light: &RtLightPre, wo: Vec3) -> Vec3 {
             let to_l = light.pos - sp.pos;
             let d2 = to_l.len_sq().max(1e-4);
             let inv_d = 1.0 / d2.sqrt();
-            (to_l * inv_d, light.radiance * (inv_d * inv_d), (radius * inv_d).clamp(0.02, 0.6), 1.0)
+            (
+                to_l * inv_d,
+                light.radiance * (inv_d * inv_d),
+                (radius * inv_d).clamp(0.02, 0.6),
+                1.0,
+            )
         }
         LightKind::Spot { radius, .. } => {
             let to_l = light.pos - sp.pos;
@@ -677,15 +819,24 @@ fn eval_rt_light_pre(sp: &SurfacePoint, light: &RtLightPre, wo: Vec3) -> Vec3 {
             let wi = to_l * inv_d;
             let cs = wi.dot(light.neg_dir);
             let att = ((cs - light.cos_outer) * light.inv_cos_range).clamp(0.0, 1.0);
-            if att <= 0.0 { return Vec3::ZERO; }
-            (wi, light.radiance * (inv_d * inv_d * att * att), (radius * inv_d).clamp(0.02, 0.6), 1.0)
+            if att <= 0.0 {
+                return Vec3::ZERO;
+            }
+            (
+                wi,
+                light.radiance * (inv_d * inv_d * att * att),
+                (radius * inv_d).clamp(0.02, 0.6),
+                1.0,
+            )
         }
         LightKind::AreaRect { size_x, size_y, .. } => {
             let to_c = light.pos - sp.pos;
             let d2 = to_c.len_sq().max(1e-4);
             let inv_d = 1.0 / d2.sqrt();
             let cos_l = (-to_c * inv_d).dot(light.ln);
-            if cos_l <= 0.0 { return Vec3::ZERO; }
+            if cos_l <= 0.0 {
+                return Vec3::ZERO;
+            }
             let area = size_x * size_y;
             let solid = (area * cos_l / (d2 + area * 0.25)).min(2.0 * PI);
             // Fast representative point clamped to area rectangle
@@ -694,9 +845,12 @@ fn eval_rt_light_pre(sp: &SurfacePoint, light: &RtLightPre, wo: Vec3) -> Vec3 {
             let rep = if denom.abs() > 1e-4 {
                 let t = to_c.dot(light.ln) / denom;
                 let rel = sp.pos + r_dir * t.max(0.0) - light.pos;
-                light.pos + light.lr * rel.dot(light.lr).clamp(-size_x * 0.5, size_x * 0.5)
+                light.pos
+                    + light.lr * rel.dot(light.lr).clamp(-size_x * 0.5, size_x * 0.5)
                     + light.lu * rel.dot(light.lu).clamp(-size_y * 0.5, size_y * 0.5)
-            } else { light.pos };
+            } else {
+                light.pos
+            };
             let wi = (rep - sp.pos).normalize();
             let ang_r = (0.35 * (size_x + size_y) * inv_d).clamp(0.04, 0.75);
             (wi, light.radiance, ang_r, solid)
@@ -707,14 +861,23 @@ fn eval_rt_light_pre(sp: &SurfacePoint, light: &RtLightPre, wo: Vec3) -> Vec3 {
             let inv_d = 1.0 / d2.sqrt();
             let wi = to_c * inv_d;
             let cos_l = (-wi).dot(light.ln);
-            if cos_l <= 0.0 { return Vec3::ZERO; }
+            if cos_l <= 0.0 {
+                return Vec3::ZERO;
+            }
             let solid = (PI * radius * radius * cos_l / (d2 + radius * radius)).min(2.0 * PI);
-            (wi, light.radiance, (radius * inv_d).clamp(0.04, 0.75), solid)
+            (
+                wi,
+                light.radiance,
+                (radius * inv_d).clamp(0.04, 0.75),
+                solid,
+            )
         }
     };
 
     let ndl = sp.shading_n.dot(wi);
-    if ndl <= 0.0 { return Vec3::ZERO; }
+    if ndl <= 0.0 {
+        return Vec3::ZERO;
+    }
     let nov = sp.shading_n.dot(wo).clamp(0.01, 1.0);
     let h = (wo + wi).normalize();
     let ndh = sp.shading_n.dot(h).max(0.0);
@@ -727,7 +890,8 @@ fn eval_rt_light_pre(sp: &SurfacePoint, light: &RtLightPre, wo: Vec3) -> Vec3 {
     let d_den = ndh * ndh * (a2 - 1.0) + 1.0;
     let d_ggx = a2 / (PI * d_den * d_den).max(1e-7);
     let vis = 0.5 / (ndl * (nov * (1.0 - a) + a) + nov * (ndl * (1.0 - a) + a)).max(1e-5);
-    let f0 = Vec3::splat(((sp.ior - 1.0) / (sp.ior + 1.0)).powi(2) * sp.specular_weight).lerp(sp.base_color, sp.metalness);
+    let f0 = Vec3::splat(((sp.ior - 1.0) / (sp.ior + 1.0)).powi(2) * sp.specular_weight)
+        .lerp(sp.base_color, sp.metalness);
     let om = 1.0 - voh;
     let om5 = om * om * om * om * om;
     let fres = f0 + (Vec3::ONE - f0) * om5;
@@ -742,19 +906,22 @@ fn eval_rt_light_pre(sp: &SurfacePoint, light: &RtLightPre, wo: Vec3) -> Vec3 {
         let dc = ca2 / (PI * cd * cd).max(1e-7);
         let fc = 0.04 + 0.96 * om5;
         Vec3::splat((sp.coat_weight * fc * dc * vis * 0.4).min(1.0))
-    } else { Vec3::ZERO };
+    } else {
+        Vec3::ZERO
+    };
 
     // Optional cheap Charlie grazing sheen (KHR_materials_sheen velvet/cloth, zero powf!)
     let sheen = if sp.fuzz_weight > 1e-3 {
         let sin_h = (1.0 - ndh * ndh).max(0.0).sqrt();
         let rim = (1.0 - nov) * (1.0 - nov);
         sp.fuzz_color * (sp.fuzz_weight * (0.35 + 0.65 * rim) * sin_h * INV_PI * 0.85)
-    } else { Vec3::ZERO };
+    } else {
+        Vec3::ZERO
+    };
 
     let diff = sp.base_color * ((1.0 - sp.metalness) * (1.0 - sp.transmission_weight) * INV_PI);
     (diff + spec + coat + sheen) * rad * (ndl * solid_scale)
 }
-
 
 /// Jimenez (SIGGRAPH 2016) multi-bounce colored AO (from Snow `ao_gi_denoise.wgsl`).
 #[inline(always)]
@@ -799,12 +966,16 @@ fn apply_fast_gtao_quarter(
         for hx in 0..hw {
             let fx = (hx * 2).min(w - 1);
             let idx = fy * w + fx;
-            if obj_id[idx] == 0 { continue; }
+            if obj_id[idx] == 0 {
+                continue;
+            }
             let p = world_pos[idx];
             let n = normal[idx];
             let z = view_z[idx];
             let rad = ((w as f32 * 0.035) / z.max(0.5)).clamp(3.0, 18.0);
-            let ang = (interleaved_gradient_noise(hx as u32, hy as u32) + (frame_idx as f32) * 0.618_034) * PI;
+            let ang = (interleaved_gradient_noise(hx as u32, hy as u32)
+                + (frame_idx as f32) * 0.618_034)
+                * PI;
             let (sa, ca) = ang.sin_cos();
             let mut occ = 0.0f32;
             for &(dx, dy) in &[(ca, sa), (-ca, -sa), (-sa, ca), (sa, -ca)] {
@@ -866,7 +1037,14 @@ fn ycocg_to_rgb(ycc: Vec3) -> Vec3 {
 
 /// Fast CPU Catmull-Rom-inspired negative-lobe history sharpen (reuses depth-validated bilinear center + 4 cardinal taps).
 #[inline]
-fn sharpen_history_catmull(buf: &[Vec3], w: usize, h: usize, cx: usize, cy: usize, center: Vec3) -> Vec3 {
+fn sharpen_history_catmull(
+    buf: &[Vec3],
+    w: usize,
+    h: usize,
+    cx: usize,
+    cy: usize,
+    center: Vec3,
+) -> Vec3 {
     let xm = cx.saturating_sub(1);
     let xp = (cx + 1).min(w - 1);
     let ym = cy.saturating_sub(1);
@@ -878,7 +1056,10 @@ fn sharpen_history_catmull(buf: &[Vec3], w: usize, h: usize, cx: usize, cy: usiz
     let avg = (n + s + wl + e) * 0.25;
     let mn = center.min(n.min(s)).min(wl.min(e));
     let mx = center.max(n.max(s)).max(wl.max(e));
-    (center + (center - avg) * 0.35).max(mn).min(mx).max(Vec3::ZERO)
+    (center + (center - avg) * 0.35)
+        .max(mn)
+        .min(mx)
+        .max(Vec3::ZERO)
 }
 
 fn apply_taa_resolve(
@@ -887,7 +1068,9 @@ fn apply_taa_resolve(
     aspect: f32,
     is_still: bool,
 ) {
-    let Some(prev_cam) = history.prev_cam else { return };
+    let Some(prev_cam) = history.prev_cam else {
+        return;
+    };
     let w = buf.width as usize;
     let h = buf.height as usize;
     history.scratch_taa.resize(w * h, Vec3::ZERO);
@@ -903,7 +1086,8 @@ fn apply_taa_resolve(
     let obj_id = &buf.obj_id;
 
     parallel_for_chunks(h, |y| {
-        let out_row = unsafe { std::slice::from_raw_parts_mut((out_ptr as *mut Vec3).add(y * w), w) };
+        let out_row =
+            unsafe { std::slice::from_raw_parts_mut((out_ptr as *mut Vec3).add(y * w), w) };
         for x in 0..w {
             let idx = y * w + x;
             let c_cur = cur[idx];
@@ -932,7 +1116,11 @@ fn apply_taa_resolve(
                 if !near_geo {
                     continue;
                 }
-                ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32, f32::INFINITY)
+                (
+                    (x as f32 + 0.5) / w as f32,
+                    (y as f32 + 0.5) / h as f32,
+                    f32::INFINITY,
+                )
             };
 
             if pu < 0.0 || pu >= 1.0 || pv < 0.0 || pv >= 1.0 {
@@ -1022,10 +1210,14 @@ fn apply_taa_resolve(
 /// AMD FidelityFX Contrast-Adaptive Sharpening on post-TAA/FXAA RGBA8 (single-luma weight, ~0.4 ms @ 512²).
 pub fn apply_cas_rgba8(rgba: &mut [u8], width: u32, height: u32, strength: f32) {
     let s = strength.clamp(0.0, 1.0);
-    if s <= 1e-3 { return; }
+    if s <= 1e-3 {
+        return;
+    }
     let w = width as usize;
     let h = height as usize;
-    if w < 4 || h < 4 || rgba.len() < w * h * 4 { return; }
+    if w < 4 || h < 4 || rgba.len() < w * h * 4 {
+        return;
+    }
 
     let src = rgba.to_vec();
     let dst_ptr = rgba.as_mut_ptr() as usize;
@@ -1033,7 +1225,8 @@ pub fn apply_cas_rgba8(rgba: &mut [u8], width: u32, height: u32, strength: f32) 
 
     parallel_for_chunks(h - 2, |row_i| {
         let y = row_i + 1;
-        let dst_row = unsafe { std::slice::from_raw_parts_mut((dst_ptr as *mut u8).add(y * w * 4), w * 4) };
+        let dst_row =
+            unsafe { std::slice::from_raw_parts_mut((dst_ptr as *mut u8).add(y * w * 4), w * 4) };
         for x in 1..(w - 1) {
             let ic = (y * w + x) * 4;
             let in_ = ((y - 1) * w + x) * 4;
@@ -1053,7 +1246,10 @@ pub fn apply_cas_rgba8(rgba: &mut [u8], width: u32, height: u32, strength: f32) 
             let inv_norm = 1.0 / (1.0 + 4.0 * w_tap);
             for ch in 0..3 {
                 let c = src[ic + ch] as f32;
-                let sum = src[in_ + ch] as f32 + src[is_ + ch] as f32 + src[iw + ch] as f32 + src[ie + ch] as f32;
+                let sum = src[in_ + ch] as f32
+                    + src[is_ + ch] as f32
+                    + src[iw + ch] as f32
+                    + src[ie + ch] as f32;
                 let sharp = (c + sum * w_tap) * inv_norm;
                 dst_row[x * 4 + ch] = sharp.clamp(0.0, 255.0) as u8;
             }
@@ -1064,7 +1260,9 @@ pub fn apply_cas_rgba8(rgba: &mut [u8], width: u32, height: u32, strength: f32) 
 
 /// Fast parallel bilinear upscale for Schuiten `rt_render_scale < 1.0` (followed by CAS sharpening).
 pub fn upscale_rgba8(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
-    if sw == dw && sh == dh { return src.to_vec(); }
+    if sw == dw && sh == dh {
+        return src.to_vec();
+    }
     let (sw_u, sh_u, dw_u, dh_u) = (sw as usize, sh as usize, dw as usize, dh as usize);
     let mut out = vec![0u8; dw_u * dh_u * 4];
     let out_ptr = out.as_mut_ptr() as usize;
@@ -1076,7 +1274,9 @@ pub fn upscale_rgba8(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> 
         let y0 = (fy.floor() as i32).clamp(0, sh_u as i32 - 1) as usize;
         let y1 = (y0 + 1).min(sh_u - 1);
         let ty = (fy - fy.floor()).clamp(0.0, 1.0);
-        let row = unsafe { std::slice::from_raw_parts_mut((out_ptr as *mut u8).add(y * dw_u * 4), dw_u * 4) };
+        let row = unsafe {
+            std::slice::from_raw_parts_mut((out_ptr as *mut u8).add(y * dw_u * 4), dw_u * 4)
+        };
         for x in 0..dw_u {
             let fx = (x as f32 + 0.5) * sx_scale - 0.5;
             let x0 = (fx.floor() as i32).clamp(0, sw_u as i32 - 1) as usize;
@@ -1104,14 +1304,17 @@ pub fn upscale_rgba8(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> 
 pub fn apply_fxaa_rgba8(rgba: &mut [u8], width: u32, height: u32) {
     let w = width as usize;
     let h = height as usize;
-    if w < 4 || h < 4 || rgba.len() < w * h * 4 { return; }
+    if w < 4 || h < 4 || rgba.len() < w * h * 4 {
+        return;
+    }
 
     let src = rgba.to_vec();
     let dst_ptr = rgba.as_mut_ptr() as usize;
 
     let luma_at = |x: usize, y: usize| -> f32 {
         let o = (y * w + x) * 4;
-        (0.299 * src[o] as f32 + 0.587 * src[o + 1] as f32 + 0.114 * src[o + 2] as f32) * (1.0 / 255.0)
+        (0.299 * src[o] as f32 + 0.587 * src[o + 1] as f32 + 0.114 * src[o + 2] as f32)
+            * (1.0 / 255.0)
     };
     let sample_bilin = |fx: f32, fy: f32| -> [u8; 4] {
         let x0 = (fx.floor() as i32).clamp(0, w as i32 - 1) as usize;
@@ -1139,7 +1342,8 @@ pub fn apply_fxaa_rgba8(rgba: &mut [u8], width: u32, height: u32) {
 
     parallel_for_chunks(h - 2, |row_i| {
         let y = row_i + 1;
-        let dst_row = unsafe { std::slice::from_raw_parts_mut((dst_ptr as *mut u8).add(y * w * 4), w * 4) };
+        let dst_row =
+            unsafe { std::slice::from_raw_parts_mut((dst_ptr as *mut u8).add(y * w * 4), w * 4) };
         for x in 1..(w - 1) {
             let lm = luma_at(x, y);
             let ln = luma_at(x, y - 1);
@@ -1237,7 +1441,11 @@ pub fn shade_bvh_hit_fast(
                 let d = d2.sqrt();
                 (to_l * (1.0 / d), d, light.radiance() / d2)
             }
-            LightKind::Spot { outer_angle_rad, blend, .. } => {
+            LightKind::Spot {
+                outer_angle_rad,
+                blend,
+                ..
+            } => {
                 let to_l = light.pos - pos;
                 let d2 = to_l.len_sq().max(1e-6);
                 let d = d2.sqrt();
@@ -1246,7 +1454,9 @@ pub fn shade_bvh_hit_fast(
                 let cos_o = (outer_angle_rad * 0.5).cos();
                 let cos_i = (outer_angle_rad * 0.5 * (1.0 - blend.clamp(0.0, 0.99))).cos();
                 let fall = ((cos_s - cos_o) / (cos_i - cos_o).max(1e-4)).clamp(0.0, 1.0);
-                if fall <= 0.0 { continue; }
+                if fall <= 0.0 {
+                    continue;
+                }
                 (wi, d, (light.radiance() / d2) * (fall * fall))
             }
             LightKind::AreaRect { size_x, size_y, .. } => {
@@ -1256,7 +1466,9 @@ pub fn shade_bvh_hit_fast(
                 let d = d2.sqrt();
                 let wi = to_l * (1.0 / d);
                 let cos_l = (-wi).dot(ln);
-                if cos_l <= 1e-4 { continue; }
+                if cos_l <= 1e-4 {
+                    continue;
+                }
                 let area = (size_x * size_y).max(1e-6);
                 (wi, d, light.radiance() * (area * cos_l / d2))
             }
@@ -1267,16 +1479,22 @@ pub fn shade_bvh_hit_fast(
                 let d = d2.sqrt();
                 let wi = to_l * (1.0 / d);
                 let cos_l = (-wi).dot(ln);
-                if cos_l <= 1e-4 { continue; }
+                if cos_l <= 1e-4 {
+                    continue;
+                }
                 let area = (PI * radius * radius).max(1e-6);
                 (wi, d, light.radiance() * (area * cos_l / d2))
             }
         };
         let ndl = sp.shading_n.dot(wi);
-        if ndl <= 1e-5 { continue; }
+        if ndl <= 1e-5 {
+            continue;
+        }
         let f = crate::bsdf::eval_bsdf(&sp, wo, wi);
         let contrib = f * rad * ndl;
-        if contrib.max_elem() <= 1e-5 { continue; }
+        if contrib.max_elem() <= 1e-5 {
+            continue;
+        }
         *sh_tests += 1;
         if !bvh.intersect_occluded(&Ray::new(shadow_origin, wi, 1e-4, dist - 1e-4)) {
             color += contrib;

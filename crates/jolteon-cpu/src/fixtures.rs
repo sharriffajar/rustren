@@ -6,14 +6,52 @@ use jolteon_ir::{Mesh, Vec2, Vec3, PI, TAU};
 pub fn make_box(name: &str, sx: f32, sy: f32, sz: f32) -> Mesh {
     let (hx, hy, hz) = (sx * 0.5, sy * 0.5, sz * 0.5);
     let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
-        ([0.0, 0.0, 1.0], [[-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]]),
-        ([0.0, 0.0, -1.0], [[-hx, hy, -hz], [hx, hy, -hz], [hx, -hy, -hz], [-hx, -hy, -hz]]),
-        ([0.0, -1.0, 0.0], [[-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz]]),
-        ([0.0, 1.0, 0.0], [[hx, hy, -hz], [-hx, hy, -hz], [-hx, hy, hz], [hx, hy, hz]]),
-        ([1.0, 0.0, 0.0], [[hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz], [hx, -hy, hz]]),
-        ([-1.0, 0.0, 0.0], [[-hx, hy, -hz], [-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz]]),
+        (
+            [0.0, 0.0, 1.0],
+            [[-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]],
+        ),
+        (
+            [0.0, 0.0, -1.0],
+            [
+                [-hx, hy, -hz],
+                [hx, hy, -hz],
+                [hx, -hy, -hz],
+                [-hx, -hy, -hz],
+            ],
+        ),
+        (
+            [0.0, -1.0, 0.0],
+            [
+                [-hx, -hy, -hz],
+                [hx, -hy, -hz],
+                [hx, -hy, hz],
+                [-hx, -hy, hz],
+            ],
+        ),
+        (
+            [0.0, 1.0, 0.0],
+            [[hx, hy, -hz], [-hx, hy, -hz], [-hx, hy, hz], [hx, hy, hz]],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            [[hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz], [hx, -hy, hz]],
+        ),
+        (
+            [-1.0, 0.0, 0.0],
+            [
+                [-hx, hy, -hz],
+                [-hx, -hy, -hz],
+                [-hx, -hy, hz],
+                [-hx, hy, hz],
+            ],
+        ),
     ];
-    let uvs_q = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)];
+    let uvs_q = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(1.0, 0.0),
+        Vec2::new(1.0, 1.0),
+        Vec2::new(0.0, 1.0),
+    ];
     let mut positions = Vec::with_capacity(24);
     let mut normals = Vec::with_capacity(24);
     let mut uvs = Vec::with_capacity(24);
@@ -29,7 +67,17 @@ pub fn make_box(name: &str, sx: f32, sy: f32, sz: f32) -> Mesh {
         indices.push([base, base + 2, base + 3]);
     }
     let tri_materials = vec![0; indices.len()];
-    let mut m = Mesh { name: name.into(), positions, normals, uvs, tangents: Vec::new(), indices, tri_materials, bounds: Default::default(), ..Default::default() };
+    let mut m = Mesh {
+        name: name.into(),
+        positions,
+        normals,
+        uvs,
+        tangents: Vec::new(),
+        indices,
+        tri_materials,
+        bounds: Default::default(),
+        ..Default::default()
+    };
     m.ensure_tangents();
     m.recompute_bounds();
     m
@@ -63,12 +111,26 @@ pub fn make_sphere(name: &str, radius: f32, segs: u32, rings: u32) -> Mesh {
             let b = a + 1;
             let c = a + stride;
             let d = c + 1;
-            if iy > 0 { indices.push([a, c, b]); }
-            if iy + 1 < rings { indices.push([b, c, d]); }
+            if iy > 0 {
+                indices.push([a, c, b]);
+            }
+            if iy + 1 < rings {
+                indices.push([b, c, d]);
+            }
         }
     }
     let tri_materials = vec![0; indices.len()];
-    let mut m = Mesh { name: name.into(), positions, normals, uvs, tangents: Vec::new(), indices, tri_materials, bounds: Default::default(), ..Default::default() };
+    let mut m = Mesh {
+        name: name.into(),
+        positions,
+        normals,
+        uvs,
+        tangents: Vec::new(),
+        indices,
+        tri_materials,
+        bounds: Default::default(),
+        ..Default::default()
+    };
     m.ensure_tangents();
     m.recompute_bounds();
     m
@@ -124,7 +186,17 @@ pub fn make_cylinder(name: &str, radius: f32, height: f32, segs: u32) -> Mesh {
         }
     }
     let tri_materials = vec![0; indices.len()];
-    let mut m = Mesh { name: name.into(), positions, normals, uvs, tangents: Vec::new(), indices, tri_materials, bounds: Default::default(), ..Default::default() };
+    let mut m = Mesh {
+        name: name.into(),
+        positions,
+        normals,
+        uvs,
+        tangents: Vec::new(),
+        indices,
+        tri_materials,
+        bounds: Default::default(),
+        ..Default::default()
+    };
     m.ensure_tangents();
     m.recompute_bounds();
     m
@@ -162,7 +234,17 @@ pub fn make_torus(name: &str, major_r: f32, minor_r: f32, segs_u: u32, segs_v: u
         }
     }
     let tri_materials = vec![0; indices.len()];
-    let mut m = Mesh { name: name.into(), positions, normals, uvs, tangents: Vec::new(), indices, tri_materials, bounds: Default::default(), ..Default::default() };
+    let mut m = Mesh {
+        name: name.into(),
+        positions,
+        normals,
+        uvs,
+        tangents: Vec::new(),
+        indices,
+        tri_materials,
+        bounds: Default::default(),
+        ..Default::default()
+    };
     m.ensure_tangents();
     m.recompute_bounds();
     m
@@ -178,9 +260,24 @@ pub fn make_plane(name: &str, size: f32) -> Mesh {
         Vec3::new(-h, h, 0.0),
     ];
     let normals = vec![Vec3::Z; 4];
-    let uvs = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)];
+    let uvs = vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(1.0, 0.0),
+        Vec2::new(1.0, 1.0),
+        Vec2::new(0.0, 1.0),
+    ];
     let indices = vec![[0, 1, 2], [0, 2, 3]];
-    let mut m = Mesh { name: name.into(), positions, normals, uvs, tangents: Vec::new(), indices, tri_materials: vec![0, 0], bounds: Default::default(), ..Default::default() };
+    let mut m = Mesh {
+        name: name.into(),
+        positions,
+        normals,
+        uvs,
+        tangents: Vec::new(),
+        indices,
+        tri_materials: vec![0, 0],
+        bounds: Default::default(),
+        ..Default::default()
+    };
     m.ensure_tangents();
     m.recompute_bounds();
     m

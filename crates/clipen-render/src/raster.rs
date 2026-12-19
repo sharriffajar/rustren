@@ -33,14 +33,7 @@ impl RgbaImage {
     }
 
     #[inline]
-    pub fn blend_pixel_mode(
-        &mut self,
-        x: i32,
-        y: i32,
-        color: Color,
-        cov: f64,
-        mode: BlendMode,
-    ) {
+    pub fn blend_pixel_mode(&mut self, x: i32, y: i32, color: Color, cov: f64, mode: BlendMode) {
         if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
             return;
         }
@@ -321,8 +314,8 @@ fn rasterize_filled(
     let clip_polys: Vec<Vec<Vec2>> = clip
         .map(|c| c.subpaths.iter().map(|s| s.flatten(0.5)).collect())
         .unwrap_or_default();
-    let mask_polys: Option<(Vec<Vec<Vec2>>, bool)> = opacity_mask
-        .map(|(m, inv)| (m.subpaths.iter().map(|s| s.flatten(0.5)).collect(), *inv));
+    let mask_polys: Option<(Vec<Vec<Vec2>>, bool)> =
+        opacity_mask.map(|(m, inv)| (m.subpaths.iter().map(|s| s.flatten(0.5)).collect(), *inv));
 
     let y0 = (bb.min.y.floor() as i32).max(0);
     let y1 = (bb.max.y.ceil() as i32).min(img.height as i32 - 1);

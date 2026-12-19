@@ -68,14 +68,25 @@ fn figma_style_svg_symbol_mask_evenodd_rgba_and_gradient() {
     let sym = doc.find_shape("scaled_sym").expect("symbol <use> present");
     let sb = sym.path.bbox();
     // Symbol 24x24 diamond (span 20x20) scaled 2x -> span 40x40 near (24,24)
-    assert!((sb.width() - 40.0).abs() < 1.0, "scaled width {}", sb.width());
-    assert!((sb.height() - 40.0).abs() < 1.0, "scaled height {}", sb.height());
+    assert!(
+        (sb.width() - 40.0).abs() < 1.0,
+        "scaled width {}",
+        sb.width()
+    );
+    assert!(
+        (sb.height() - 40.0).abs() < 1.0,
+        "scaled height {}",
+        sb.height()
+    );
     if let Paint::Solid(c) = sym.fill {
         assert!((c.a - 0.8).abs() < 1e-3, "fill-opacity applied: {}", c.a);
     }
 
     let img = render_document(&doc, 320, 200);
-    assert!(img.pixels.iter().any(|&v| v != 0), "corpus renders non-empty pixels");
+    assert!(
+        img.pixels.iter().any(|&v| v != 0),
+        "corpus renders non-empty pixels"
+    );
 }
 
 #[test]
@@ -115,14 +126,26 @@ fn svg_and_ai_round_trip_pixel_fidelity_and_prepress_marks() {
     let pdf_str = String::from_utf8_lossy(&pdf);
     assert!(pdf_str.contains("/BleedBox"), "PDF emits /BleedBox");
     assert!(pdf_str.contains("/TrimBox"), "PDF emits /TrimBox");
-    assert!(pdf_str.contains("1 1 1 1 K"), "PDF emits CMYK registration marks");
-    assert!(pdf_str.contains("1.00 0.00 0.00 0.00 k"), "PDF emits CMYK process color bar");
+    assert!(
+        pdf_str.contains("1 1 1 1 K"),
+        "PDF emits CMYK registration marks"
+    );
+    assert!(
+        pdf_str.contains("1.00 0.00 0.00 0.00 k"),
+        "PDF emits CMYK process color bar"
+    );
 
     let ai = export_ai(&doc, AiOptions { crop_marks: true });
     let ai_str = String::from_utf8_lossy(&ai);
     assert!(ai_str.contains("/BleedBox"), "AI emits /BleedBox");
-    assert!(ai_str.contains("1 1 1 1 K"), "AI emits CMYK registration marks");
-    assert!(ai_str.contains("1.00 0.00 0.00 0.00 k"), "AI emits CMYK process color bar");
+    assert!(
+        ai_str.contains("1 1 1 1 K"),
+        "AI emits CMYK registration marks"
+    );
+    assert!(
+        ai_str.contains("1.00 0.00 0.00 0.00 k"),
+        "AI emits CMYK process color bar"
+    );
 
     // Round-trip SVG and verify rendered pixel fidelity
     let svg_out = export_svg(&doc, SvgOptions::default());
@@ -135,7 +158,10 @@ fn svg_and_ai_round_trip_pixel_fidelity_and_prepress_marks() {
     // Round-trip modern .ai and confirm shading gradient survives
     let ai_doc = import_ai(&ai).expect("reimport modern .ai");
     assert!(
-        ai_doc.shapes.iter().any(|s| matches!(s.fill, Paint::LinearGradient { .. })),
+        ai_doc
+            .shapes
+            .iter()
+            .any(|s| matches!(s.fill, Paint::LinearGradient { .. })),
         "modern .ai shading survives round-trip"
     );
 }
@@ -159,7 +185,10 @@ fn document_repair_heals_open_fills_slivers_and_degenerate_segments() {
 
     // 2) Single open line with accidental fill
     let open_line = Path2D::new(vec![Subpath::new(
-        vec![Segment::Line(LineSeg::new(Vec2::new(10.0, 10.0), Vec2::new(90.0, 10.0)))],
+        vec![Segment::Line(LineSeg::new(
+            Vec2::new(10.0, 10.0),
+            Vec2::new(90.0, 10.0),
+        ))],
         false,
     )]);
     let mut s2 = Shape::new("bad_line", open_line);
@@ -179,7 +208,10 @@ fn document_repair_heals_open_fills_slivers_and_degenerate_segments() {
     doc.upsert_shape(s3);
 
     let before = doc.lint();
-    assert!(!before.is_clean(), "dirty doc should fail lint before repair");
+    assert!(
+        !before.is_clean(),
+        "dirty doc should fail lint before repair"
+    );
     assert_eq!(before.open_fills, 2);
     assert_eq!(before.slivers, 1);
 
@@ -191,7 +223,11 @@ fn document_repair_heals_open_fills_slivers_and_degenerate_segments() {
     assert_eq!(rep.shapes_touched, 3);
 
     let after = doc.lint();
-    assert!(after.is_clean(), "repaired doc must pass strict lint: {:?}", after.warnings);
+    assert!(
+        after.is_clean(),
+        "repaired doc must pass strict lint: {:?}",
+        after.warnings
+    );
 }
 
 #[test]
@@ -231,8 +267,16 @@ fn png_trace_round_trip_recovers_clean_vectors_with_high_iou() {
         },
     )
     .expect("trace_png succeeds");
-    assert!(traced.shapes.len() >= 2, "expected >=2 traced color layers, got {}", traced.shapes.len());
-    assert!(traced.lint().is_clean(), "traced doc must pass strict lint: {:?}", traced.lint().warnings);
+    assert!(
+        traced.shapes.len() >= 2,
+        "expected >=2 traced color layers, got {}",
+        traced.shapes.len()
+    );
+    assert!(
+        traced.lint().is_clean(),
+        "traced doc must pass strict lint: {:?}",
+        traced.lint().warnings
+    );
 
     // Verify traced vectors export cleanly to SVG, modern .ai, and Forma 3D bridge
     let svg = export_svg(&traced, SvgOptions::default());
@@ -244,9 +288,18 @@ fn png_trace_round_trip_recovers_clean_vectors_with_high_iou() {
 
     // Re-render traced vectors and compute foreground silhouette IoU vs original PNG
     let rt_img = render_document(&traced, 240, 180);
-    let is_fg = |px: &[u8]| (i32::from(px[0]) - 10).abs() + (i32::from(px[1]) - 14).abs() + (i32::from(px[2]) - 24).abs() > 45;
+    let is_fg = |px: &[u8]| {
+        (i32::from(px[0]) - 10).abs()
+            + (i32::from(px[1]) - 14).abs()
+            + (i32::from(px[2]) - 24).abs()
+            > 45
+    };
     let (mut inter, mut uni) = (0usize, 0usize);
-    for (a, b) in src_img.pixels.chunks_exact(4).zip(rt_img.pixels.chunks_exact(4)) {
+    for (a, b) in src_img
+        .pixels
+        .chunks_exact(4)
+        .zip(rt_img.pixels.chunks_exact(4))
+    {
         let fa = is_fg(a);
         let fb = is_fg(b);
         if fa && fb {

@@ -32,7 +32,13 @@ pub struct Texture2D {
 }
 
 impl Texture2D {
-    pub fn from_rgba8(name: impl Into<String>, width: u32, height: u32, rgba8: Vec<u8>, is_srgb: bool) -> Self {
+    pub fn from_rgba8(
+        name: impl Into<String>,
+        width: u32,
+        height: u32,
+        rgba8: Vec<u8>,
+        is_srgb: bool,
+    ) -> Self {
         Self {
             name: name.into(),
             width,
@@ -60,7 +66,12 @@ impl Texture2D {
         }
     }
 
-    pub fn from_rgba32f(name: impl Into<String>, width: u32, height: u32, rgba32f: Vec<f32>) -> Self {
+    pub fn from_rgba32f(
+        name: impl Into<String>,
+        width: u32,
+        height: u32,
+        rgba32f: Vec<f32>,
+    ) -> Self {
         Self {
             name: name.into(),
             width,
@@ -88,18 +99,30 @@ impl Texture2D {
         } else if self.is_srgb {
             let tbl = srgb_u8_lut();
             let d = &self.rgba8;
-            Vec4::new(tbl[d[i] as usize], tbl[d[i + 1] as usize], tbl[d[i + 2] as usize], d[i + 3] as f32 * (1.0 / 255.0))
+            Vec4::new(
+                tbl[d[i] as usize],
+                tbl[d[i + 1] as usize],
+                tbl[d[i + 2] as usize],
+                d[i + 3] as f32 * (1.0 / 255.0),
+            )
         } else {
             const INV255: f32 = 1.0 / 255.0;
             let d = &self.rgba8;
-            Vec4::new(d[i] as f32 * INV255, d[i + 1] as f32 * INV255, d[i + 2] as f32 * INV255, d[i + 3] as f32 * INV255)
+            Vec4::new(
+                d[i] as f32 * INV255,
+                d[i + 1] as f32 * INV255,
+                d[i + 2] as f32 * INV255,
+                d[i + 3] as f32 * INV255,
+            )
         }
     }
 
     /// Ultra-fast single-byte alpha lookup for `alphaMode: MASK` cutout rays.
     #[inline(always)]
     pub fn sample_alpha_nearest(&self, u: f32, v: f32) -> f32 {
-        if self.width == 0 || self.height == 0 { return 1.0; }
+        if self.width == 0 || self.height == 0 {
+            return 1.0;
+        }
         let u = u - u.floor();
         let v = v - v.floor();
         let x = ((u * self.width as f32) as u32).min(self.width - 1);
@@ -128,8 +151,20 @@ impl Texture2D {
         let fly = fy.floor();
         let ix0 = flx as i32;
         let iy0 = fly as i32;
-        let x0 = if ix0 < 0 { w - 1 } else if (ix0 as u32) >= w { 0 } else { ix0 as u32 };
-        let y0 = if iy0 < 0 { h - 1 } else if (iy0 as u32) >= h { 0 } else { iy0 as u32 };
+        let x0 = if ix0 < 0 {
+            w - 1
+        } else if (ix0 as u32) >= w {
+            0
+        } else {
+            ix0 as u32
+        };
+        let y0 = if iy0 < 0 {
+            h - 1
+        } else if (iy0 as u32) >= h {
+            0
+        } else {
+            iy0 as u32
+        };
         let x1 = if x0 + 1 < w { x0 + 1 } else { 0 };
         let y1 = if y0 + 1 < h { y0 + 1 } else { 0 };
         let tx = fx - flx;
@@ -158,19 +193,48 @@ impl Texture2D {
             let tbl = srgb_u8_lut();
             let d = &self.rgba8;
             Vec4::new(
-                tbl[d[i00] as usize] * w00 + tbl[d[i10] as usize] * w10 + tbl[d[i01] as usize] * w01 + tbl[d[i11] as usize] * w11,
-                tbl[d[i00 + 1] as usize] * w00 + tbl[d[i10 + 1] as usize] * w10 + tbl[d[i01 + 1] as usize] * w01 + tbl[d[i11 + 1] as usize] * w11,
-                tbl[d[i00 + 2] as usize] * w00 + tbl[d[i10 + 2] as usize] * w10 + tbl[d[i01 + 2] as usize] * w01 + tbl[d[i11 + 2] as usize] * w11,
-                (d[i00 + 3] as f32 * w00 + d[i10 + 3] as f32 * w10 + d[i01 + 3] as f32 * w01 + d[i11 + 3] as f32 * w11) * INV255,
+                tbl[d[i00] as usize] * w00
+                    + tbl[d[i10] as usize] * w10
+                    + tbl[d[i01] as usize] * w01
+                    + tbl[d[i11] as usize] * w11,
+                tbl[d[i00 + 1] as usize] * w00
+                    + tbl[d[i10 + 1] as usize] * w10
+                    + tbl[d[i01 + 1] as usize] * w01
+                    + tbl[d[i11 + 1] as usize] * w11,
+                tbl[d[i00 + 2] as usize] * w00
+                    + tbl[d[i10 + 2] as usize] * w10
+                    + tbl[d[i01 + 2] as usize] * w01
+                    + tbl[d[i11 + 2] as usize] * w11,
+                (d[i00 + 3] as f32 * w00
+                    + d[i10 + 3] as f32 * w10
+                    + d[i01 + 3] as f32 * w01
+                    + d[i11 + 3] as f32 * w11)
+                    * INV255,
             )
         } else {
             const INV255: f32 = 1.0 / 255.0;
             let d = &self.rgba8;
             Vec4::new(
-                (d[i00] as f32 * w00 + d[i10] as f32 * w10 + d[i01] as f32 * w01 + d[i11] as f32 * w11) * INV255,
-                (d[i00 + 1] as f32 * w00 + d[i10 + 1] as f32 * w10 + d[i01 + 1] as f32 * w01 + d[i11 + 1] as f32 * w11) * INV255,
-                (d[i00 + 2] as f32 * w00 + d[i10 + 2] as f32 * w10 + d[i01 + 2] as f32 * w01 + d[i11 + 2] as f32 * w11) * INV255,
-                (d[i00 + 3] as f32 * w00 + d[i10 + 3] as f32 * w10 + d[i01 + 3] as f32 * w01 + d[i11 + 3] as f32 * w11) * INV255,
+                (d[i00] as f32 * w00
+                    + d[i10] as f32 * w10
+                    + d[i01] as f32 * w01
+                    + d[i11] as f32 * w11)
+                    * INV255,
+                (d[i00 + 1] as f32 * w00
+                    + d[i10 + 1] as f32 * w10
+                    + d[i01 + 1] as f32 * w01
+                    + d[i11 + 1] as f32 * w11)
+                    * INV255,
+                (d[i00 + 2] as f32 * w00
+                    + d[i10 + 2] as f32 * w10
+                    + d[i01 + 2] as f32 * w01
+                    + d[i11 + 2] as f32 * w11)
+                    * INV255,
+                (d[i00 + 3] as f32 * w00
+                    + d[i10 + 3] as f32 * w10
+                    + d[i01 + 3] as f32 * w01
+                    + d[i11 + 3] as f32 * w11)
+                    * INV255,
             )
         }
     }
@@ -211,10 +275,7 @@ impl Texture2D {
             d[i00] * w00 + d[i10] * w10 + d[i01] * w01 + d[i11] * w11
         } else {
             let d = &self.rgba8;
-            (d[i00] as f32 * w00
-                + d[i10] as f32 * w10
-                + d[i01] as f32 * w01
-                + d[i11] as f32 * w11)
+            (d[i00] as f32 * w00 + d[i10] as f32 * w10 + d[i01] as f32 * w01 + d[i11] as f32 * w11)
                 * (1.0 / 255.0)
         }
     }

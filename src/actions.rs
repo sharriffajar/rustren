@@ -97,7 +97,11 @@ pub struct ActionResponse {
 
 impl ActionResponse {
     fn ok(message: String, data: Value) -> Self {
-        Self { ok: true, message, data: Some(data) }
+        Self {
+            ok: true,
+            message,
+            data: Some(data),
+        }
     }
 }
 
@@ -120,8 +124,13 @@ pub fn validate_candidate_scene_json(candidate: &Value) -> Result<(String, Scene
         .context("Failed to serialize candidate scene JSON")?;
     crate::lint::validate_no_unknown_fields(&pretty)?;
     let mut de = serde_json::Deserializer::from_str(&pretty);
-    let scene: Scene = serde_path_to_error::deserialize(&mut de)
-        .map_err(|e| anyhow!("Candidate scene schema error at `{}`: {}", e.path(), e.inner()))?;
+    let scene: Scene = serde_path_to_error::deserialize(&mut de).map_err(|e| {
+        anyhow!(
+            "Candidate scene schema error at `{}`: {}",
+            e.path(),
+            e.inner()
+        )
+    })?;
     if scene.canvas.width == 0 || scene.canvas.height == 0 {
         bail!(
             "Invalid canvas dimensions {}x{}: width and height must be > 0",
@@ -175,7 +184,11 @@ fn resolve_layer_index_json(
     bail!("Either 'index' or 'name' must be provided")
 }
 
-fn merge_patch_object(target: &mut Map<String, Value>, patch: &Value, label: &str) -> Result<Vec<String>> {
+fn merge_patch_object(
+    target: &mut Map<String, Value>,
+    patch: &Value,
+    label: &str,
+) -> Result<Vec<String>> {
     let patch_obj = patch
         .as_object()
         .ok_or_else(|| anyhow!("{label}: `patch` must be a JSON object"))?;
@@ -214,7 +227,10 @@ fn parse_json_pointer(pointer: &str) -> Result<Vec<String>> {
                 match chars.next() {
                     Some('0') => unescaped.push('~'),
                     Some('1') => unescaped.push('/'),
-                    other => bail!("Invalid escape '~{}' in JSON Pointer '{pointer}'", other.map(|c| c.to_string()).unwrap_or_default()),
+                    other => bail!(
+                        "Invalid escape '~{}' in JSON Pointer '{pointer}'",
+                        other.map(|c| c.to_string()).unwrap_or_default()
+                    ),
                 }
             } else {
                 unescaped.push(ch);
@@ -235,7 +251,11 @@ fn parse_array_index(token: &str, len: usize, allow_dash: bool) -> Result<usize>
     let idx: usize = token
         .parse()
         .map_err(|_| anyhow!("Invalid array index '{token}'"))?;
-    let limit = if allow_dash { len } else { len.saturating_sub(1) };
+    let limit = if allow_dash {
+        len
+    } else {
+        len.saturating_sub(1)
+    };
     if (!allow_dash && len == 0) || idx > limit {
         bail!("Array index {idx} out of bounds (len={len})");
     }
@@ -259,7 +279,10 @@ fn pointer_get<'a>(doc: &'a Value, tokens: &[String]) -> Result<&'a Value> {
     Ok(cur)
 }
 
-fn pointer_get_parent_mut<'a>(doc: &'a mut Value, tokens: &[String]) -> Result<(&'a mut Value, String)> {
+fn pointer_get_parent_mut<'a>(
+    doc: &'a mut Value,
+    tokens: &[String],
+) -> Result<(&'a mut Value, String)> {
     let (last, parent_tokens) = tokens
         .split_last()
         .ok_or_else(|| anyhow!("JSON Pointer has no parent (root path '')"))?;
@@ -422,7 +445,12 @@ pub fn apply_action_to_json(root: &Value, req: ActionRequest) -> Result<ActionOu
                     "layers": layers,
                 }),
             );
-            return Ok(ActionOutcome { mutated: false, pretty_json: None, scene, response: resp });
+            return Ok(ActionOutcome {
+                mutated: false,
+                pretty_json: None,
+                scene,
+                response: resp,
+            });
         }
         ActionRequest::GetLayerDetails { index, name } => {
             let scene: Scene = serde_json::from_value(root.clone())
@@ -446,7 +474,12 @@ pub fn apply_action_to_json(root: &Value, req: ActionRequest) -> Result<ActionOu
                     "layer": raw_layer,
                 }),
             );
-            return Ok(ActionOutcome { mutated: false, pretty_json: None, scene, response: resp });
+            return Ok(ActionOutcome {
+                mutated: false,
+                pretty_json: None,
+                scene,
+                response: resp,
+            });
         }
         _ => {}
     }
@@ -487,7 +520,11 @@ pub fn apply_action_to_json(root: &Value, req: ActionRequest) -> Result<ActionOu
                 json!({ "index": idx, "updated_fields": updated_fields }),
             )
         }
-        ActionRequest::AddAnimation { index, name, animation } => {
+        ActionRequest::AddAnimation {
+            index,
+            name,
+            animation,
+        } => {
             if !animation.is_object() {
                 bail!("add_animation: `animation` must be a JSON object");
             }
@@ -566,7 +603,10 @@ pub fn apply_action_to_json(root: &Value, req: ActionRequest) -> Result<ActionOu
             let len = layers.len();
             if let Some(perm) = order {
                 if perm.len() != len {
-                    bail!("reorder_layers: `order` length ({}) must match layer count ({len})", perm.len());
+                    bail!(
+                        "reorder_layers: `order` length ({}) must match layer count ({len})",
+                        perm.len()
+                    );
                 }
                 let mut seen = vec![false; len];
                 for &idx in &perm {
@@ -710,18 +750,28 @@ mod tests {
         // Get details & summary
         let details = apply_action_to_json(
             &root,
-            ActionRequest::GetLayerDetails { index: None, name: Some("hero_box".into()) },
+            ActionRequest::GetLayerDetails {
+                index: None,
+                name: Some("hero_box".into()),
+            },
         )
         .unwrap();
         assert!(!details.mutated);
         assert_eq!(details.response.data.unwrap()["type"], "rect");
 
-        assert!(apply_action_to_json(&root, ActionRequest::GetSceneSummary).unwrap().response.ok);
+        assert!(
+            apply_action_to_json(&root, ActionRequest::GetSceneSummary)
+                .unwrap()
+                .response
+                .ok
+        );
 
         // Update canvas & patch_scene
         let upd_canvas = apply_action_to_json(
             &root,
-            ActionRequest::UpdateCanvas { patch: json!({ "fps": 24, "background": "#0B1020" }) },
+            ActionRequest::UpdateCanvas {
+                patch: json!({ "fps": 24, "background": "#0B1020" }),
+            },
         )
         .unwrap();
         root = serde_json::from_str(upd_canvas.pretty_json.as_deref().unwrap()).unwrap();
@@ -774,7 +824,10 @@ mod tests {
         // Remove layer
         let rm = apply_action_to_json(
             &root,
-            ActionRequest::RemoveLayer { index: None, name: Some("hero_box".into()) },
+            ActionRequest::RemoveLayer {
+                index: None,
+                name: Some("hero_box".into()),
+            },
         )
         .unwrap();
         assert_eq!(rm.scene.layers.len(), 1);
@@ -818,7 +871,9 @@ mod tests {
         assert!(
             apply_action_to_json(
                 &root,
-                ActionRequest::UpdateCanvas { patch: json!({ "width": 0 }) },
+                ActionRequest::UpdateCanvas {
+                    patch: json!({ "width": 0 })
+                },
             )
             .is_err()
         );
@@ -828,8 +883,14 @@ mod tests {
                 &root,
                 ActionRequest::PatchScene {
                     operations: vec![
-                        JsonPatchOp::Replace { path: "/canvas/fps".into(), value: json!(60) },
-                        JsonPatchOp::Test { path: "/canvas/fps".into(), value: json!(24) },
+                        JsonPatchOp::Replace {
+                            path: "/canvas/fps".into(),
+                            value: json!(60)
+                        },
+                        JsonPatchOp::Test {
+                            path: "/canvas/fps".into(),
+                            value: json!(24)
+                        },
                     ],
                 },
             )

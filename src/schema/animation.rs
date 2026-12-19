@@ -121,12 +121,16 @@ impl<'de> Deserialize<'de> for Animation {
         let raw = RawAnimation::deserialize(deserializer)?;
         let (property, var_key) = if let Some(key) = raw.property.strip_prefix("vars.") {
             if key.is_empty() {
-                return Err(D::Error::custom("animation property 'vars.' requires a key name"));
+                return Err(D::Error::custom(
+                    "animation property 'vars.' requires a key name",
+                ));
             }
             (AnimProperty::Vars, Some(key.to_string()))
         } else {
-            let prop = serde_json::from_value::<AnimProperty>(serde_json::Value::String(raw.property.clone()))
-                .map_err(D::Error::custom)?;
+            let prop = serde_json::from_value::<AnimProperty>(serde_json::Value::String(
+                raw.property.clone(),
+            ))
+            .map_err(D::Error::custom)?;
             (prop, None)
         };
         Ok(Self {
@@ -147,16 +151,44 @@ impl<'de> Deserialize<'de> for Animation {
     }
 }
 
-
 /// Canonical snake_case names for every [`AnimProperty`] variant (verified against `schema.json`).
 #[cfg(test)]
 pub const ANIM_PROPERTY_NAMES: &[&str] = &[
-    "volume", "x", "y", "width", "height", "opacity", "scale", "scale_x", "scale_y", "focal_x",
-    "focal_y", "rotation", "skew_x", "skew_y", "rotate_x", "rotate_y", "rotate_z", "perspective",
-    "z_index", "cx", "cy", "r", "radius", "color", "border_color", "path_progress", "progress",
+    "volume",
+    "x",
+    "y",
+    "width",
+    "height",
+    "opacity",
+    "scale",
+    "scale_x",
+    "scale_y",
+    "focal_x",
+    "focal_y",
+    "rotation",
+    "skew_x",
+    "skew_y",
+    "rotate_x",
+    "rotate_y",
+    "rotate_z",
+    "perspective",
+    "z_index",
+    "cx",
+    "cy",
+    "r",
+    "radius",
+    "color",
+    "border_color",
+    "path_progress",
+    "progress",
     "stroke_dashoffset",
-    "camera_az", "camera_el", "camera_fov", "camera_dist",
-    "camera_target_x", "camera_target_y", "camera_target_z",
+    "camera_az",
+    "camera_el",
+    "camera_fov",
+    "camera_dist",
+    "camera_target_x",
+    "camera_target_y",
+    "camera_target_z",
     "vars",
 ];
 

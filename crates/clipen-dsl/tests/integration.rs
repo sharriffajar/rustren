@@ -57,14 +57,25 @@ clearance(plate, ribbon)
 
 #[test]
 fn full_pipeline_eval_and_all_exporters() {
-    let doc = eval_script(SHOWCASE_SCRIPT, &Document::default(), EvalOptions { strict: false })
-        .expect("showcase script evaluates cleanly");
+    let doc = eval_script(
+        SHOWCASE_SCRIPT,
+        &Document::default(),
+        EvalOptions { strict: false },
+    )
+    .expect("showcase script evaluates cleanly");
     assert!(doc.shapes.len() >= 8);
     assert!(doc.query_outputs.iter().any(|q| q.contains("AAA")));
 
     // Clean & compact SVG
     let svg = export_svg(&doc, SvgOptions::default());
-    let svg_min = export_svg(&doc, SvgOptions { compact: true, precision: 2, ..SvgOptions::default() });
+    let svg_min = export_svg(
+        &doc,
+        SvgOptions {
+            compact: true,
+            precision: 2,
+            ..SvgOptions::default()
+        },
+    );
     assert!(svg.starts_with("<svg ") && svg.contains("</svg>"));
     assert!(svg_min.len() < svg.len());
 

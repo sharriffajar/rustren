@@ -87,8 +87,14 @@ impl BakedEnv {
             } => {
                 let (w, h) = (128, 64);
                 let pix = synthesize_ms_sky(
-                    w, h, *sun_elevation_deg, *sun_azimuth_deg,
-                    *air_density, *dust_density, *ozone_density, *altitude_m,
+                    w,
+                    h,
+                    *sun_elevation_deg,
+                    *sun_azimuth_deg,
+                    *air_density,
+                    *dust_density,
+                    *ozone_density,
+                    *altitude_m,
                 );
                 (w, h, pix)
             }
@@ -158,7 +164,9 @@ impl BakedEnv {
         }
         if total_weight > 0.0 {
             let inv = 1.0 / total_weight;
-            for r in &mut row_cdf { *r *= inv; }
+            for r in &mut row_cdf {
+                *r *= inv;
+            }
             row_cdf[height - 1] = 1.0;
         }
 
@@ -284,14 +292,17 @@ impl BakedEnv {
     }
 
     pub fn pdf_dir(&self, dir: Vec3) -> f32 {
-        if self.total_weight <= 0.0 { return 1.0 / (4.0 * PI); }
+        if self.total_weight <= 0.0 {
+            return 1.0 / (4.0 * PI);
+        }
         let d = dir.normalize();
         let phi = (d.y.atan2(d.x) + self.rotation_rad).rem_euclid(TAU);
         let theta = d.z.clamp(-1.0, 1.0).acos();
         let x = ((phi / TAU) * self.width as f32) as usize % self.width;
         let y = ((theta * INV_PI) * self.height as f32).min((self.height - 1) as f32) as usize;
         let lum = self.pixels[y * self.width + x].luminance().max(1e-5);
-        ((lum / self.total_weight) * ((self.width * self.height) as f32 / (2.0 * PI * PI))).max(1e-6)
+        ((lum / self.total_weight) * ((self.width * self.height) as f32 / (2.0 * PI * PI)))
+            .max(1e-6)
     }
 }
 
@@ -329,7 +340,13 @@ fn sample_equirect(pix: &[Vec3], w: usize, h: usize, u: f32, v: f32) -> Vec3 {
     let flx = fx.floor();
     let fly = fy.floor();
     let ix0 = flx as i32;
-    let x0 = if ix0 < 0 { w - 1 } else if (ix0 as usize) >= w { 0 } else { ix0 as usize };
+    let x0 = if ix0 < 0 {
+        w - 1
+    } else if (ix0 as usize) >= w {
+        0
+    } else {
+        ix0 as usize
+    };
     let x1 = if x0 + 1 < w { x0 + 1 } else { 0 };
     let y0 = (fly as i32).clamp(0, h as i32 - 1) as usize;
     let y1 = (y0 + 1).min(h - 1);
@@ -344,7 +361,12 @@ fn sample_equirect(pix: &[Vec3], w: usize, h: usize, u: f32, v: f32) -> Vec3 {
 
 /// Procedural studio HDRI synthesizer (0 KB bundled assets, <1 ms on CPU).
 fn synthesize_studio_hdri(w: usize, h: usize, style: u32) -> (usize, usize, Vec<Vec3>) {
-    struct Softbox { dir: Vec3, half_ang: f32, power: f32, color: Vec3 }
+    struct Softbox {
+        dir: Vec3,
+        half_ang: f32,
+        power: f32,
+        color: Vec3,
+    }
     let (zenith, horizon, ground, boxes): (Vec3, Vec3, Vec3, Vec<Softbox>) = match style {
         // 1: Studio 3-Point (Key + Fill + Cool Rim)
         1 => (
@@ -352,9 +374,24 @@ fn synthesize_studio_hdri(w: usize, h: usize, style: u32) -> (usize, usize, Vec<
             Vec3::new(0.16, 0.17, 0.19),
             Vec3::new(0.07, 0.07, 0.08),
             vec![
-                Softbox { dir: Vec3::new(0.65, -0.55, 0.52).normalize(), half_ang: 0.34, power: 6.5, color: kelvin_to_rgb(5600.0) },
-                Softbox { dir: Vec3::new(-0.75, -0.40, 0.52).normalize(), half_ang: 0.45, power: 2.2, color: kelvin_to_rgb(6500.0) },
-                Softbox { dir: Vec3::new(-0.35, 0.85, 0.38).normalize(), half_ang: 0.28, power: 5.0, color: kelvin_to_rgb(7800.0) },
+                Softbox {
+                    dir: Vec3::new(0.65, -0.55, 0.52).normalize(),
+                    half_ang: 0.34,
+                    power: 6.5,
+                    color: kelvin_to_rgb(5600.0),
+                },
+                Softbox {
+                    dir: Vec3::new(-0.75, -0.40, 0.52).normalize(),
+                    half_ang: 0.45,
+                    power: 2.2,
+                    color: kelvin_to_rgb(6500.0),
+                },
+                Softbox {
+                    dir: Vec3::new(-0.35, 0.85, 0.38).normalize(),
+                    half_ang: 0.28,
+                    power: 5.0,
+                    color: kelvin_to_rgb(7800.0),
+                },
             ],
         ),
         // 2: Product Dark Rim (dramatic dark studio with crisp overhead & side strips)
@@ -363,9 +400,24 @@ fn synthesize_studio_hdri(w: usize, h: usize, style: u32) -> (usize, usize, Vec<
             Vec3::new(0.03, 0.03, 0.04),
             Vec3::new(0.015, 0.015, 0.02),
             vec![
-                Softbox { dir: Vec3::new(0.0, 0.1, 0.99).normalize(), half_ang: 0.25, power: 9.0, color: Vec3::new(1.0, 0.99, 0.96) },
-                Softbox { dir: Vec3::new(0.85, 0.45, 0.25).normalize(), half_ang: 0.22, power: 7.5, color: kelvin_to_rgb(5200.0) },
-                Softbox { dir: Vec3::new(-0.85, 0.45, 0.25).normalize(), half_ang: 0.22, power: 6.5, color: kelvin_to_rgb(7600.0) },
+                Softbox {
+                    dir: Vec3::new(0.0, 0.1, 0.99).normalize(),
+                    half_ang: 0.25,
+                    power: 9.0,
+                    color: Vec3::new(1.0, 0.99, 0.96),
+                },
+                Softbox {
+                    dir: Vec3::new(0.85, 0.45, 0.25).normalize(),
+                    half_ang: 0.22,
+                    power: 7.5,
+                    color: kelvin_to_rgb(5200.0),
+                },
+                Softbox {
+                    dir: Vec3::new(-0.85, 0.45, 0.25).normalize(),
+                    half_ang: 0.22,
+                    power: 6.5,
+                    color: kelvin_to_rgb(7600.0),
+                },
             ],
         ),
         // 3: Architectural Overcast
@@ -373,9 +425,12 @@ fn synthesize_studio_hdri(w: usize, h: usize, style: u32) -> (usize, usize, Vec<
             Vec3::new(0.75, 0.82, 0.92),
             Vec3::new(0.95, 0.96, 0.98),
             Vec3::new(0.18, 0.18, 0.17),
-            vec![
-                Softbox { dir: Vec3::new(0.2, -0.3, 0.93).normalize(), half_ang: 0.65, power: 1.8, color: Vec3::ONE },
-            ],
+            vec![Softbox {
+                dir: Vec3::new(0.2, -0.3, 0.93).normalize(),
+                half_ang: 0.65,
+                power: 1.8,
+                color: Vec3::ONE,
+            }],
         ),
         // 0: Studio Soft (neutral balanced CAD/product softbox dome)
         _ => (
@@ -383,9 +438,24 @@ fn synthesize_studio_hdri(w: usize, h: usize, style: u32) -> (usize, usize, Vec<
             Vec3::new(0.24, 0.25, 0.27),
             Vec3::new(0.10, 0.10, 0.11),
             vec![
-                Softbox { dir: Vec3::new(0.55, -0.50, 0.67).normalize(), half_ang: 0.42, power: 4.8, color: kelvin_to_rgb(5800.0) },
-                Softbox { dir: Vec3::new(-0.65, -0.35, 0.67).normalize(), half_ang: 0.50, power: 2.0, color: kelvin_to_rgb(6800.0) },
-                Softbox { dir: Vec3::new(0.0, 0.85, 0.52).normalize(), half_ang: 0.36, power: 3.0, color: kelvin_to_rgb(7400.0) },
+                Softbox {
+                    dir: Vec3::new(0.55, -0.50, 0.67).normalize(),
+                    half_ang: 0.42,
+                    power: 4.8,
+                    color: kelvin_to_rgb(5800.0),
+                },
+                Softbox {
+                    dir: Vec3::new(-0.65, -0.35, 0.67).normalize(),
+                    half_ang: 0.50,
+                    power: 2.0,
+                    color: kelvin_to_rgb(6800.0),
+                },
+                Softbox {
+                    dir: Vec3::new(0.0, 0.85, 0.52).normalize(),
+                    half_ang: 0.36,
+                    power: 3.0,
+                    color: kelvin_to_rgb(7400.0),
+                },
             ],
         ),
     };
@@ -455,7 +525,9 @@ fn synthesize_ms_sky(
             }
             // Optical airmass (Kasten-Young approximation)
             let view_m = 1.0 / (d.z + 0.15 * (d.z * 57.3 + 3.885).max(0.1).powf(-1.253));
-            let sun_m = 1.0 / (sun_dir.z.max(0.0) + 0.15 * (sun_dir.z.max(0.0) * 57.3 + 3.885).max(0.1).powf(-1.253));
+            let sun_m = 1.0
+                / (sun_dir.z.max(0.0)
+                    + 0.15 * (sun_dir.z.max(0.0) * 57.3 + 3.885).max(0.1).powf(-1.253));
             let opt_r_v = beta_r * (view_m * 10.0);
             let opt_m_v = beta_m * (view_m * 4.0);
             let opt_o_v = beta_o * (view_m * 12.0);
@@ -466,7 +538,8 @@ fn synthesize_ms_sky(
 
             let cos_g = d.dot(sun_dir).clamp(-1.0, 1.0);
             let phase_r = (3.0 / (16.0 * PI)) * (1.0 + cos_g * cos_g);
-            let phase_m = (1.0 / (4.0 * PI)) * ((1.0 - g_mie * g_mie) / (1.0 + g_mie * g_mie - 2.0 * g_mie * cos_g).powf(1.5));
+            let phase_m = (1.0 / (4.0 * PI))
+                * ((1.0 - g_mie * g_mie) / (1.0 + g_mie * g_mie - 2.0 * g_mie * cos_g).powf(1.5));
 
             let scatter_1 = (beta_r * phase_r * 10.0 + beta_m * phase_m * 4.0)
                 * (Vec3::ONE - trans_v)
@@ -474,7 +547,10 @@ fn synthesize_ms_sky(
                 * sun_intensity;
 
             // Multiple-scattering isotropic fill (keeps shadows & twilight naturally lit)
-            let ms_fill = (beta_r * 14.0 + beta_m * 3.0) * (Vec3::ONE - trans_v) * (0.35 + 0.65 * sun_dir.z.max(0.0)) * 2.4;
+            let ms_fill = (beta_r * 14.0 + beta_m * 3.0)
+                * (Vec3::ONE - trans_v)
+                * (0.35 + 0.65 * sun_dir.z.max(0.0))
+                * 2.4;
 
             // Smooth analytical solar disc (kept moderate to avoid fireflies)
             let sun_disc = if cos_g > 0.9994 {
@@ -591,7 +667,13 @@ fn bake_specular_mips(w: usize, h: usize, base: &[Vec3]) -> Vec<(usize, usize, V
                     for dx in -1i32..=1 {
                         let sx = ((x as i32 * 2 + dx).rem_euclid(cw as i32)) as usize;
                         let sy = (y as i32 * 2 + dy).clamp(0, ch as i32 - 1) as usize;
-                        let kw = if dx == 0 && dy == 0 { 4.0 } else if dx == 0 || dy == 0 { 2.0 } else { 1.0 };
+                        let kw = if dx == 0 && dy == 0 {
+                            4.0
+                        } else if dx == 0 || dy == 0 {
+                            2.0
+                        } else {
+                            1.0
+                        };
                         sum += prev[sy * cw + sx] * kw;
                         wsum += kw;
                     }
@@ -611,11 +693,17 @@ fn bake_specular_mips(w: usize, h: usize, base: &[Vec3]) -> Vec<(usize, usize, V
 pub fn load_radiance_hdr(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
     let mut pos = 0usize;
     let read_line = |pos: &mut usize| -> Option<&[u8]> {
-        if *pos >= bytes.len() { return None; }
+        if *pos >= bytes.len() {
+            return None;
+        }
         let start = *pos;
-        while *pos < bytes.len() && bytes[*pos] != b'\n' { *pos += 1; }
+        while *pos < bytes.len() && bytes[*pos] != b'\n' {
+            *pos += 1;
+        }
         let end = *pos;
-        if *pos < bytes.len() { *pos += 1; }
+        if *pos < bytes.len() {
+            *pos += 1;
+        }
         Some(&bytes[start..end])
     };
 
@@ -624,7 +712,10 @@ pub fn load_radiance_hdr(name: &str, bytes: &[u8]) -> Result<Texture2D, String> 
     let mut header_exposure = 1.0f32;
     while let Some(line) = read_line(&mut pos) {
         let s = std::str::from_utf8(line).unwrap_or("").trim();
-        if s.is_empty() { found_blank = true; break; }
+        if s.is_empty() {
+            found_blank = true;
+            break;
+        }
         if let Some(rest) = s.strip_prefix("EXPOSURE=") {
             if let Ok(v) = rest.trim().parse::<f32>() {
                 if v > 1e-6 && v.is_finite() {
@@ -633,13 +724,17 @@ pub fn load_radiance_hdr(name: &str, bytes: &[u8]) -> Result<Texture2D, String> 
             }
         }
     }
-    if !found_blank { return Err("hdr: missing blank header separator".into()); }
+    if !found_blank {
+        return Err("hdr: missing blank header separator".into());
+    }
     let inv_hdr_exp = 1.0 / header_exposure;
 
     let res_line = std::str::from_utf8(read_line(&mut pos).ok_or("hdr: missing resolution")?)
         .map_err(|_| "hdr: invalid utf8 resolution")?;
     let parts: Vec<&str> = res_line.split_whitespace().collect();
-    if parts.len() < 4 { return Err(format!("hdr: bad resolution line '{res_line}'")); }
+    if parts.len() < 4 {
+        return Err(format!("hdr: bad resolution line '{res_line}'"));
+    }
     let flip_y = parts[0] == "+Y";
     let height: usize = parts[1].parse().map_err(|_| "hdr: bad height")?;
     let flip_x = parts[2] == "-X";
@@ -652,29 +747,47 @@ pub fn load_radiance_hdr(name: &str, bytes: &[u8]) -> Result<Texture2D, String> 
     let mut scan = vec![[0u8; 4]; width];
 
     for y in 0..height {
-        if pos + 4 > bytes.len() { return Err("hdr: unexpected EOF".into()); }
-        let is_new_rle = width >= 8 && width <= 0x7FFF
-            && bytes[pos] == 2 && bytes[pos + 1] == 2
+        if pos + 4 > bytes.len() {
+            return Err("hdr: unexpected EOF".into());
+        }
+        let is_new_rle = width >= 8
+            && width <= 0x7FFF
+            && bytes[pos] == 2
+            && bytes[pos + 1] == 2
             && ((bytes[pos + 2] as usize) << 8 | bytes[pos + 3] as usize) == width;
         if is_new_rle {
             pos += 4;
             for ch in 0..4 {
                 let mut x = 0usize;
                 while x < width {
-                    if pos >= bytes.len() { return Err("hdr: truncated RLE".into()); }
-                    let code = bytes[pos]; pos += 1;
+                    if pos >= bytes.len() {
+                        return Err("hdr: truncated RLE".into());
+                    }
+                    let code = bytes[pos];
+                    pos += 1;
                     if code > 128 {
                         let run = (code - 128) as usize;
-                        if pos >= bytes.len() { return Err("hdr: truncated RLE run".into()); }
-                        let val = bytes[pos]; pos += 1;
+                        if pos >= bytes.len() {
+                            return Err("hdr: truncated RLE run".into());
+                        }
+                        let val = bytes[pos];
+                        pos += 1;
                         for _ in 0..run {
-                            if x < width { scan[x][ch] = val; x += 1; }
+                            if x < width {
+                                scan[x][ch] = val;
+                                x += 1;
+                            }
                         }
                     } else {
                         let run = code as usize;
                         for _ in 0..run {
-                            if pos >= bytes.len() { return Err("hdr: truncated RLE raw".into()); }
-                            if x < width { scan[x][ch] = bytes[pos]; x += 1; }
+                            if pos >= bytes.len() {
+                                return Err("hdr: truncated RLE raw".into());
+                            }
+                            if x < width {
+                                scan[x][ch] = bytes[pos];
+                                x += 1;
+                            }
                             pos += 1;
                         }
                     }
@@ -685,14 +798,19 @@ pub fn load_radiance_hdr(name: &str, bytes: &[u8]) -> Result<Texture2D, String> 
             let mut x = 0usize;
             let mut rshift = 0u32;
             while x < width {
-                if pos + 4 > bytes.len() { return Err("hdr: truncated scanline".into()); }
+                if pos + 4 > bytes.len() {
+                    return Err("hdr: truncated scanline".into());
+                }
                 let px = [bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]];
                 pos += 4;
                 if px[0] == 1 && px[1] == 1 && px[2] == 1 && x > 0 {
                     let count = (px[3] as usize) << rshift;
                     let prev = scan[x - 1];
                     for _ in 0..count {
-                        if x < width { scan[x] = prev; x += 1; }
+                        if x < width {
+                            scan[x] = prev;
+                            x += 1;
+                        }
                     }
                     rshift += 8;
                 } else {
@@ -720,12 +838,18 @@ pub fn load_radiance_hdr(name: &str, bytes: &[u8]) -> Result<Texture2D, String> 
         }
     }
 
-    Ok(Texture2D::from_rgba32f(name, width as u32, height as u32, rgba32f))
+    Ok(Texture2D::from_rgba32f(
+        name,
+        width as u32,
+        height as u32,
+        rgba32f,
+    ))
 }
 
 /// Encode linear HDR RGB pixels into standard Radiance `.hdr` (RGBE) bytes.
 pub fn encode_radiance_hdr(width: u32, height: u32, pixels: &[Vec3]) -> Vec<u8> {
-    let mut out = format!("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n").into_bytes();
+    let mut out =
+        format!("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n").into_bytes();
     out.reserve((width * height * 4) as usize);
     for c in pixels.iter().take((width * height) as usize) {
         let r = c.x.max(0.0);
@@ -771,7 +895,11 @@ pub fn f16_to_f32(bits: u16) -> f32 {
     } else {
         f32::from_bits(sign | (((exp as u32) + 112) << 23) | (mant << 13))
     };
-    if f.is_finite() { f } else { 0.0 }
+    if f.is_finite() {
+        f
+    } else {
+        0.0
+    }
 }
 
 fn exr_rle_decompress(src: &[u8], expected: usize) -> Result<Vec<u8>, String> {
@@ -798,7 +926,10 @@ fn exr_rle_decompress(src: &[u8], expected: usize) -> Result<Vec<u8>, String> {
         }
     }
     if out.len() != expected {
-        return Err(format!("exr: RLE size mismatch ({} != {expected})", out.len()));
+        return Err(format!(
+            "exr: RLE size mismatch ({} != {expected})",
+            out.len()
+        ));
     }
     Ok(out)
 }
@@ -831,10 +962,15 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
         return Err(format!("exr: unsupported OpenEXR version {version}"));
     }
     if (ver_flags & (1 << 9)) != 0 {
-        return Err("exr: tiled OpenEXR images are not yet supported; please use a scanline .exr or .hdr".into());
+        return Err(
+            "exr: tiled OpenEXR images are not yet supported; please use a scanline .exr or .hdr"
+                .into(),
+        );
     }
     if (ver_flags & ((1 << 11) | (1 << 12))) != 0 {
-        return Err("exr: deep or multipart OpenEXR images are not supported for environment maps".into());
+        return Err(
+            "exr: deep or multipart OpenEXR images are not supported for environment maps".into(),
+        );
     }
 
     #[derive(Clone)]
@@ -872,7 +1008,9 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
         if pos + 4 > bytes.len() {
             return Err("exr: truncated attribute size".into());
         }
-        let attr_size = i32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let attr_size =
+            i32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+                as usize;
         pos += 4;
         if pos + attr_size > bytes.len() {
             return Err("exr: truncated attribute payload".into());
@@ -891,7 +1029,9 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
                     if cp >= payload.len() {
                         break;
                     }
-                    let cname = std::str::from_utf8(&payload[s0..cp]).unwrap_or("").to_string();
+                    let cname = std::str::from_utf8(&payload[s0..cp])
+                        .unwrap_or("")
+                        .to_string();
                     cp += 1;
                     if cname.is_empty() {
                         break;
@@ -900,10 +1040,16 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
                         return Err("exr: truncated channel entry".into());
                     }
                     let pixel_type = i32::from_le_bytes([
-                        payload[cp], payload[cp + 1], payload[cp + 2], payload[cp + 3],
+                        payload[cp],
+                        payload[cp + 1],
+                        payload[cp + 2],
+                        payload[cp + 3],
                     ]);
                     cp += 16;
-                    channels.push(ExrChan { name: cname, pixel_type });
+                    channels.push(ExrChan {
+                        name: cname,
+                        pixel_type,
+                    });
                 }
             }
             ("compression", "compression") if !payload.is_empty() => {
@@ -928,7 +1074,9 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
     let width = (x_max - x_min + 1) as usize;
     let height = (y_max - y_min + 1) as usize;
     if width == 0 || height == 0 || width > 16384 || height > 8192 {
-        return Err(format!("exr: unsupported image dimensions {width}x{height}"));
+        return Err(format!(
+            "exr: unsupported image dimensions {width}x{height}"
+        ));
     }
     if channels.is_empty() {
         return Err("exr: missing channel list".into());
@@ -939,8 +1087,15 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
         1 => 1,  // RLE_COMPRESSION
         2 => 1,  // ZIPS_COMPRESSION
         3 => 16, // ZIP_COMPRESSION
-        4 => return Err("exr: PIZ compression is not yet supported (re-save as ZIP/ZIPS/RLE/NONE .exr or .hdr)".into()),
-        other => return Err(format!("exr: unsupported compression mode {other} (supported: NONE=0, RLE=1, ZIPS=2, ZIP=3)")),
+        4 => return Err(
+            "exr: PIZ compression is not yet supported (re-save as ZIP/ZIPS/RLE/NONE .exr or .hdr)"
+                .into(),
+        ),
+        other => {
+            return Err(format!(
+            "exr: unsupported compression mode {other} (supported: NONE=0, RLE=1, ZIPS=2, ZIP=3)"
+        ))
+        }
     };
 
     let find_chan = |exact: &str, suffix: &str| -> Option<usize> {
@@ -981,8 +1136,14 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
     for bi in 0..num_blocks {
         let o = pos + bi * 8;
         let off = u64::from_le_bytes([
-            bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3],
-            bytes[o + 4], bytes[o + 5], bytes[o + 6], bytes[o + 7],
+            bytes[o],
+            bytes[o + 1],
+            bytes[o + 2],
+            bytes[o + 3],
+            bytes[o + 4],
+            bytes[o + 5],
+            bytes[o + 6],
+            bytes[o + 7],
         ]) as usize;
         offsets.push(off);
     }
@@ -1000,8 +1161,14 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
             if off + 8 > bytes.len() {
                 return Err(format!("exr: chunk {bi} offset out of bounds"));
             }
-            let y_coord = i32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-            let packed_size = i32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]) as usize;
+            let y_coord =
+                i32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+            let packed_size = i32::from_le_bytes([
+                bytes[off + 4],
+                bytes[off + 5],
+                bytes[off + 6],
+                bytes[off + 7],
+            ]) as usize;
             let data_start = off + 8;
             if data_start + packed_size > bytes.len() {
                 return Err(format!("exr: chunk {bi} data truncated"));
@@ -1028,7 +1195,10 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
                     _ => return Err(format!("exr: unsupported compression {compression}")),
                 };
                 if tmp.len() != expected_bytes {
-                    return Err(format!("exr: decompressed chunk {bi} size {} != {expected_bytes}", tmp.len()));
+                    return Err(format!(
+                        "exr: decompressed chunk {bi} size {} != {expected_bytes}",
+                        tmp.len()
+                    ));
                 }
                 decoded = exr_unpredict_and_deinterleave(&mut tmp);
                 &decoded
@@ -1042,8 +1212,17 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
                     }
                     2 => {
                         let o = x * 4;
-                        let v = f32::from_le_bytes([slice[o], slice[o + 1], slice[o + 2], slice[o + 3]]);
-                        if v.is_finite() { v } else { 0.0 }
+                        let v = f32::from_le_bytes([
+                            slice[o],
+                            slice[o + 1],
+                            slice[o + 2],
+                            slice[o + 3],
+                        ]);
+                        if v.is_finite() {
+                            v
+                        } else {
+                            0.0
+                        }
                     }
                     _ => 0.0,
                 }
@@ -1066,13 +1245,21 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
                     )
                 };
                 for x in 0..width {
-                    let (rv, gv, bv) = if let Some(yi) = ch_y.filter(|_| ch_r.is_none() && ch_g.is_none() && ch_b.is_none()) {
+                    let (rv, gv, bv) = if let Some(yi) =
+                        ch_y.filter(|_| ch_r.is_none() && ch_g.is_none() && ch_b.is_none())
+                    {
                         let v = read_sample(ch_slices[yi], x, chan_strides[yi].0).max(0.0);
                         (v, v, v)
                     } else {
-                        let rv = ch_r.map_or(0.0, |ci| read_sample(ch_slices[ci], x, chan_strides[ci].0)).max(0.0);
-                        let gv = ch_g.map_or(0.0, |ci| read_sample(ch_slices[ci], x, chan_strides[ci].0)).max(0.0);
-                        let bv = ch_b.map_or(0.0, |ci| read_sample(ch_slices[ci], x, chan_strides[ci].0)).max(0.0);
+                        let rv = ch_r
+                            .map_or(0.0, |ci| read_sample(ch_slices[ci], x, chan_strides[ci].0))
+                            .max(0.0);
+                        let gv = ch_g
+                            .map_or(0.0, |ci| read_sample(ch_slices[ci], x, chan_strides[ci].0))
+                            .max(0.0);
+                        let bv = ch_b
+                            .map_or(0.0, |ci| read_sample(ch_slices[ci], x, chan_strides[ci].0))
+                            .max(0.0);
                         (rv, gv, bv)
                     };
                     let o = x * 4;
@@ -1096,7 +1283,12 @@ pub fn load_openexr_env(name: &str, bytes: &[u8]) -> Result<Texture2D, String> {
     if let Some(e) = first_err.into_inner().ok().flatten() {
         return Err(e);
     }
-    Ok(Texture2D::from_rgba32f(name, width as u32, height as u32, rgba32f))
+    Ok(Texture2D::from_rgba32f(
+        name,
+        width as u32,
+        height as u32,
+        rgba32f,
+    ))
 }
 
 /// Load any supported custom environment map (`.exr`, `.hdr`/`.pic`, `.png`, `.jpg`/`.jpeg`)
@@ -1237,7 +1429,13 @@ mod tests {
         out
     }
 
-    fn build_synthetic_exr(w: usize, h: usize, pixels: &[Vec3], compression: u8, use_half: bool) -> Vec<u8> {
+    fn build_synthetic_exr(
+        w: usize,
+        h: usize,
+        pixels: &[Vec3],
+        compression: u8,
+        use_half: bool,
+    ) -> Vec<u8> {
         let mut buf = Vec::new();
         buf.extend_from_slice(b"\x76\x2f\x31\x01");
         buf.extend_from_slice(&2u32.to_le_bytes());
@@ -1284,9 +1482,14 @@ mod tests {
             let mut raw = Vec::new();
             for r in 0..n_rows {
                 let row = &pixels[(y0 + r) * w..(y0 + r + 1) * w];
-                for ch in [2usize, 1, 0] { // B, G, R
+                for ch in [2usize, 1, 0] {
+                    // B, G, R
                     for c in row {
-                        let v = match ch { 0 => c.x, 1 => c.y, _ => c.z };
+                        let v = match ch {
+                            0 => c.x,
+                            1 => c.y,
+                            _ => c.z,
+                        };
                         if use_half {
                             raw.extend_from_slice(&f32_to_f16_test(v).to_le_bytes());
                         } else {
@@ -1300,7 +1503,11 @@ mod tests {
                 1 => {
                     let pred = exr_interleave_and_predict(&raw);
                     let enc = exr_rle_encode_test(&pred);
-                    if enc.len() < raw.len() { enc } else { raw }
+                    if enc.len() < raw.len() {
+                        enc
+                    } else {
+                        raw
+                    }
                 }
                 2 | 3 => {
                     let pred = exr_interleave_and_predict(&raw);
@@ -1346,7 +1553,11 @@ mod tests {
             assert_eq!((tex.width as usize, tex.height as usize), (w, h));
             let tol = if use_half { 0.02 } else { 1e-5 };
             for i in [0, 4 * w + 10, 18 * w + 25, w * h - 1] {
-                let got = Vec3::new(tex.rgba32f[i * 4], tex.rgba32f[i * 4 + 1], tex.rgba32f[i * 4 + 2]);
+                let got = Vec3::new(
+                    tex.rgba32f[i * 4],
+                    tex.rgba32f[i * 4 + 1],
+                    tex.rgba32f[i * 4 + 2],
+                );
                 let exp = pixels[i];
                 assert!(
                     (got - exp).len() <= tol,
@@ -1374,7 +1585,11 @@ mod tests {
         let tex = load_env_image("sky.png", &png).expect("decode PNG env");
         assert_eq!((tex.width, tex.height), (w, h));
         // Dark pixel (32/255 sRGB) must decode to linear ~0.014, NOT raw 0.125
-        assert!(tex.rgba32f[0] < 0.03, "expected linear sRGB decode, got {}", tex.rgba32f[0]);
+        assert!(
+            tex.rgba32f[0] < 0.03,
+            "expected linear sRGB decode, got {}",
+            tex.rgba32f[0]
+        );
 
         let cfg_sharp = EnvConfig {
             preset: EnvPreset::Hdri(tex.clone()),

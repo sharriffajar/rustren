@@ -50,7 +50,9 @@ pub fn report(label: &str) {
         return;
     }
     let frames = t.frames.max(1) as f64;
-    let parallel = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
+    let parallel = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(0);
     let release = !cfg!(debug_assertions);
     eprintln!(
         "[scene3d-profile] {label} frames={} release={} parallel={} avg_ms: bvh_or_load={:.2} ibl_setup={:.2} render_pixels={:.2} alpha_composite={:.2} encode={:.2}",

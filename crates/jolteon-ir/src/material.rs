@@ -141,17 +141,40 @@ pub const PATH_SPECTRAL_BANDS: [(f32, Vec3); 12] = [
 
 impl OpenPbrParams {
     pub fn recompute_flags(&mut self) {
-        let mut f = self.flags & (LOBE_THIN_WALLED | LOBE_UNLIT | LOBE_ALPHA_MASK | LOBE_ALPHA_BLEND | LOBE_DOUBLE_SIDED | LOBE_GLOSSY_TINT | LOBE_ASHIKHMIN_VELVET | LOBE_MIXED_GLOSSY);
-        if self.base_metalness > 1e-4 { f |= LOBE_METAL; }
-        if self.transmission_weight > 1e-4 || self.diffuse_transmission_weight > 1e-4 { f |= LOBE_TRANSMISSION; }
-        if self.coat_weight > 1e-4 { f |= LOBE_COAT; }
-        if self.fuzz_weight > 1e-4 { f |= LOBE_FUZZ; }
-        if self.thin_film_weight > 1e-4 { f |= LOBE_THIN_FILM; }
-        if self.sss_weight > 1e-4 { f |= LOBE_SSS; }
-        if self.emission_luminance > 1e-5 && Vec3::from_array(self.emission_color).max_elem() > 1e-5 {
+        let mut f = self.flags
+            & (LOBE_THIN_WALLED
+                | LOBE_UNLIT
+                | LOBE_ALPHA_MASK
+                | LOBE_ALPHA_BLEND
+                | LOBE_DOUBLE_SIDED
+                | LOBE_GLOSSY_TINT
+                | LOBE_ASHIKHMIN_VELVET
+                | LOBE_MIXED_GLOSSY);
+        if self.base_metalness > 1e-4 {
+            f |= LOBE_METAL;
+        }
+        if self.transmission_weight > 1e-4 || self.diffuse_transmission_weight > 1e-4 {
+            f |= LOBE_TRANSMISSION;
+        }
+        if self.coat_weight > 1e-4 {
+            f |= LOBE_COAT;
+        }
+        if self.fuzz_weight > 1e-4 {
+            f |= LOBE_FUZZ;
+        }
+        if self.thin_film_weight > 1e-4 {
+            f |= LOBE_THIN_FILM;
+        }
+        if self.sss_weight > 1e-4 {
+            f |= LOBE_SSS;
+        }
+        if self.emission_luminance > 1e-5 && Vec3::from_array(self.emission_color).max_elem() > 1e-5
+        {
             f |= LOBE_EMISSION;
         }
-        if self.specular_anisotropy.abs() > 1e-3 { f |= LOBE_ANISO; }
+        if self.specular_anisotropy.abs() > 1e-3 {
+            f |= LOBE_ANISO;
+        }
         self.flags = f;
     }
 }
@@ -197,7 +220,11 @@ pub struct UvTransform {
 
 impl Default for UvTransform {
     fn default() -> Self {
-        Self { offset: [0.0, 0.0], scale: [1.0, 1.0], rotation: 0.0 }
+        Self {
+            offset: [0.0, 0.0],
+            scale: [1.0, 1.0],
+            rotation: 0.0,
+        }
     }
 }
 
@@ -208,7 +235,10 @@ impl UvTransform {
         let v = uv[1] * self.scale[1];
         if self.rotation.abs() > 1e-6 {
             let (s, c) = self.rotation.sin_cos();
-            [u * c - v * s + self.offset[0], u * s + v * c + self.offset[1]]
+            [
+                u * c - v * s + self.offset[0],
+                u * s + v * c + self.offset[1],
+            ]
         } else {
             [u + self.offset[0], v + self.offset[1]]
         }
@@ -538,8 +568,7 @@ pub fn eval_foil_crinkle_grad(pos: Vec3, amplitude_m: f32) -> Vec3 {
     let s1 = 440.0f32;
     let s2 = 1020.0f32;
     let (_h1, g1) = perlin3_grad_c2(pos * s1, 0xD6E8_FEB8);
-    let (_h2, g2) =
-        perlin3_grad_c2(rot_oct1(pos * s2) + Vec3::new(5.4, -9.2, 3.7), 0xA076_1D64);
+    let (_h2, g2) = perlin3_grad_c2(rot_oct1(pos * s2) + Vec3::new(5.4, -9.2, 3.7), 0xA076_1D64);
     (g1 * (0.72 * s1) + rot_oct1_t(g2) * (0.28 * s2)) * (amplitude_m * 2.2)
 }
 
@@ -814,8 +843,10 @@ impl SurfaceDetail {
                 let f1 = s * 1.08;
                 let f2 = s * 2.10;
                 let (v0, g0) = perlin3_grad_c2(pos * f0, 0x1B87_3593);
-                let (v1, g1) =
-                    perlin3_grad_c2(rot_oct1(pos * f1) + Vec3::new(19.3, -11.7, 7.9), 0xCC9E_2D51);
+                let (v1, g1) = perlin3_grad_c2(
+                    rot_oct1(pos * f1) + Vec3::new(19.3, -11.7, 7.9),
+                    0xCC9E_2D51,
+                );
                 let (v2, g2) = perlin3_grad_c2(
                     rot_oct2(pos * f2) + Vec3::new(-7.4, 13.1, -5.2),
                     0x517C_C1B7,

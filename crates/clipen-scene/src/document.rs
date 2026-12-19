@@ -402,9 +402,10 @@ impl Document {
             summary.slivers += a.sliver_count;
             if !s.fill.is_none() && a.open_count > 0 {
                 summary.open_fills += a.open_count;
-                summary
-                    .warnings
-                    .push(format!("OPEN_FILL({}): {} open contour(s)", s.name, a.open_count));
+                summary.warnings.push(format!(
+                    "OPEN_FILL({}): {} open contour(s)",
+                    s.name, a.open_count
+                ));
             }
             if a.self_intersections > 0 {
                 summary.warnings.push(format!(
@@ -413,9 +414,10 @@ impl Document {
                 ));
             }
             if a.sliver_count > 0 {
-                summary
-                    .warnings
-                    .push(format!("SLIVER({}): {} degenerate loop(s)", s.name, a.sliver_count));
+                summary.warnings.push(format!(
+                    "SLIVER({}): {} degenerate loop(s)",
+                    s.name, a.sliver_count
+                ));
             }
             if a.out_of_bounds {
                 summary.out_of_bounds += 1;

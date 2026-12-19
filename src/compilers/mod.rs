@@ -23,7 +23,10 @@ pub fn substitute_variables(template: &str, vars: &HashMap<String, String>) -> S
         };
         let expr = after_open[..end].trim();
         if let Some((key, default_val)) = expr.split_once('|') {
-            let val = vars.get(key.trim()).map(String::as_str).unwrap_or(default_val.trim());
+            let val = vars
+                .get(key.trim())
+                .map(String::as_str)
+                .unwrap_or(default_val.trim());
             result.push_str(val);
         } else if let Some(val) = vars.get(expr) {
             result.push_str(val);
@@ -71,13 +74,17 @@ Supported: .json"
 mod tests {
     use super::*;
 
-
     #[test]
     fn test_detect_returns_json_compiler() {
-        assert_eq!(detect(Path::new("examples/showreel.json")).unwrap().format_name(), "json");
+        assert_eq!(
+            detect(Path::new("examples/showreel.json"))
+                .unwrap()
+                .format_name(),
+            "json"
+        );
     }
 
-        #[test]
+    #[test]
     fn test_detect_rejects_unknown_extension() {
         assert!(detect(Path::new("scene.unknown")).is_err());
     }
@@ -86,5 +93,4 @@ mod tests {
     fn test_detect_rejects_no_extension() {
         assert!(detect(Path::new("scene")).is_err());
     }
-
 }

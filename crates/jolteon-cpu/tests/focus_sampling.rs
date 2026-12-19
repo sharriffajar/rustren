@@ -8,7 +8,10 @@ use jolteon_cpu::env::BakedEnv;
 use jolteon_cpu::loaders::load_scene_bytes;
 use jolteon_cpu::path_cycles::{build_focus_mask, render_path_cycles};
 use jolteon_cpu::postfx::{denoise_atrous, RenderBuffers};
-use jolteon_ir::{kelvin_to_rgb, DenoiseMode, EnvPreset, FocusSpec, Light, RenderConfig, RenderEngineKind, Scene, Vec3};
+use jolteon_ir::{
+    kelvin_to_rgb, DenoiseMode, EnvPreset, FocusSpec, Light, RenderConfig, RenderEngineKind, Scene,
+    Vec3,
+};
 
 const GLB: &[u8] = include_bytes!("fixtures/sculta_provenance.glb");
 
@@ -36,7 +39,11 @@ fn lit_scene() -> Scene {
 }
 
 fn object<'a>(scene: &'a Scene, name: &str) -> &'a jolteon_ir::SceneObject {
-    scene.objects.iter().find(|o| o.name == name).expect("object exists")
+    scene
+        .objects
+        .iter()
+        .find(|o| o.name == name)
+        .expect("object exists")
 }
 
 fn render(scene: &Scene, spp: u32) -> RenderBuffers {
@@ -64,11 +71,22 @@ fn loader_reads_one_record_per_triangle() {
     for name in ["base", "pin"] {
         let mesh = &scene.meshes[object(&scene, name).mesh_idx];
         assert!(!mesh.provenance.is_empty(), "{name} has records");
-        assert_eq!(mesh.tri_provenance.len(), mesh.indices.len(), "{name}: one id per triangle");
-        assert!(mesh.tri_provenance.iter().all(|&r| (r as usize) < mesh.provenance.len()));
+        assert_eq!(
+            mesh.tri_provenance.len(),
+            mesh.indices.len(),
+            "{name}: one id per triangle"
+        );
+        assert!(mesh
+            .tri_provenance
+            .iter()
+            .all(|&r| (r as usize) < mesh.provenance.len()));
     }
     let pin = &scene.meshes[object(&scene, "pin").mesh_idx];
-    let tops = pin.provenance.iter().filter(|r| r.tags.iter().any(|t| t == "top")).count();
+    let tops = pin
+        .provenance
+        .iter()
+        .filter(|r| r.tags.iter().any(|t| t == "top"))
+        .count();
     assert_eq!(tops, 1, "the cylinder has one top cap face");
 }
 
@@ -76,36 +94,76 @@ fn loader_reads_one_record_per_triangle() {
 fn focus_filters_combine_parts_tags_and_lineage() {
     let scene = load();
     let bvh = SceneBvh::build(&scene, false, 0);
-    let count = |spec: FocusSpec| build_focus_mask(&scene, &bvh, &spec).iter().filter(|&&m| m).count();
+    let count = |spec: FocusSpec| {
+        build_focus_mask(&scene, &bvh, &spec)
+            .iter()
+            .filter(|&&m| m)
+            .count()
+    };
     let pin = &scene.meshes[object(&scene, "pin").mesh_idx];
     let base = &scene.meshes[object(&scene, "base").mesh_idx];
     let tagged = |m: &jolteon_ir::Mesh, tag: &str| {
-        m.tri_provenance.iter().filter(|&&r| m.provenance[r as usize].tags.iter().any(|t| t == tag)).count()
+        m.tri_provenance
+            .iter()
+            .filter(|&&r| m.provenance[r as usize].tags.iter().any(|t| t == tag))
+            .count()
     };
 
-    assert_eq!(count(FocusSpec { parts: vec!["pin".into()], ..Default::default() }), pin.indices.len());
     assert_eq!(
-        count(FocusSpec { parts: vec!["pin".into()], tags: vec!["top".into()], ..Default::default() }),
+        count(FocusSpec {
+            parts: vec!["pin".into()],
+            ..Default::default()
+        }),
+        pin.indices.len()
+    );
+    assert_eq!(
+        count(FocusSpec {
+            parts: vec!["pin".into()],
+            tags: vec!["top".into()],
+            ..Default::default()
+        }),
         tagged(pin, "top")
     );
     assert_eq!(
-        count(FocusSpec { tags: vec!["top".into()], ..Default::default() }),
+        count(FocusSpec {
+            tags: vec!["top".into()],
+            ..Default::default()
+        }),
         tagged(pin, "top") + tagged(base, "top"),
         "tags without parts select across parts"
     );
-    let top_lineage = pin.provenance.iter().find(|r| r.tags.iter().any(|t| t == "top")).expect("top").lineage;
+    let top_lineage = pin
+        .provenance
+        .iter()
+        .find(|r| r.tags.iter().any(|t| t == "top"))
+        .expect("top")
+        .lineage;
     assert_eq!(
-        count(FocusSpec { parts: vec!["pin".into()], lineages: vec![top_lineage], ..Default::default() }),
+        count(FocusSpec {
+            parts: vec!["pin".into()],
+            lineages: vec![top_lineage],
+            ..Default::default()
+        }),
         tagged(pin, "top")
     );
-    assert_eq!(count(FocusSpec { parts: vec!["missing".into()], ..Default::default() }), 0);
+    assert_eq!(
+        count(FocusSpec {
+            parts: vec!["missing".into()],
+            ..Default::default()
+        }),
+        0
+    );
 }
 
 /// Sobol scrambling depends on the total `spp`, so the context pixels are the first `context_spp`
 /// samples of the `spp` sequence. A focus that selects nothing renders exactly those.
 fn context_only(scene: &Scene, spp: u32) -> RenderBuffers {
     let mut s = scene.clone();
-    s.focus = Some(FocusSpec { parts: vec!["missing".into()], context_spp: 4, ..Default::default() });
+    s.focus = Some(FocusSpec {
+        parts: vec!["missing".into()],
+        context_spp: 4,
+        ..Default::default()
+    });
     render(&s, spp)
 }
 
@@ -116,7 +174,12 @@ fn focused_render_matches_uniform_renders_bit_for_bit() {
     let context = context_only(&scene, 16);
     assert!(full.focus.is_none());
 
-    scene.focus = Some(FocusSpec { parts: vec!["pin".into()], context_spp: 4, dilate: 1, ..Default::default() });
+    scene.focus = Some(FocusSpec {
+        parts: vec!["pin".into()],
+        context_spp: 4,
+        dilate: 1,
+        ..Default::default()
+    });
     let focused = render(&scene, 16);
     let report = focused.focus.expect("focused render reports its budget");
     assert!(report.focus_pixels > 0 && report.focus_pixels < report.total_pixels);
@@ -128,9 +191,15 @@ fn focused_render_matches_uniform_renders_bit_for_bit() {
         let got = bits(focused.beauty[i]);
         let is_full = got == bits(full.beauty[i]);
         let is_context = got == bits(context.beauty[i]);
-        assert!(is_full || is_context, "pixel {i} matches neither uniform render");
+        assert!(
+            is_full || is_context,
+            "pixel {i} matches neither uniform render"
+        );
         if focused.obj_id[i] == pin_id {
-            assert!(is_full, "pixel {i} shows the pin but did not get the full budget");
+            assert!(
+                is_full,
+                "pixel {i} shows the pin but did not get the full budget"
+            );
         }
         if is_full && !is_context {
             from_full += 1;
@@ -139,7 +208,14 @@ fn focused_render_matches_uniform_renders_bit_for_bit() {
     assert!(from_full > 0 && from_full <= report.focus_pixels as usize);
     // The surface AOVs come from sample 0, which both renders share.
     assert_eq!(focused.obj_id, full.obj_id);
-    assert_eq!(focused.depth.iter().map(|d| d.to_bits()).collect::<Vec<_>>(), full.depth.iter().map(|d| d.to_bits()).collect::<Vec<_>>());
+    assert_eq!(
+        focused
+            .depth
+            .iter()
+            .map(|d| d.to_bits())
+            .collect::<Vec<_>>(),
+        full.depth.iter().map(|d| d.to_bits()).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -147,7 +223,14 @@ fn focus_that_selects_nothing_takes_only_the_context_budget() {
     let scene = lit_scene();
     let focused = context_only(&scene, 16);
     let report = focused.focus.expect("report");
-    assert_eq!((report.focus_tris, report.touched_pixels, report.focus_pixels), (0, 0, 0));
+    assert_eq!(
+        (
+            report.focus_tris,
+            report.touched_pixels,
+            report.focus_pixels
+        ),
+        (0, 0, 0)
+    );
     assert_eq!(report.samples, report.total_pixels as u64 * 4);
     assert_eq!(report.uniform_samples, report.total_pixels as u64 * 16);
 }
@@ -156,16 +239,28 @@ fn focus_that_selects_nothing_takes_only_the_context_budget() {
 fn context_budget_at_or_above_spp_is_a_plain_render() {
     let mut scene = lit_scene();
     let plain = render(&scene, 8);
-    scene.focus = Some(FocusSpec { parts: vec!["pin".into()], context_spp: 8, ..Default::default() });
+    scene.focus = Some(FocusSpec {
+        parts: vec!["pin".into()],
+        context_spp: 8,
+        ..Default::default()
+    });
     let same = render(&scene, 8);
     assert!(same.focus.is_none());
-    assert!(same.beauty.iter().zip(&plain.beauty).all(|(a, b)| bits(*a) == bits(*b)));
+    assert!(same
+        .beauty
+        .iter()
+        .zip(&plain.beauty)
+        .all(|(a, b)| bits(*a) == bits(*b)));
 }
 
 #[test]
 fn denoiser_keeps_context_noise_out_of_focus_pixels() {
     let mut scene = lit_scene();
-    scene.focus = Some(FocusSpec { parts: vec!["pin".into()], context_spp: 4, ..Default::default() });
+    scene.focus = Some(FocusSpec {
+        parts: vec!["pin".into()],
+        context_spp: 4,
+        ..Default::default()
+    });
     let focused = render(&scene, 16);
     assert_eq!(focused.focus_mask.len(), focused.beauty.len());
 
@@ -183,9 +278,16 @@ fn denoiser_keeps_context_noise_out_of_focus_pixels() {
     for (i, &m) in focused.focus_mask.iter().enumerate() {
         if m != 0 {
             focus_px += 1;
-            assert_eq!(bits(clean.beauty[i]), bits(corrupted.beauty[i]), "context noise reached focus pixel {i}");
+            assert_eq!(
+                bits(clean.beauty[i]),
+                bits(corrupted.beauty[i]),
+                "context noise reached focus pixel {i}"
+            );
         }
     }
     assert!(focus_px > 0);
-    assert_eq!(clean.focus_mask, focused.focus_mask, "the mask survives denoising");
+    assert_eq!(
+        clean.focus_mask, focused.focus_mask,
+        "the mask survives denoising"
+    );
 }

@@ -1,7 +1,10 @@
 use anyhow::Result;
 use axum::{
     Router,
-    extract::{State, ws::{Message, WebSocket, WebSocketUpgrade}},
+    extract::{
+        State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
     http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse},
     routing::get,
@@ -79,7 +82,9 @@ pub async fn run_studio(
 
 fn open_browser(url: &str) {
     #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(target_os = "linux")]
@@ -206,7 +211,11 @@ async fn handle_studio_ws(mut socket: WebSocket, cache_dir: PathBuf, input_path:
                 if let Some(drot) = req.drot {
                     *layer_rots.entry(idx).or_insert(0.0) += drot;
                 }
-                send_json(&mut socket, json!({ "type": "layer_transformed", "layer_index": idx })).await;
+                send_json(
+                    &mut socket,
+                    json!({ "type": "layer_transformed", "layer_index": idx }),
+                )
+                .await;
                 continue;
             }
             Some("move_layer") => {
@@ -214,7 +223,11 @@ async fn handle_studio_ws(mut socket: WebSocket, cache_dir: PathBuf, input_path:
                 let entry = layer_offsets.entry(idx).or_insert((0.0, 0.0));
                 entry.0 += req.dx.unwrap_or(0.0);
                 entry.1 += req.dy.unwrap_or(0.0);
-                send_json(&mut socket, json!({ "type": "layer_moved", "layer_index": idx })).await;
+                send_json(
+                    &mut socket,
+                    json!({ "type": "layer_moved", "layer_index": idx }),
+                )
+                .await;
                 continue;
             }
             Some("load_file") => {
@@ -225,13 +238,20 @@ async fn handle_studio_ws(mut socket: WebSocket, cache_dir: PathBuf, input_path:
                             dropped_file = Some((fname, fcontent));
                             send_json(&mut socket, json!({ "type": "init", "scene": scene_val, "path": path_str, "variables": vars })).await;
                         }
-                        Err(e) => send_err(&mut socket, format!("Failed to parse dropped file: {e:#}")).await,
+                        Err(e) => {
+                            send_err(&mut socket, format!("Failed to parse dropped file: {e:#}"))
+                                .await
+                        }
                     }
                 }
                 continue;
             }
             Some("export_mp4") => {
-                match load_current_scene(dropped_file.as_ref(), input_path.as_deref(), req.variables.as_ref()) {
+                match load_current_scene(
+                    dropped_file.as_ref(),
+                    input_path.as_deref(),
+                    req.variables.as_ref(),
+                ) {
                     Ok((scene, _, _, _)) => {
                         let out_path = PathBuf::from("rustren_studio_export.mp4");
                         let (cache_clone, out_clone) = (cache_dir.clone(), out_path.clone());
@@ -264,16 +284,27 @@ async fn handle_studio_ws(mut socket: WebSocket, cache_dir: PathBuf, input_path:
                 lint::validate_no_unknown_fields(s_str)?;
                 serde_json::from_str::<Scene>(s_str)?
             } else {
-                load_current_scene(dropped_file.as_ref(), input_path.as_deref(), req.variables.as_ref())?.0
+                load_current_scene(
+                    dropped_file.as_ref(),
+                    input_path.as_deref(),
+                    req.variables.as_ref(),
+                )?
+                .0
             };
             for (&idx, &(ox, oy)) in &layer_offsets {
-                if let Some(layer) = scene.layers.get_mut(idx) { layer.translate(ox, oy); }
+                if let Some(layer) = scene.layers.get_mut(idx) {
+                    layer.translate(ox, oy);
+                }
             }
             for (&idx, &smul) in &layer_scales {
-                if let Some(layer) = scene.layers.get_mut(idx) { layer.scale_by(smul); }
+                if let Some(layer) = scene.layers.get_mut(idx) {
+                    layer.scale_by(smul);
+                }
             }
             for (&idx, &drot) in &layer_rots {
-                if let Some(layer) = scene.layers.get_mut(idx) { layer.rotate_by(drot); }
+                if let Some(layer) = scene.layers.get_mut(idx) {
+                    layer.rotate_by(drot);
+                }
             }
             capabilities::validate_scene_capabilities(&scene)?;
             let assets = AssetStore::load_for_scene(&scene, &cache_dir)?;
@@ -288,7 +319,11 @@ async fn handle_studio_ws(mut socket: WebSocket, cache_dir: PathBuf, input_path:
             Ok((png_bytes, width, height)) => {
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
                 let _ = socket.send(Message::Binary(png_bytes)).await;
-                send_json(&mut socket, json!({ "type": "stats", "width": width, "height": height, "ms": ms })).await;
+                send_json(
+                    &mut socket,
+                    json!({ "type": "stats", "width": width, "height": height, "ms": ms }),
+                )
+                .await;
             }
             Err(e) => send_err(&mut socket, format!("{e:#}")).await,
         }

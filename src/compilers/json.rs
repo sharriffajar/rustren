@@ -57,7 +57,13 @@ pub fn parse_json_scene_with_base(
         let loc = json_value_position(content, &path)
             .map(|(line, col)| format!(" (line {line}, column {col})"))
             .unwrap_or_default();
-        anyhow::anyhow!("JSON schema error in {:?} at `{}`{}: {}", source_path, path, loc, e)
+        anyhow::anyhow!(
+            "JSON schema error in {:?} at `{}`{}: {}",
+            source_path,
+            path,
+            loc,
+            e
+        )
     })
 }
 
@@ -94,7 +100,12 @@ fn json_value_position(content: &str, path: &str) -> Option<(usize, usize)> {
         None
     }
 
-    fn walk(b: &[u8], i: &mut usize, path: &mut String, out: &mut Vec<(String, usize)>) -> Option<()> {
+    fn walk(
+        b: &[u8],
+        i: &mut usize,
+        path: &mut String,
+        out: &mut Vec<(String, usize)>,
+    ) -> Option<()> {
         skip_ws(b, i);
         out.push((path.clone(), *i));
         match *b.get(*i)? {
@@ -103,14 +114,21 @@ fn json_value_position(content: &str, path: &str) -> Option<(usize, usize)> {
                 loop {
                     skip_ws(b, i);
                     match *b.get(*i)? {
-                        b'}' => { *i += 1; return Some(()); }
-                        b',' => { *i += 1; }
+                        b'}' => {
+                            *i += 1;
+                            return Some(());
+                        }
+                        b',' => {
+                            *i += 1;
+                        }
                         b'"' => {
                             let key = scan_string(b, i)?;
                             skip_ws(b, i);
                             *i += 1; // ':'
                             let saved = path.len();
-                            if !path.is_empty() { path.push('.'); }
+                            if !path.is_empty() {
+                                path.push('.');
+                            }
                             path.push_str(&key);
                             walk(b, i, path, out)?;
                             path.truncate(saved);
@@ -125,8 +143,13 @@ fn json_value_position(content: &str, path: &str) -> Option<(usize, usize)> {
                 loop {
                     skip_ws(b, i);
                     match *b.get(*i)? {
-                        b']' => { *i += 1; return Some(()); }
-                        b',' => { *i += 1; }
+                        b']' => {
+                            *i += 1;
+                            return Some(());
+                        }
+                        b',' => {
+                            *i += 1;
+                        }
                         _ => {
                             let saved = path.len();
                             path.push_str(&format!("[{idx}]"));
@@ -137,7 +160,10 @@ fn json_value_position(content: &str, path: &str) -> Option<(usize, usize)> {
                     }
                 }
             }
-            b'"' => { scan_string(b, i)?; Some(()) }
+            b'"' => {
+                scan_string(b, i)?;
+                Some(())
+            }
             _ => {
                 while let Some(&c) = b.get(*i) {
                     if matches!(c, b',' | b'}' | b']') || c.is_ascii_whitespace() {
@@ -169,12 +195,13 @@ fn expand_json_layers(
     let mut out = Vec::with_capacity(layers.len());
     for item in layers {
         if item.get("type").and_then(|t| t.as_str()) == Some("include") {
-            let src = item
-                .get("src")
-                .and_then(|s| s.as_str())
-                .ok_or_else(|| anyhow::anyhow!("JSON layer 'include' wajib memiliki field 'src'"))?;
+            let src = item.get("src").and_then(|s| s.as_str()).ok_or_else(|| {
+                anyhow::anyhow!("JSON layer 'include' wajib memiliki field 'src'")
+            })?;
             if depth >= MAX_INCLUDE_DEPTH {
-                anyhow::bail!("Max include depth ({MAX_INCLUDE_DEPTH}) exceeded while including '{src}'");
+                anyhow::bail!(
+                    "Max include depth ({MAX_INCLUDE_DEPTH}) exceeded while including '{src}'"
+                );
             }
 
             let rel = Path::new(src);
@@ -188,11 +215,16 @@ fn expand_json_layers(
                     )
                 })
             {
-                anyhow::bail!("JSON: include src \"{src}\" must be a relative path within the scene directory");
+                anyhow::bail!(
+                    "JSON: include src \"{src}\" must be a relative path within the scene directory"
+                );
             }
-            let inc_path = base_dir.map(|d| d.join(rel)).unwrap_or_else(|| rel.to_path_buf());
-            let inc_raw = std::fs::read_to_string(&inc_path)
-                .with_context(|| format!("Failed to read included JSON file '{src}' ({inc_path:?})"))?;
+            let inc_path = base_dir
+                .map(|d| d.join(rel))
+                .unwrap_or_else(|| rel.to_path_buf());
+            let inc_raw = std::fs::read_to_string(&inc_path).with_context(|| {
+                format!("Failed to read included JSON file '{src}' ({inc_path:?})")
+            })?;
 
             let mut child_vars = parent_vars.clone();
             if let Some(vars_obj) = item
@@ -229,7 +261,12 @@ fn expand_json_layers(
                     )
                 })?;
 
-            out.extend(expand_json_layers(raw_inc_layers, inc_path.parent(), depth + 1, &child_vars)?);
+            out.extend(expand_json_layers(
+                raw_inc_layers,
+                inc_path.parent(),
+                depth + 1,
+                &child_vars,
+            )?);
             continue;
         }
 

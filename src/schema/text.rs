@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{def_fns, default_black, default_one, Easing};
+use super::{Easing, def_fns, default_black, default_one};
 
 def_fns! {
     fn default_outline_width() -> f32 = 2.0;
@@ -189,7 +189,10 @@ impl<'de> serde::Deserialize<'de> for FontWeightSpec {
         impl<'de> serde::de::Visitor<'de> for Visitor {
             type Value = FontWeightSpec;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                write!(f, "a font weight name (thin..black) or numeric weight (100..900)")
+                write!(
+                    f,
+                    "a font weight name (thin..black) or numeric weight (100..900)"
+                )
             }
             fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
                 FontWeightSpec::from_str_loose(v)

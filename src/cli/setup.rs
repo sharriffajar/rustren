@@ -93,7 +93,12 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
     let skills_root = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .ok()
-        .map(|h| PathBuf::from(h).join(".claude").join("skills").join("rustren"));
+        .map(|h| {
+            PathBuf::from(h)
+                .join(".claude")
+                .join("skills")
+                .join("rustren")
+        });
     let skill_installed = skills_root
         .as_ref()
         .is_some_and(|p| p.join("SKILL.md").is_file());
@@ -128,7 +133,10 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
         checks.push(DoctorCheck {
             name: "update",
             status: "ok",
-            detail: format!("v{} (run `rustren update --check` to query latest release)", env!("CARGO_PKG_VERSION")),
+            detail: format!(
+                "v{} (run `rustren update --check` to query latest release)",
+                env!("CARGO_PKG_VERSION")
+            ),
             fix: None,
         });
     }
@@ -251,7 +259,14 @@ pub(crate) fn cmd_init(dir: PathBuf, template: InitTemplate, force: bool) -> Res
     println!("Initialized rustren project in {}", dir.display());
     println!("Next steps:");
     println!("  rustren validate {}", entry.display());
-    println!("  rustren render {} -o {}/out.mp4", entry.display(), dir.display());
-    println!("  rustren mcp {}   # connect Claude Code / OpenCode / Antigravity", entry.display());
+    println!(
+        "  rustren render {} -o {}/out.mp4",
+        entry.display(),
+        dir.display()
+    );
+    println!(
+        "  rustren mcp {}   # connect Claude Code / OpenCode / Antigravity",
+        entry.display()
+    );
     Ok(())
 }

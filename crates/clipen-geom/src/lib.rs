@@ -11,9 +11,7 @@ pub mod primitives;
 pub mod vec2;
 
 pub use curve::{CubicBez, LineSeg, NurbsCurve, QuadBez, RationalQuad};
-pub use intersect::{
-    curve_intersections, min_clearance, path_intersections, CurveHit, PathHit,
-};
+pub use intersect::{curve_intersections, min_clearance, path_intersections, CurveHit, PathHit};
 pub use path::{Path2D, PrimitiveHint, Segment, Subpath};
 pub use primitives::{
     arc_3pt, arc_center, arc_continue, circle, circle_3pt, circle_tan_two, conic, curve_cp,

@@ -70,10 +70,7 @@ pub fn cache_key(script: &str, opts: &Vector2dOptions) -> [u8; 32] {
     h.finalize().into()
 }
 
-pub fn render_cached(
-    script: &str,
-    opts: &Vector2dOptions,
-) -> Result<Arc<Vector2dFrame>, String> {
+pub fn render_cached(script: &str, opts: &Vector2dOptions) -> Result<Arc<Vector2dFrame>, String> {
     let key = cache_key(script, opts);
     {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -110,7 +107,9 @@ mod tests {
 
     #[test]
     fn static_script_cache_hits_for_identical_content() {
-        let _guard = VECTOR2D_CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = VECTOR2D_CACHE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         clear_cache();
         let script = r##"artboard(w=64, h=64, bg="#000000"); dot = circle(12, at=(32, 32)) | fill("#22ccff");"##;
         let mut o = Vector2dOptions {

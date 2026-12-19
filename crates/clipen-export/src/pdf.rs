@@ -20,7 +20,8 @@ pub struct PdfOptions {
 pub fn export_pdf(doc: &Document, opts: PdfOptions) -> Vec<u8> {
     let artboards = doc.all_artboards();
     let mut shadings = ShadingTable::default();
-    let mut page_streams: Vec<(f64, f64, f64, f64, f64, String)> = Vec::with_capacity(artboards.len());
+    let mut page_streams: Vec<(f64, f64, f64, f64, f64, String)> =
+        Vec::with_capacity(artboards.len());
 
     for ab in &artboards {
         let (media_w, media_h, bleed_pt, w_pt, h_pt, stream) =
@@ -56,7 +57,8 @@ pub fn export_pdf(doc: &Document, opts: PdfOptions) -> Vec<u8> {
         n_pages
     ));
 
-    for (p, (media_w, media_h, bleed_pt, w_pt, h_pt, stream)) in page_streams.into_iter().enumerate()
+    for (p, (media_w, media_h, bleed_pt, w_pt, h_pt, stream)) in
+        page_streams.into_iter().enumerate()
     {
         let page_id = 3 + 2 * p;
         let cont_id = 4 + 2 * p;
@@ -197,18 +199,28 @@ fn build_pdf_page_stream(
                     continue;
                 }
                 if let (Some(p0), Some(seg0)) = (sp.start(), sp.segments.first()) {
-                    if let Some(ah) =
-                        build_arrowhead(p0, -seg0.tangent(0.0), st.arrow_start, sw, st.arrow_scale, false)
-                    {
+                    if let Some(ah) = build_arrowhead(
+                        p0,
+                        -seg0.tangent(0.0),
+                        st.arrow_start,
+                        sw,
+                        st.arrow_scale,
+                        false,
+                    ) {
                         let _ = writeln!(stream, "q {:.4} {:.4} {:.4} rg", c.r, c.g, c.b);
                         emit_pdf_path(&ah, &mut stream);
                         stream.push_str("f Q\n");
                     }
                 }
                 if let (Some(p1), Some(seg1)) = (sp.end(), sp.segments.last()) {
-                    if let Some(ah) =
-                        build_arrowhead(p1, seg1.tangent(1.0), st.arrow_end, sw, st.arrow_scale, false)
-                    {
+                    if let Some(ah) = build_arrowhead(
+                        p1,
+                        seg1.tangent(1.0),
+                        st.arrow_end,
+                        sw,
+                        st.arrow_scale,
+                        false,
+                    ) {
                         let _ = writeln!(stream, "q {:.4} {:.4} {:.4} rg", c.r, c.g, c.b);
                         emit_pdf_path(&ah, &mut stream);
                         stream.push_str("f Q\n");
@@ -268,7 +280,14 @@ pub(crate) fn emit_prepress_marks(bleed_pt: f64, w_pt: f64, h_pt: f64, stream: &
         let _ = writeln!(
             stream,
             "{:.3} {:.3} m {:.3} {:.3} l {:.3} {:.3} m {:.3} {:.3} l S",
-            tx - arm, ty, tx + arm, ty, tx, ty - arm, tx, ty + arm
+            tx - arm,
+            ty,
+            tx + arm,
+            ty,
+            tx,
+            ty - arm,
+            tx,
+            ty + arm
         );
     }
 

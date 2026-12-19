@@ -20,18 +20,12 @@ pub struct Example {
     pub source: &'static str,
 }
 
-pub const EXAMPLES: &[Example] = &[
-
-
-
-
-
-    Example {
-        name: "minimal-json",
-        description: "The same idea in JSON-schema form: canvas plus rect and text layers.",
-        format: "json",
-        tags: &["basics", "json"],
-        source: r##"{
+pub const EXAMPLES: &[Example] = &[Example {
+    name: "minimal-json",
+    description: "The same idea in JSON-schema form: canvas plus rect and text layers.",
+    format: "json",
+    tags: &["basics", "json"],
+    source: r##"{
   "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 3.0, "background": "#0F172A" },
   "layers": [
     { "type": "rect", "x": 0, "y": 0, "width": 1280, "height": 720, "color": "#0F172A" },
@@ -40,8 +34,7 @@ pub const EXAMPLES: &[Example] = &[
   ]
 }
 "##,
-    },
-];
+}];
 
 /// Look an example up by name.
 pub fn find(name: &str) -> Option<&'static Example> {

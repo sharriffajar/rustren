@@ -293,14 +293,34 @@ impl BlendMode {
         match self {
             Self::Normal => src,
             Self::Multiply => (sr * dr, sg * dg, sb * db),
-            Self::Screen => (1.0 - (1.0 - sr) * (1.0 - dr), 1.0 - (1.0 - sg) * (1.0 - dg), 1.0 - (1.0 - sb) * (1.0 - db)),
+            Self::Screen => (
+                1.0 - (1.0 - sr) * (1.0 - dr),
+                1.0 - (1.0 - sg) * (1.0 - dg),
+                1.0 - (1.0 - sb) * (1.0 - db),
+            ),
             Self::Darken => (sr.min(dr), sg.min(dg), sb.min(db)),
             Self::Lighten => (sr.max(dr), sg.max(dg), sb.max(db)),
             Self::Difference => ((sr - dr).abs(), (sg - dg).abs(), (sb - db).abs()),
-            Self::Exclusion => (sr + dr - 2.0 * sr * dr, sg + dg - 2.0 * sg * dg, sb + db - 2.0 * sb * db),
-            Self::Overlay => (hard_light_ch(dr, sr), hard_light_ch(dg, sg), hard_light_ch(db, sb)),
-            Self::HardLight => (hard_light_ch(sr, dr), hard_light_ch(sg, dg), hard_light_ch(sb, db)),
-            Self::SoftLight => (soft_light_ch(sr, dr), soft_light_ch(sg, dg), soft_light_ch(sb, db)),
+            Self::Exclusion => (
+                sr + dr - 2.0 * sr * dr,
+                sg + dg - 2.0 * sg * dg,
+                sb + db - 2.0 * sb * db,
+            ),
+            Self::Overlay => (
+                hard_light_ch(dr, sr),
+                hard_light_ch(dg, sg),
+                hard_light_ch(db, sb),
+            ),
+            Self::HardLight => (
+                hard_light_ch(sr, dr),
+                hard_light_ch(sg, dg),
+                hard_light_ch(sb, db),
+            ),
+            Self::SoftLight => (
+                soft_light_ch(sr, dr),
+                soft_light_ch(sg, dg),
+                soft_light_ch(sb, db),
+            ),
             Self::ColorDodge => (dodge_ch(sr, dr), dodge_ch(sg, dg), dodge_ch(sb, db)),
             Self::ColorBurn => (burn_ch(sr, dr), burn_ch(sg, dg), burn_ch(sb, db)),
             Self::Luminosity => set_lum(dst, lum(src)),
@@ -520,7 +540,12 @@ impl Paint {
                     sum_w += w;
                 }
                 if sum_w > 1e-18 {
-                    Color::from_oklab(l_acc / sum_w, a_acc / sum_w, b_acc / sum_w, alpha_acc / sum_w)
+                    Color::from_oklab(
+                        l_acc / sum_w,
+                        a_acc / sum_w,
+                        b_acc / sum_w,
+                        alpha_acc / sum_w,
+                    )
                 } else {
                     points[0].color
                 }

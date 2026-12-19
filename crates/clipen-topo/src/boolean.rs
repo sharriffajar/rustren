@@ -41,7 +41,9 @@ pub fn boolean_op(a: &Path2D, b: &Path2D, op: BooleanOp) -> Path2D {
 
     if polys_a.is_empty() {
         return match op {
-            BooleanOp::Union | BooleanOp::Xor | BooleanOp::Merge | BooleanOp::MinusBack => b.clone(),
+            BooleanOp::Union | BooleanOp::Xor | BooleanOp::Merge | BooleanOp::MinusBack => {
+                b.clone()
+            }
             BooleanOp::Diff | BooleanOp::Intersect | BooleanOp::Crop => Path2D::default(),
             BooleanOp::OutlineEdges => crate::edit::separate_path(b),
         };
@@ -81,7 +83,11 @@ pub fn boolean_op(a: &Path2D, b: &Path2D, op: BooleanOp) -> Path2D {
         .collect();
 
     // Sort faces largest-area first so any containing face precedes its strictly-nested holes
-    faces.sort_by(|x, y| signed_poly_area(y).abs().total_cmp(&signed_poly_area(x).abs()));
+    faces.sort_by(|x, y| {
+        signed_poly_area(y)
+            .abs()
+            .total_cmp(&signed_poly_area(x).abs())
+    });
 
     // Build immediate-parent containment map for disconnected nested loops (holes/islands)
     let nf = faces.len();
@@ -395,11 +401,7 @@ fn dissolve_adjacent_faces(faces: &[Vec<Vec2>]) -> Vec<Vec<Vec2>> {
 
     // Stitch boundary loops cleanly (choosing rightmost turn at pinch vertices to keep simple loops)
     let mut loops = Vec::new();
-    while let Some(start_u) = adj
-        .iter()
-        .find(|(_, vs)| !vs.is_empty())
-        .map(|(&u, _)| u)
-    {
+    while let Some(start_u) = adj.iter().find(|(_, vs)| !vs.is_empty()).map(|(&u, _)| u) {
         let mut ring = Vec::new();
         let mut curr = start_u;
         let mut prev_dir = Vec2::X;
@@ -593,6 +595,10 @@ mod tests {
         let diff = boolean_op(&a, &b, BooleanOp::Diff);
         assert_eq!(diff.subpaths.len(), 2);
         let expected = 400.0 - std::f64::consts::PI * 16.0;
-        assert!((diff.area() - expected).abs() < 0.5, "got={} exp={expected}", diff.area());
+        assert!(
+            (diff.area() - expected).abs() < 0.5,
+            "got={} exp={expected}",
+            diff.area()
+        );
     }
 }

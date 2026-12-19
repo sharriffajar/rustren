@@ -42,7 +42,11 @@ pub fn compare(a: &Value, b: &Value) -> StructuralDiff {
 }
 
 fn child(path: &str, key: &str) -> String {
-    if path.is_empty() { key.to_string() } else { format!("{path}.{key}") }
+    if path.is_empty() {
+        key.to_string()
+    } else {
+        format!("{path}.{key}")
+    }
 }
 
 const MAX_DEPTH: usize = 128;
@@ -50,7 +54,8 @@ const MAX_DEPTH: usize = 128;
 fn walk(path: &str, a: &Value, b: &Value, depth: usize, out: &mut StructuralDiff) {
     if depth > MAX_DEPTH {
         if a != b && !same_number(a, b) {
-            out.changed.push(format!("{path}: nesting deeper than {MAX_DEPTH}"));
+            out.changed
+                .push(format!("{path}: nesting deeper than {MAX_DEPTH}"));
         }
         return;
     }
@@ -74,18 +79,23 @@ fn walk(path: &str, a: &Value, b: &Value, depth: usize, out: &mut StructuralDiff
             for i in 0..common {
                 walk(&format!("{path}[{i}]"), &aa[i], &ab[i], depth + 1, out);
             }
-            out.removed.extend((common..aa.len()).map(|i| format!("{path}[{i}]")));
-            out.added.extend((common..ab.len()).map(|i| format!("{path}[{i}]")));
+            out.removed
+                .extend((common..aa.len()).map(|i| format!("{path}[{i}]")));
+            out.added
+                .extend((common..ab.len()).map(|i| format!("{path}[{i}]")));
         }
         _ if a != b && !same_number(a, b) => {
-            out.changed.push(format!("{path}: {} -> {}", short(a), short(b)));
+            out.changed
+                .push(format!("{path}: {} -> {}", short(a), short(b)));
         }
         _ => {}
     }
 }
 
 fn same_number(a: &Value, b: &Value) -> bool {
-    let (Value::Number(x), Value::Number(y)) = (a, b) else { return false };
+    let (Value::Number(x), Value::Number(y)) = (a, b) else {
+        return false;
+    };
     if x == y {
         return true;
     }
@@ -142,7 +152,10 @@ mod tests {
         let a: Value = serde_json::from_str(r#"{"n": 9007199254740993}"#).unwrap();
         let b: Value = serde_json::from_str(r#"{"n": 9007199254740992}"#).unwrap();
         let diff = compare(&a, &b);
-        assert_eq!(diff.changed, vec!["n: 9007199254740993 -> 9007199254740992"]);
+        assert_eq!(
+            diff.changed,
+            vec!["n: 9007199254740993 -> 9007199254740992"]
+        );
     }
 
     #[test]

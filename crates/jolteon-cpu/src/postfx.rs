@@ -154,11 +154,15 @@ impl RenderBuffers {
 
 /// Apply pre-denoise firefly suppression + Still-Frame Welford À-Trous wavelet denoiser.
 pub fn denoise_atrous(buf: &mut RenderBuffers, mode: DenoiseMode) {
-    if mode == DenoiseMode::Off { return; }
+    if mode == DenoiseMode::Off {
+        return;
+    }
     let w = buf.width as usize;
     let h = buf.height as usize;
     let n = w * h;
-    if n == 0 { return; }
+    if n == 0 {
+        return;
+    }
 
     // Focus guard: after a focused path trace, a full-spp focus pixel only gathers from other
     // focus pixels, so the noisy context samples around it cannot drag it down. Context pixels
@@ -172,7 +176,9 @@ pub fn denoise_atrous(buf: &mut RenderBuffers, mode: DenoiseMode) {
     for y in 0..h {
         for x in 0..w {
             let idx = y * w + x;
-            if buf.obj_id[idx] == 0 { continue; }
+            if buf.obj_id[idx] == 0 {
+                continue;
+            }
             let mut lums = [0.0f32; 9];
             let mut cnt = 0usize;
             for dy in -1i32..=1 {
@@ -255,10 +261,19 @@ pub fn denoise_atrous(buf: &mut RenderBuffers, mode: DenoiseMode) {
                         }
                     }
                 }
-                let sigma_lum = (SIGMA_L * (v_est / v_w.max(1e-6)).max(1e-4).sqrt() + 0.06).max(0.08);
+                let sigma_lum =
+                    (SIGMA_L * (v_est / v_w.max(1e-6)).max(1e-4).sqrt() + 0.06).max(0.08);
                 // Plane-aware screen-space depth gradient so grazing floors denoise smoothly while keeping silhouettes crisp
-                let dz_dx = if x + 1 < w && buf.obj_id[idx + 1] == id_p { (buf.depth[idx + 1] - zp).abs() } else { 0.0 };
-                let dz_dy = if y + 1 < h && buf.obj_id[idx + w] == id_p { (buf.depth[idx + w] - zp).abs() } else { 0.0 };
+                let dz_dx = if x + 1 < w && buf.obj_id[idx + 1] == id_p {
+                    (buf.depth[idx + 1] - zp).abs()
+                } else {
+                    0.0
+                };
+                let dz_dy = if y + 1 < h && buf.obj_id[idx + w] == id_p {
+                    (buf.depth[idx + w] - zp).abs()
+                } else {
+                    0.0
+                };
                 let z_grad = dz_dx.max(dz_dy).max(zp * 0.015).max(1e-3);
 
                 let mut sum_c = Vec3::ZERO;
@@ -268,21 +283,36 @@ pub fn denoise_atrous(buf: &mut RenderBuffers, mode: DenoiseMode) {
                 let rad = if is_3x3 { 1i32 } else { 2i32 };
                 for ky in -rad..=rad {
                     let ny = y as i32 + ky * step;
-                    if ny < 0 || ny >= h as i32 { continue; }
-                    let hy = if is_3x3 { H3[(ky + 1) as usize] } else { H5[(ky + 2) as usize] };
+                    if ny < 0 || ny >= h as i32 {
+                        continue;
+                    }
+                    let hy = if is_3x3 {
+                        H3[(ky + 1) as usize]
+                    } else {
+                        H5[(ky + 2) as usize]
+                    };
                     for kx in -rad..=rad {
                         let nx = x as i32 + kx * step;
-                        if nx < 0 || nx >= w as i32 { continue; }
+                        if nx < 0 || nx >= w as i32 {
+                            continue;
+                        }
                         let ni = ny as usize * w + nx as usize;
                         // CAD/Forma part-ID guard: zero color bleed across parts!
-                        if buf.obj_id[ni] != id_p || buf.bypass_denoise[ni] || blocked(idx, ni) { continue; }
+                        if buf.obj_id[ni] != id_p || buf.bypass_denoise[ni] || blocked(idx, ni) {
+                            continue;
+                        }
 
-                        let hx = if is_3x3 { H3[(kx + 1) as usize] } else { H5[(kx + 2) as usize] };
+                        let hx = if is_3x3 {
+                            H3[(kx + 1) as usize]
+                        } else {
+                            H5[(kx + 2) as usize]
+                        };
                         let cq = ping[ni];
                         let n_dot = np.dot(buf.normal[ni]).max(0.0);
                         let w_n = n_dot.powf(SIGMA_N);
                         let dist = ((kx * kx + ky * ky) as f32).sqrt() * step as f32;
-                        let w_z = (-(zp - buf.depth[ni]).abs() / (SIGMA_Z * z_grad * dist + 1e-4)).exp();
+                        let w_z =
+                            (-(zp - buf.depth[ni]).abs() / (SIGMA_Z * z_grad * dist + 1e-4)).exp();
                         let w_l = (-(lp - cq.luminance()).abs() / sigma_lum).exp();
                         let w_tot = hx * hy * w_n * w_z * w_l;
 
@@ -339,9 +369,8 @@ fn sample_bloom_bilinear(buf: &[Vec3], bw: usize, bh: usize, u: f32, v: f32) -> 
 
 #[inline]
 fn hash_u32_2d(ix: i32, iy: i32, seed: u32) -> u32 {
-    let mut h = (ix as u32).wrapping_mul(0x9E37_79B1)
-        ^ (iy as u32).wrapping_mul(0x85EB_CA77)
-        ^ seed;
+    let mut h =
+        (ix as u32).wrapping_mul(0x9E37_79B1) ^ (iy as u32).wrapping_mul(0x85EB_CA77) ^ seed;
     h ^= h >> 16;
     h = h.wrapping_mul(0x7FEB_352D);
     h ^= h >> 15;
@@ -357,7 +386,8 @@ fn value_noise_2d(x: f32, y: f32, seed: u32) -> f32 {
     let fy = y - j0 as f32;
     let ux = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0);
     let uy = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0);
-    let h = |dx: i32, dy: i32| (hash_u32_2d(i0 + dx, j0 + dy, seed) & 0xFFFF) as f32 * (1.0 / 65535.0);
+    let h =
+        |dx: i32, dy: i32| (hash_u32_2d(i0 + dx, j0 + dy, seed) & 0xFFFF) as f32 * (1.0 / 65535.0);
     let c0 = h(0, 0) + (h(1, 0) - h(0, 0)) * ux;
     let c1 = h(0, 1) + (h(1, 1) - h(0, 1)) * ux;
     c0 + (c1 - c0) * uy
@@ -370,43 +400,48 @@ fn eval_lens_dirt_mask(u: f32, v: f32) -> f32 {
     // 1. Soft defocused optical coating smudge + subtle diagonal cloth-wipe streak
     let haze = 0.60 * value_noise_2d(u * 5.2 + 1.3, v * 5.2 - 0.7, 0x3141_5926)
         + 0.40 * value_noise_2d(u * 11.4 - 2.1, v * 11.4 + 3.4, 0x2718_2818);
-    let diag = value_noise_2d((u * 0.85 + v * 0.52) * 3.8, (-u * 0.52 + v * 0.85) * 18.0, 0x1618_0339);
+    let diag = value_noise_2d(
+        (u * 0.85 + v * 0.52) * 3.8,
+        (-u * 0.52 + v * 0.85) * 18.0,
+        0x1618_0339,
+    );
     let film = ((haze - 0.34).max(0.0) * 1.15 + (diag - 0.55).max(0.0) * 0.55).min(0.85);
 
     // 2. Defocused circular bokeh spots with subtle Airy outer rim (two physical dust/droplet scales)
-    let bokeh_layer = |grid: f32, prob: f32, r_min: f32, r_max: f32, ring_boost: f32, seed: u32| -> f32 {
-        let gx = u * grid;
-        let gy = v * grid;
-        let i0 = gx.floor() as i32;
-        let j0 = gy.floor() as i32;
-        let mut acc = 0.0f32;
-        for dj in -1..=1 {
-            for di in -1..=1 {
-                let cx = i0 + di;
-                let cy = j0 + dj;
-                let h0 = hash_u32_2d(cx, cy, seed);
-                if (h0 & 0xFFFF) as f32 * (1.0 / 65535.0) > prob {
-                    continue;
-                }
-                let h1 = hash_u32_2d(cx, cy, seed ^ 0x9E37_79B9);
-                let px = cx as f32 + 0.15 + 0.70 * ((h0 >> 16) & 0xFF) as f32 * (1.0 / 255.0);
-                let py = cy as f32 + 0.15 + 0.70 * ((h0 >> 24) & 0xFF) as f32 * (1.0 / 255.0);
-                let rad = r_min + (r_max - r_min) * (h1 & 0xFF) as f32 * (1.0 / 255.0);
-                let inten = 0.38 + 0.62 * ((h1 >> 8) & 0xFF) as f32 * (1.0 / 255.0);
-                let dx = gx - px;
-                let dy = gy - py;
-                let d = (dx * dx + dy * dy).sqrt() / rad.max(1e-4);
-                if d < 1.0 {
-                    let edge = ((1.0 - d) / 0.24).clamp(0.0, 1.0);
-                    let soft_disc = edge * edge * (3.0 - 2.0 * edge);
-                    let rim_t = ((d - 0.58) / 0.30).clamp(0.0, 1.0);
-                    let airy = 1.0 + ring_boost * rim_t * rim_t * (1.0 - 0.4 * rim_t);
-                    acc += soft_disc * airy * inten;
+    let bokeh_layer =
+        |grid: f32, prob: f32, r_min: f32, r_max: f32, ring_boost: f32, seed: u32| -> f32 {
+            let gx = u * grid;
+            let gy = v * grid;
+            let i0 = gx.floor() as i32;
+            let j0 = gy.floor() as i32;
+            let mut acc = 0.0f32;
+            for dj in -1..=1 {
+                for di in -1..=1 {
+                    let cx = i0 + di;
+                    let cy = j0 + dj;
+                    let h0 = hash_u32_2d(cx, cy, seed);
+                    if (h0 & 0xFFFF) as f32 * (1.0 / 65535.0) > prob {
+                        continue;
+                    }
+                    let h1 = hash_u32_2d(cx, cy, seed ^ 0x9E37_79B9);
+                    let px = cx as f32 + 0.15 + 0.70 * ((h0 >> 16) & 0xFF) as f32 * (1.0 / 255.0);
+                    let py = cy as f32 + 0.15 + 0.70 * ((h0 >> 24) & 0xFF) as f32 * (1.0 / 255.0);
+                    let rad = r_min + (r_max - r_min) * (h1 & 0xFF) as f32 * (1.0 / 255.0);
+                    let inten = 0.38 + 0.62 * ((h1 >> 8) & 0xFF) as f32 * (1.0 / 255.0);
+                    let dx = gx - px;
+                    let dy = gy - py;
+                    let d = (dx * dx + dy * dy).sqrt() / rad.max(1e-4);
+                    if d < 1.0 {
+                        let edge = ((1.0 - d) / 0.24).clamp(0.0, 1.0);
+                        let soft_disc = edge * edge * (3.0 - 2.0 * edge);
+                        let rim_t = ((d - 0.58) / 0.30).clamp(0.0, 1.0);
+                        let airy = 1.0 + ring_boost * rim_t * rim_t * (1.0 - 0.4 * rim_t);
+                        acc += soft_disc * airy * inten;
+                    }
                 }
             }
-        }
-        acc
-    };
+            acc
+        };
 
     let b_med = bokeh_layer(11.0, 0.34, 0.22, 0.58, 0.55, 0x517C_C1B7);
     let b_fine = bokeh_layer(24.0, 0.30, 0.14, 0.42, 0.35, 0x85EB_CA6B);
@@ -649,7 +684,9 @@ pub fn compute_auto_exposure_scale(beauty: &[Vec3]) -> f32 {
             count += 1;
         }
     }
-    if count == 0 { return 1.0; }
+    if count == 0 {
+        return 1.0;
+    }
     let lo_cut = (count as f32 * 0.10) as u32;
     let hi_cut = (count as f32 * 0.95) as u32;
     let mut acc = 0u32;
@@ -668,7 +705,9 @@ pub fn compute_auto_exposure_scale(beauty: &[Vec3]) -> f32 {
             kept += n;
         }
     }
-    if kept == 0 { return 1.0; }
+    if kept == 0 {
+        return 1.0;
+    }
     let avg_l = 2.0f32.powf((sum_log / kept as f64) as f32);
     (0.18 / avg_l.max(1e-4)).clamp(0.05, 32.0)
 }
@@ -683,7 +722,9 @@ pub fn tonemap_pbr_neutral(c: Vec3) -> Vec3 {
     let offset = if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
     let c = c - Vec3::splat(offset);
     let peak = c.max_elem();
-    if peak < START { return c.clamp(0.0, 1.0); }
+    if peak < START {
+        return c.clamp(0.0, 1.0);
+    }
     let d = 1.0 - START;
     let new_peak = 1.0 - d * d / (peak + d - START);
     let scale = new_peak / peak;
@@ -708,7 +749,10 @@ fn agx_sigmoid_lut(x: f32) -> f32 {
             } else {
                 (0.904968_f32, -27.964273_f32, 46.141050_f32)
             };
-            let denom = (1.0 + ca * (t - XP) * (cb + cc * t).abs().sqrt()).abs().max(1e-6).powf(1.0 / 1.5);
+            let denom = (1.0 + ca * (t - XP) * (cb + cc * t).abs().sqrt())
+                .abs()
+                .max(1e-6)
+                .powf(1.0 / 1.5);
             let y = (YP + (D + E * t) / denom).clamp(0.0, 1.0);
             // Quantize to 1/65536 so arm64/x86_64/wasm32 produce bit-identical AgX output
             a[i] = (y.powf(2.4) * 65536.0).round() * (1.0 / 65536.0);
@@ -730,9 +774,9 @@ pub fn tonemap_agx(c: Vec3, look: ToneMapper) -> Vec3 {
         [0.088810420, 0.178871756, 0.732317824],
     ];
     const M_OUT: [[f32; 3]; 3] = [
-        [ 1.964887412, -0.855988496, -0.108898916],
-        [-0.299313365,  1.326397965, -0.027084600],
-        [-0.164352743, -0.238183969,  1.402536712],
+        [1.964887412, -0.855988496, -0.108898916],
+        [-0.299313365, 1.326397965, -0.027084600],
+        [-0.164352743, -0.238183969, 1.402536712],
     ];
     let c = c.max(Vec3::ZERO);
     let v = [
@@ -749,7 +793,8 @@ pub fn tonemap_agx(c: Vec3, look: ToneMapper) -> Vec3 {
         M_OUT[0][0] * s[0] + M_OUT[0][1] * s[1] + M_OUT[0][2] * s[2],
         M_OUT[1][0] * s[0] + M_OUT[1][1] * s[1] + M_OUT[1][2] * s[2],
         M_OUT[2][0] * s[0] + M_OUT[2][1] * s[1] + M_OUT[2][2] * s[2],
-    ).clamp(0.0, 1.0);
+    )
+    .clamp(0.0, 1.0);
 
     // Optional Blender AgX CDL looks
     match look {
@@ -779,13 +824,15 @@ pub fn tonemap_aces_fitted(c: Vec3) -> Vec3 {
         0.07600 * c.x + 0.90834 * c.y + 0.01566 * c.z,
         0.02840 * c.x + 0.13383 * c.y + 0.83777 * c.z,
     );
-    let rrt = |x: f32| (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.4329510) + 0.238081);
+    let rrt =
+        |x: f32| (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.4329510) + 0.238081);
     let a = Vec3::new(rrt(v.x), rrt(v.y), rrt(v.z));
     Vec3::new(
         1.60475 * a.x - 0.53108 * a.y - 0.07367 * a.z,
         -0.10208 * a.x + 1.10813 * a.y - 0.00605 * a.z,
         -0.00327 * a.x - 0.07276 * a.y + 1.07602 * a.z,
-    ).clamp(0.0, 1.0)
+    )
+    .clamp(0.0, 1.0)
 }
 
 #[inline]
@@ -850,11 +897,16 @@ pub fn resolve_to_rgba8(
     let obj_id = &buf.obj_id;
 
     parallel_for_chunks(h, |y| {
-        let row = unsafe { std::slice::from_raw_parts_mut((out_ptr as *mut u8).add(y * w * 4), w * 4) };
+        let row =
+            unsafe { std::slice::from_raw_parts_mut((out_ptr as *mut u8).add(y * w * 4), w * 4) };
         for x in 0..w {
             let idx = y * w + x;
             let raw = beauty[idx];
-            let lin = if raw.is_finite() { raw * exp_scale } else { Vec3::ZERO };
+            let lin = if raw.is_finite() {
+                raw * exp_scale
+            } else {
+                Vec3::ZERO
+            };
             let mapped = apply_tonemap(lin, tm);
             let d1 = interleaved_gradient_noise(x as u32, y as u32);
             let d2 = interleaved_gradient_noise(x as u32 + 17, y as u32 + 31);

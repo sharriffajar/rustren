@@ -112,7 +112,10 @@ fn build_color_ramp_fn(stops: &[GradientStop], interp: GradientInterp) -> String
             })
             .collect()
     } else {
-        stops.iter().map(|s| (s.offset.clamp(0.0, 1.0), s.color)).collect()
+        stops
+            .iter()
+            .map(|s| (s.offset.clamp(0.0, 1.0), s.color))
+            .collect()
     };
 
     if sampled.len() == 2 {

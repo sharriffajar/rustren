@@ -49,7 +49,11 @@ impl Scene3dCacheKey {
             spp: opts.spp,
             taa_frames: opts.taa_frames,
             csm_cascades: opts.csm_cascades.unwrap_or(3).clamp(1, 4),
-            rt_render_scale_bits: opts.rt_render_scale.unwrap_or(1.0).clamp(0.5, 1.0).to_bits(),
+            rt_render_scale_bits: opts
+                .rt_render_scale
+                .unwrap_or(1.0)
+                .clamp(0.5, 1.0)
+                .to_bits(),
             tonemap: format!("{:?}", opts.tonemap),
             exposure_ev_bits: opts.exposure_ev.to_bits(),
             env: env_key.to_string(),
@@ -58,7 +62,9 @@ impl Scene3dCacheKey {
             camera_fill_bits: opts.camera_fill.to_bits(),
             camera_fov_bits: opts.camera_fov.to_bits(),
             camera_dist_bits: opts.camera_dist.map(f32::to_bits),
-            camera_target_bits: opts.camera_target.map(|t| [t[0].to_bits(), t[1].to_bits(), t[2].to_bits()]),
+            camera_target_bits: opts
+                .camera_target
+                .map(|t| [t[0].to_bits(), t[1].to_bits(), t[2].to_bits()]),
             frame_scene: opts.frame_scene,
             strict: opts.strict,
             seed: opts.seed,
@@ -93,10 +99,26 @@ fn options_extra_hash(opts: &Scene3dOptions) -> u64 {
     let mut h = DefaultHasher::new();
     hash_str(&mut h, &opts.studio_preset);
     hash_opt3(&mut h, opts.cyclorama_color);
-    if let Some(v) = opts.cyclorama_roughness { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
-    if let Some(v) = opts.cyclorama_metallic { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
-    if let Some(v) = opts.key_intensity { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
-    if let Some(v) = opts.rim_intensity { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
+    if let Some(v) = opts.cyclorama_roughness {
+        hash_f32(&mut h, v);
+    } else {
+        0u8.hash(&mut h);
+    }
+    if let Some(v) = opts.cyclorama_metallic {
+        hash_f32(&mut h, v);
+    } else {
+        0u8.hash(&mut h);
+    }
+    if let Some(v) = opts.key_intensity {
+        hash_f32(&mut h, v);
+    } else {
+        0u8.hash(&mut h);
+    }
+    if let Some(v) = opts.rim_intensity {
+        hash_f32(&mut h, v);
+    } else {
+        0u8.hash(&mut h);
+    }
     hash_opt3(&mut h, opts.key_color);
     hash_opt3(&mut h, opts.rim_color);
     for spec in &opts.node_transforms {
@@ -123,11 +145,19 @@ fn options_extra_hash(opts: &Scene3dOptions) -> u64 {
     for spec in &opts.node_emissive {
         hash_str(&mut h, &spec.node);
         hash_str(&mut h, spec.color.as_deref().unwrap_or(""));
-        if let Some(v) = spec.intensity { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
+        if let Some(v) = spec.intensity {
+            hash_f32(&mut h, v);
+        } else {
+            0u8.hash(&mut h);
+        }
         for k in &spec.keyframes {
             hash_f32(&mut h, k.time);
             hash_str(&mut h, k.color.as_deref().unwrap_or(""));
-            if let Some(v) = k.intensity { hash_f32(&mut h, v); } else { 0u8.hash(&mut h); }
+            if let Some(v) = k.intensity {
+                hash_f32(&mut h, v);
+            } else {
+                0u8.hash(&mut h);
+            }
             (k.easing as u8).hash(&mut h);
         }
     }

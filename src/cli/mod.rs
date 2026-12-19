@@ -49,7 +49,12 @@ pub(crate) fn is_json_input(input: &Path) -> bool {
 
 pub(crate) fn require_input(input: &Path, error_format: &ErrorFormat) {
     if !input.exists() {
-        fail(error_format, "input_error", &format!("input file not found: {}", input.display()), 1);
+        fail(
+            error_format,
+            "input_error",
+            &format!("input file not found: {}", input.display()),
+            1,
+        );
     }
 }
 
@@ -61,10 +66,20 @@ pub(crate) fn check_json_unknown_fields(input: &Path, error_format: &ErrorFormat
     require_input(input, error_format);
     let raw = match fs::read_to_string(input) {
         Ok(raw) => raw,
-        Err(e) => fail(error_format, "input_error", &format!("Failed to read input: {}: {e}", input.display()), 1),
+        Err(e) => fail(
+            error_format,
+            "input_error",
+            &format!("Failed to read input: {}: {e}", input.display()),
+            1,
+        ),
     };
     if let Err(e) = lint::validate_no_unknown_fields(&raw) {
-        fail(error_format, "invalid_scene", &gate_error_message(input, &e), 2);
+        fail(
+            error_format,
+            "invalid_scene",
+            &gate_error_message(input, &e),
+            2,
+        );
     }
 }
 

@@ -399,12 +399,7 @@ pub fn eval_property(
 }
 
 /// Evaluate an animation keyed to a specific `vars.<key>` track.
-pub fn eval_var_property(
-    animations: &[Animation],
-    key: &str,
-    time_sec: f32,
-    default: f32,
-) -> f32 {
+pub fn eval_var_property(animations: &[Animation], key: &str, time_sec: f32, default: f32) -> f32 {
     let matched: Vec<&Animation> = animations
         .iter()
         .filter(|a| a.property == AnimProperty::Vars && a.var_key.as_deref() == Some(key))
@@ -412,11 +407,7 @@ pub fn eval_var_property(
     eval_property_matched(matched, time_sec, default)
 }
 
-fn eval_property_matched(
-    mut matched: Vec<&Animation>,
-    time_sec: f32,
-    default: f32,
-) -> f32 {
+fn eval_property_matched(mut matched: Vec<&Animation>, time_sec: f32, default: f32) -> f32 {
     if matched.is_empty() {
         return default;
     }

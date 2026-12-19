@@ -99,7 +99,15 @@ pub fn render_audit_sheet(doc: &Document, panel_w: u32, panel_h: u32) -> RgbaIma
         img.draw_line(c, d, col, w);
         img.draw_line(d, a, col, w);
     };
-    draw_box(&mut p4, ox, oy, ox + ab.width * scale, oy + ab.height * scale, ab_col, 1.5);
+    draw_box(
+        &mut p4,
+        ox,
+        oy,
+        ox + ab.width * scale,
+        oy + ab.height * scale,
+        ab_col,
+        1.5,
+    );
     if ab.bleed > 0.0 {
         let bp = ab.bleed * scale;
         draw_box(

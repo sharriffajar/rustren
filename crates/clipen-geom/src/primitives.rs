@@ -22,7 +22,10 @@ pub enum Arc3PtStyle {
 
 /// Straight line segment from `p0` to `p1`.
 pub fn line(p0: Vec2, p1: Vec2) -> Path2D {
-    Path2D::from_subpath(Subpath::new(vec![Segment::Line(LineSeg::new(p0, p1))], false))
+    Path2D::from_subpath(Subpath::new(
+        vec![Segment::Line(LineSeg::new(p0, p1))],
+        false,
+    ))
 }
 
 /// MoI3D `Line` with `bothsides = true`: symmetric line centered at `center` extending to `end`.
@@ -54,7 +57,12 @@ pub fn curve_cp(pts: &[Vec2], degree: usize, corners: Option<&[usize]>, closed: 
 
     if split_indices.is_empty() {
         let mut cp = pts.to_vec();
-        if closed && cp.first().zip(cp.last()).is_some_and(|(a, b)| a.dist(*b) > 1e-9) {
+        if closed
+            && cp
+                .first()
+                .zip(cp.last())
+                .is_some_and(|(a, b)| a.dist(*b) > 1e-9)
+        {
             cp.push(cp[0]);
         }
         let nurbs = NurbsCurve::new_clamped(degree, cp, None);
@@ -74,7 +82,12 @@ pub fn curve_cp(pts: &[Vec2], degree: usize, corners: Option<&[usize]>, closed: 
         start = idx;
     }
     let mut tail = pts[start..].to_vec();
-    if closed && tail.last().zip(pts.first()).is_some_and(|(a, b)| a.dist(*b) > 1e-9) {
+    if closed
+        && tail
+            .last()
+            .zip(pts.first())
+            .is_some_and(|(a, b)| a.dist(*b) > 1e-9)
+    {
         tail.push(pts[0]);
     }
     if tail.len() >= 2 {
@@ -110,7 +123,12 @@ pub fn curve_through(pts: &[Vec2], corners: Option<&[usize]>, closed: bool) -> P
         start = idx;
     }
     let mut tail = pts[start..].to_vec();
-    if closed && tail.last().zip(pts.first()).is_some_and(|(a, b)| a.dist(*b) > 1e-9) {
+    if closed
+        && tail
+            .last()
+            .zip(pts.first())
+            .is_some_and(|(a, b)| a.dist(*b) > 1e-9)
+    {
         tail.push(pts[0]);
     }
     if tail.len() >= 2 {

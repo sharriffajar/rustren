@@ -452,7 +452,11 @@ pub struct NurbsCurve {
 
 impl NurbsCurve {
     /// Create a clamped uniform rational B-spline from control points and optional weights.
-    pub fn new_clamped(degree: usize, control_points: Vec<Vec2>, weights: Option<Vec<f64>>) -> Self {
+    pub fn new_clamped(
+        degree: usize,
+        control_points: Vec<Vec2>,
+        weights: Option<Vec<f64>>,
+    ) -> Self {
         let n = control_points.len();
         let p = degree.min(n.saturating_sub(1)).max(1);
         let weights = weights.unwrap_or_else(|| vec![1.0; n]);
@@ -481,7 +485,12 @@ impl NurbsCurve {
             return Self::new_clamped(1, points.to_vec(), None);
         }
         let mut pts = points.to_vec();
-        if closed && pts.first().zip(pts.last()).is_some_and(|(a, b)| a.dist(*b) > 1e-9) {
+        if closed
+            && pts
+                .first()
+                .zip(pts.last())
+                .is_some_and(|(a, b)| a.dist(*b) > 1e-9)
+        {
             pts.push(pts[0]);
         }
         let n = pts.len();

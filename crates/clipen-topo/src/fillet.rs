@@ -216,14 +216,18 @@ fn build_corner_blend(
         FilletShape::Circular | FilletShape::ConstantDistance => {
             // Exact rational circular arc: w1 = cos(sweep / 2) = sin(interior_angle / 2)
             let w1 = (sweep * 0.5).cos().clamp(1e-4, 1.0);
-            vec![Segment::Conic(RationalQuad::new(p_start, corner, p_end, w1))]
+            vec![Segment::Conic(RationalQuad::new(
+                p_start, corner, p_end, w1,
+            ))]
         }
         FilletShape::InvertedRound => {
             // Concave scoop: reflect the corner apex across the chord p_start..p_end!
             let mid = p_start.lerp(p_end, 0.5);
             let inv_apex = mid * 2.0 - corner;
             let w1 = (sweep * 0.5).cos().clamp(1e-4, 1.0);
-            vec![Segment::Conic(RationalQuad::new(p_start, inv_apex, p_end, w1))]
+            vec![Segment::Conic(RationalQuad::new(
+                p_start, inv_apex, p_end, w1,
+            ))]
         }
         FilletShape::G1 => {
             let k = (0.552_284_75 * bulge).clamp(0.1, 0.95);
@@ -410,26 +414,15 @@ fn chamfer_subpath(sp: &Subpath, selector: CornerSelector, d1: f64, d2: f64) -> 
 }
 
 /// MoI3D `Blend`: smooth `G1`/`G2`/`G3` transition curve bridging the end of `a` to the start of `b`.
-pub fn blend_curves(
-    a: &Path2D,
-    b: &Path2D,
-    continuity: BlendContinuity,
-    bulge: f64,
-) -> Path2D {
+pub fn blend_curves(a: &Path2D, b: &Path2D, continuity: BlendContinuity, bulge: f64) -> Path2D {
     let (Some(sa), Some(sb)) = (a.subpaths.last(), b.subpaths.first()) else {
         return Path2D::default();
     };
     let (Some(p0), Some(p3)) = (sa.end(), sb.start()) else {
         return Path2D::default();
     };
-    let t0 = sa
-        .segments
-        .last()
-        .map_or(Vec2::X, |s| s.tangent(1.0));
-    let t1 = sb
-        .segments
-        .first()
-        .map_or(Vec2::X, |s| s.tangent(0.0));
+    let t0 = sa.segments.last().map_or(Vec2::X, |s| s.tangent(1.0));
+    let t1 = sb.segments.first().map_or(Vec2::X, |s| s.tangent(0.0));
 
     let dist = p0.dist(p3);
     let bulge = bulge.clamp(0.1, 2.5);
@@ -451,7 +444,12 @@ pub fn blend_curves(
             // Smooth dual-cubic with zero curvature jump into straight/low-curvature ends
             let mid = CubicBez::new(p0, p1, p2, p3).eval(0.5);
             let t_mid = CubicBez::new(p0, p1, p2, p3).tangent(0.5);
-            let h_mid = dist * if continuity == BlendContinuity::G3 { 0.19 } else { 0.16 } * bulge;
+            let h_mid =
+                dist * if continuity == BlendContinuity::G3 {
+                    0.19
+                } else {
+                    0.16
+                } * bulge;
             let h_end = scale * 0.58;
             let c1 = CubicBez::new(p0, p0 + t0 * h_end, mid - t_mid * h_mid, mid);
             let c2 = CubicBez::new(mid, mid + t_mid * h_mid, p3 - t1 * h_end, p3);
@@ -473,7 +471,13 @@ mod tests {
         // Matches MoI3D live Pass 2: 15x13 rect with r=4.0
         let r = rect(Vec2::ZERO, 15.0, 13.0, 0.0);
         let f_circ = fillet(&r, CornerSelector::All, 4.0, FilletShape::Circular, 1.0);
-        let f_cd = fillet(&r, CornerSelector::All, 4.0, FilletShape::ConstantDistance, 1.0);
+        let f_cd = fillet(
+            &r,
+            CornerSelector::All,
+            4.0,
+            FilletShape::ConstantDistance,
+            1.0,
+        );
         let f_g2 = fillet(&r, CornerSelector::All, 4.0, FilletShape::G2, 1.0);
         assert!(
             (f_circ.perimeter() - 49.133).abs() < 0.02,
@@ -492,6 +496,10 @@ mod tests {
     fn asymmetric_chamfer_matches_moi3d_perimeter() {
         let r = rect(Vec2::ZERO, 15.0, 13.0, 0.0);
         let ch = chamfer(&r, CornerSelector::All, 2.0, 5.0);
-        assert!((ch.perimeter() - 49.541).abs() < 0.02, "chamfer={}", ch.perimeter());
+        assert!(
+            (ch.perimeter() - 49.541).abs() < 0.02,
+            "chamfer={}",
+            ch.perimeter()
+        );
     }
 }

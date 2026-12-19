@@ -15,24 +15,39 @@ pub struct Vec2 {
 impl Vec2 {
     pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
     #[inline(always)]
-    pub const fn new(x: f32, y: f32) -> Self { Self { x, y } }
+    pub const fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
     #[inline(always)]
-    pub fn dot(self, o: Self) -> f32 { self.x * o.x + self.y * o.y }
+    pub fn dot(self, o: Self) -> f32 {
+        self.x * o.x + self.y * o.y
+    }
     #[inline(always)]
-    pub fn len(self) -> f32 { self.dot(self).sqrt() }
+    pub fn len(self) -> f32 {
+        self.dot(self).sqrt()
+    }
 }
 
 impl Add for Vec2 {
     type Output = Self;
-    #[inline(always)] fn add(self, o: Self) -> Self { Self::new(self.x + o.x, self.y + o.y) }
+    #[inline(always)]
+    fn add(self, o: Self) -> Self {
+        Self::new(self.x + o.x, self.y + o.y)
+    }
 }
 impl Sub for Vec2 {
     type Output = Self;
-    #[inline(always)] fn sub(self, o: Self) -> Self { Self::new(self.x - o.x, self.y - o.y) }
+    #[inline(always)]
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.x - o.x, self.y - o.y)
+    }
 }
 impl Mul<f32> for Vec2 {
     type Output = Self;
-    #[inline(always)] fn mul(self, s: f32) -> Self { Self::new(self.x * s, self.y * s) }
+    #[inline(always)]
+    fn mul(self, s: f32) -> Self {
+        Self::new(self.x * s, self.y * s)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,91 +59,237 @@ pub struct Vec3 {
 }
 
 impl Vec3 {
-    pub const ZERO: Self = Self { x: 0.0, y: 0.0, z: 0.0 };
-    pub const ONE: Self = Self { x: 1.0, y: 1.0, z: 1.0 };
-    pub const X: Self = Self { x: 1.0, y: 0.0, z: 0.0 };
-    pub const Y: Self = Self { x: 0.0, y: 1.0, z: 0.0 };
-    pub const Z: Self = Self { x: 0.0, y: 0.0, z: 1.0 };
+    pub const ZERO: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
+    pub const ONE: Self = Self {
+        x: 1.0,
+        y: 1.0,
+        z: 1.0,
+    };
+    pub const X: Self = Self {
+        x: 1.0,
+        y: 0.0,
+        z: 0.0,
+    };
+    pub const Y: Self = Self {
+        x: 0.0,
+        y: 1.0,
+        z: 0.0,
+    };
+    pub const Z: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 1.0,
+    };
 
-    #[inline(always)] pub const fn new(x: f32, y: f32, z: f32) -> Self { Self { x, y, z } }
-    #[inline(always)] pub const fn splat(v: f32) -> Self { Self { x: v, y: v, z: v } }
-    #[inline(always)] pub const fn from_array(a: [f32; 3]) -> Self { Self { x: a[0], y: a[1], z: a[2] } }
-    #[inline(always)] pub const fn to_array(self) -> [f32; 3] { [self.x, self.y, self.z] }
-    #[inline(always)] pub fn axis(self, i: usize) -> f32 { match i { 0 => self.x, 1 => self.y, _ => self.z } }
-    #[inline(always)] pub fn dot(self, o: Self) -> f32 { self.x * o.x + self.y * o.y + self.z * o.z }
-    #[inline(always)] pub fn cross(self, o: Self) -> Self {
+    #[inline(always)]
+    pub const fn new(x: f32, y: f32, z: f32) -> Self {
+        Self { x, y, z }
+    }
+    #[inline(always)]
+    pub const fn splat(v: f32) -> Self {
+        Self { x: v, y: v, z: v }
+    }
+    #[inline(always)]
+    pub const fn from_array(a: [f32; 3]) -> Self {
+        Self {
+            x: a[0],
+            y: a[1],
+            z: a[2],
+        }
+    }
+    #[inline(always)]
+    pub const fn to_array(self) -> [f32; 3] {
+        [self.x, self.y, self.z]
+    }
+    #[inline(always)]
+    pub fn axis(self, i: usize) -> f32 {
+        match i {
+            0 => self.x,
+            1 => self.y,
+            _ => self.z,
+        }
+    }
+    #[inline(always)]
+    pub fn dot(self, o: Self) -> f32 {
+        self.x * o.x + self.y * o.y + self.z * o.z
+    }
+    #[inline(always)]
+    pub fn cross(self, o: Self) -> Self {
         Self::new(
             self.y * o.z - self.z * o.y,
             self.z * o.x - self.x * o.z,
             self.x * o.y - self.y * o.x,
         )
     }
-    #[inline(always)] pub fn len_sq(self) -> f32 { self.dot(self) }
-    #[inline(always)] pub fn len(self) -> f32 { self.len_sq().sqrt() }
-    #[inline(always)] pub fn normalize(self) -> Self {
+    #[inline(always)]
+    pub fn len_sq(self) -> f32 {
+        self.dot(self)
+    }
+    #[inline(always)]
+    pub fn len(self) -> f32 {
+        self.len_sq().sqrt()
+    }
+    #[inline(always)]
+    pub fn normalize(self) -> Self {
         let l = self.len();
-        if l > 1e-20 { self * (1.0 / l) } else { Self::Z }
+        if l > 1e-20 {
+            self * (1.0 / l)
+        } else {
+            Self::Z
+        }
     }
-    #[inline(always)] pub fn try_normalize(self) -> Option<Self> {
+    #[inline(always)]
+    pub fn try_normalize(self) -> Option<Self> {
         let l = self.len();
-        if l > 1e-12 { Some(self * (1.0 / l)) } else { None }
+        if l > 1e-12 {
+            Some(self * (1.0 / l))
+        } else {
+            None
+        }
     }
-    #[inline(always)] pub fn min(self, o: Self) -> Self { Self::new(self.x.min(o.x), self.y.min(o.y), self.z.min(o.z)) }
-    #[inline(always)] pub fn max(self, o: Self) -> Self { Self::new(self.x.max(o.x), self.y.max(o.y), self.z.max(o.z)) }
-    #[inline(always)] pub fn clamp(self, lo: f32, hi: f32) -> Self {
-        Self::new(self.x.clamp(lo, hi), self.y.clamp(lo, hi), self.z.clamp(lo, hi))
+    #[inline(always)]
+    pub fn min(self, o: Self) -> Self {
+        Self::new(self.x.min(o.x), self.y.min(o.y), self.z.min(o.z))
     }
-    #[inline(always)] pub fn abs(self) -> Self { Self::new(self.x.abs(), self.y.abs(), self.z.abs()) }
-    #[inline(always)] pub fn max_elem(self) -> f32 { self.x.max(self.y).max(self.z) }
-    #[inline(always)] pub fn min_elem(self) -> f32 { self.x.min(self.y).min(self.z) }
-    #[inline(always)] pub fn luminance(self) -> f32 { 0.2126 * self.x + 0.7152 * self.y + 0.0722 * self.z }
-    #[inline(always)] pub fn lerp(self, o: Self, t: f32) -> Self { self + (o - self) * t }
-    #[inline(always)] pub fn is_finite(self) -> bool { self.x.is_finite() && self.y.is_finite() && self.z.is_finite() }
-    #[inline(always)] pub fn mul_elem(self, o: Self) -> Self { Self::new(self.x * o.x, self.y * o.y, self.z * o.z) }
-    #[inline(always)] pub fn div_elem(self, o: Self) -> Self { Self::new(self.x / o.x, self.y / o.y, self.z / o.z) }
-    #[inline(always)] pub fn reflect(self, n: Self) -> Self { self - n * (2.0 * self.dot(n)) }
-    #[inline(always)] pub fn exp(self) -> Self { Self::new(self.x.exp(), self.y.exp(), self.z.exp()) }
+    #[inline(always)]
+    pub fn max(self, o: Self) -> Self {
+        Self::new(self.x.max(o.x), self.y.max(o.y), self.z.max(o.z))
+    }
+    #[inline(always)]
+    pub fn clamp(self, lo: f32, hi: f32) -> Self {
+        Self::new(
+            self.x.clamp(lo, hi),
+            self.y.clamp(lo, hi),
+            self.z.clamp(lo, hi),
+        )
+    }
+    #[inline(always)]
+    pub fn abs(self) -> Self {
+        Self::new(self.x.abs(), self.y.abs(), self.z.abs())
+    }
+    #[inline(always)]
+    pub fn max_elem(self) -> f32 {
+        self.x.max(self.y).max(self.z)
+    }
+    #[inline(always)]
+    pub fn min_elem(self) -> f32 {
+        self.x.min(self.y).min(self.z)
+    }
+    #[inline(always)]
+    pub fn luminance(self) -> f32 {
+        0.2126 * self.x + 0.7152 * self.y + 0.0722 * self.z
+    }
+    #[inline(always)]
+    pub fn lerp(self, o: Self, t: f32) -> Self {
+        self + (o - self) * t
+    }
+    #[inline(always)]
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
+    }
+    #[inline(always)]
+    pub fn mul_elem(self, o: Self) -> Self {
+        Self::new(self.x * o.x, self.y * o.y, self.z * o.z)
+    }
+    #[inline(always)]
+    pub fn div_elem(self, o: Self) -> Self {
+        Self::new(self.x / o.x, self.y / o.y, self.z / o.z)
+    }
+    #[inline(always)]
+    pub fn reflect(self, n: Self) -> Self {
+        self - n * (2.0 * self.dot(n))
+    }
+    #[inline(always)]
+    pub fn exp(self) -> Self {
+        Self::new(self.x.exp(), self.y.exp(), self.z.exp())
+    }
 }
 
 impl Add for Vec3 {
     type Output = Self;
-    #[inline(always)] fn add(self, o: Self) -> Self { Self::new(self.x + o.x, self.y + o.y, self.z + o.z) }
+    #[inline(always)]
+    fn add(self, o: Self) -> Self {
+        Self::new(self.x + o.x, self.y + o.y, self.z + o.z)
+    }
 }
 impl AddAssign for Vec3 {
-    #[inline(always)] fn add_assign(&mut self, o: Self) { self.x += o.x; self.y += o.y; self.z += o.z; }
+    #[inline(always)]
+    fn add_assign(&mut self, o: Self) {
+        self.x += o.x;
+        self.y += o.y;
+        self.z += o.z;
+    }
 }
 impl Sub for Vec3 {
     type Output = Self;
-    #[inline(always)] fn sub(self, o: Self) -> Self { Self::new(self.x - o.x, self.y - o.y, self.z - o.z) }
+    #[inline(always)]
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.x - o.x, self.y - o.y, self.z - o.z)
+    }
 }
 impl SubAssign for Vec3 {
-    #[inline(always)] fn sub_assign(&mut self, o: Self) { self.x -= o.x; self.y -= o.y; self.z -= o.z; }
+    #[inline(always)]
+    fn sub_assign(&mut self, o: Self) {
+        self.x -= o.x;
+        self.y -= o.y;
+        self.z -= o.z;
+    }
 }
 impl Mul<f32> for Vec3 {
     type Output = Self;
-    #[inline(always)] fn mul(self, s: f32) -> Self { Self::new(self.x * s, self.y * s, self.z * s) }
+    #[inline(always)]
+    fn mul(self, s: f32) -> Self {
+        Self::new(self.x * s, self.y * s, self.z * s)
+    }
 }
 impl Mul<Vec3> for f32 {
     type Output = Vec3;
-    #[inline(always)] fn mul(self, v: Vec3) -> Vec3 { Vec3::new(self * v.x, self * v.y, self * v.z) }
+    #[inline(always)]
+    fn mul(self, v: Vec3) -> Vec3 {
+        Vec3::new(self * v.x, self * v.y, self * v.z)
+    }
 }
 impl Mul<Vec3> for Vec3 {
     type Output = Self;
-    #[inline(always)] fn mul(self, o: Self) -> Self { Self::new(self.x * o.x, self.y * o.y, self.z * o.z) }
+    #[inline(always)]
+    fn mul(self, o: Self) -> Self {
+        Self::new(self.x * o.x, self.y * o.y, self.z * o.z)
+    }
 }
 impl MulAssign<f32> for Vec3 {
-    #[inline(always)] fn mul_assign(&mut self, s: f32) { self.x *= s; self.y *= s; self.z *= s; }
+    #[inline(always)]
+    fn mul_assign(&mut self, s: f32) {
+        self.x *= s;
+        self.y *= s;
+        self.z *= s;
+    }
 }
 impl MulAssign<Vec3> for Vec3 {
-    #[inline(always)] fn mul_assign(&mut self, o: Self) { self.x *= o.x; self.y *= o.y; self.z *= o.z; }
+    #[inline(always)]
+    fn mul_assign(&mut self, o: Self) {
+        self.x *= o.x;
+        self.y *= o.y;
+        self.z *= o.z;
+    }
 }
 impl Div<f32> for Vec3 {
     type Output = Self;
-    #[inline(always)] fn div(self, s: f32) -> Self { let inv = 1.0 / s; Self::new(self.x * inv, self.y * inv, self.z * inv) }
+    #[inline(always)]
+    fn div(self, s: f32) -> Self {
+        let inv = 1.0 / s;
+        Self::new(self.x * inv, self.y * inv, self.z * inv)
+    }
 }
 impl Neg for Vec3 {
     type Output = Self;
-    #[inline(always)] fn neg(self) -> Self { Self::new(-self.x, -self.y, -self.z) }
+    #[inline(always)]
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y, -self.z)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -141,8 +302,14 @@ pub struct Vec4 {
 }
 
 impl Vec4 {
-    #[inline(always)] pub const fn new(x: f32, y: f32, z: f32, w: f32) -> Self { Self { x, y, z, w } }
-    #[inline(always)] pub const fn xyz(self) -> Vec3 { Vec3::new(self.x, self.y, self.z) }
+    #[inline(always)]
+    pub const fn new(x: f32, y: f32, z: f32, w: f32) -> Self {
+        Self { x, y, z, w }
+    }
+    #[inline(always)]
+    pub const fn xyz(self) -> Vec3 {
+        Vec3::new(self.x, self.y, self.z)
+    }
 }
 
 /// Column-major 4x4 transformation matrix.
@@ -153,7 +320,9 @@ pub struct Mat4 {
 }
 
 impl Default for Mat4 {
-    fn default() -> Self { Self::IDENTITY }
+    fn default() -> Self {
+        Self::IDENTITY
+    }
 }
 
 impl Mat4 {
@@ -222,17 +391,29 @@ impl Mat4 {
     /// Euler XYZ rotation in degrees (matches Blender & Forma).
     pub fn from_euler_deg(rx: f32, ry: f32, rz: f32) -> Self {
         let d = PI / 180.0;
-        Self::from_rotation_z(rz * d) * Self::from_rotation_y(ry * d) * Self::from_rotation_x(rx * d)
+        Self::from_rotation_z(rz * d)
+            * Self::from_rotation_y(ry * d)
+            * Self::from_rotation_x(rx * d)
     }
 
     /// Quaternion `(x, y, z, w)` to Mat4.
     pub fn from_quat(q: [f32; 4]) -> Self {
         let [x, y, z, w] = q;
         let len = (x * x + y * y + z * z + w * w).sqrt();
-        let (x, y, z, w) = if len > 1e-12 { (x / len, y / len, z / len, w / len) } else { (0.0, 0.0, 0.0, 1.0) };
-        let xx = x * x; let yy = y * y; let zz = z * z;
-        let xy = x * y; let xz = x * z; let yz = y * z;
-        let wx = w * x; let wy = w * y; let wz = w * z;
+        let (x, y, z, w) = if len > 1e-12 {
+            (x / len, y / len, z / len, w / len)
+        } else {
+            (0.0, 0.0, 0.0, 1.0)
+        };
+        let xx = x * x;
+        let yy = y * y;
+        let zz = z * z;
+        let xy = x * y;
+        let xz = x * z;
+        let yz = y * z;
+        let wx = w * x;
+        let wy = w * y;
+        let wz = w * z;
         Self {
             cols: [
                 [1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz), 2.0 * (xz - wy), 0.0],
@@ -322,11 +503,15 @@ impl Mat4 {
                 a.swap(i, pivot);
             }
             let div = a[i][i];
-            for c in 0..8 { a[i][c] /= div; }
+            for c in 0..8 {
+                a[i][c] /= div;
+            }
             for r in 0..4 {
                 if r != i {
                     let f = a[r][i];
-                    for c in 0..8 { a[r][c] -= f * a[i][c]; }
+                    for c in 0..8 {
+                        a[r][c] -= f * a[i][c];
+                    }
                 }
             }
         }
@@ -398,7 +583,9 @@ pub struct Aabb {
 }
 
 impl Default for Aabb {
-    fn default() -> Self { Self::EMPTY }
+    fn default() -> Self {
+        Self::EMPTY
+    }
 }
 
 impl Aabb {
@@ -408,7 +595,9 @@ impl Aabb {
     };
 
     #[inline(always)]
-    pub fn new(min: Vec3, max: Vec3) -> Self { Self { min, max } }
+    pub fn new(min: Vec3, max: Vec3) -> Self {
+        Self { min, max }
+    }
 
     #[inline(always)]
     pub fn is_valid(self) -> bool {
@@ -431,27 +620,40 @@ impl Aabb {
 
     #[inline(always)]
     pub fn union(self, o: Self) -> Self {
-        Self { min: self.min.min(o.min), max: self.max.max(o.max) }
+        Self {
+            min: self.min.min(o.min),
+            max: self.max.max(o.max),
+        }
     }
 
     #[inline(always)]
-    pub fn center(self) -> Vec3 { (self.min + self.max) * 0.5 }
+    pub fn center(self) -> Vec3 {
+        (self.min + self.max) * 0.5
+    }
 
     #[inline(always)]
-    pub fn extent(self) -> Vec3 { (self.max - self.min).max(Vec3::ZERO) }
+    pub fn extent(self) -> Vec3 {
+        (self.max - self.min).max(Vec3::ZERO)
+    }
 
     #[inline(always)]
     pub fn half_area(self) -> f32 {
-        if !self.is_valid() { return 0.0; }
+        if !self.is_valid() {
+            return 0.0;
+        }
         let e = self.max - self.min;
         e.x * e.y + e.y * e.z + e.z * e.x
     }
 
     #[inline(always)]
-    pub fn surface_area(self) -> f32 { 2.0 * self.half_area() }
+    pub fn surface_area(self) -> f32 {
+        2.0 * self.half_area()
+    }
 
     pub fn transform(self, m: Mat4) -> Self {
-        if !self.is_valid() { return Self::EMPTY; }
+        if !self.is_valid() {
+            return Self::EMPTY;
+        }
         let mut out = Self::EMPTY;
         for ix in 0..2 {
             for iy in 0..2 {
@@ -480,10 +682,17 @@ pub struct Ray {
 impl Ray {
     #[inline(always)]
     pub fn new(origin: Vec3, dir: Vec3, t_min: f32, t_max: f32) -> Self {
-        Self { origin, dir, t_min, t_max }
+        Self {
+            origin,
+            dir,
+            t_min,
+            t_max,
+        }
     }
     #[inline(always)]
-    pub fn at(self, t: f32) -> Vec3 { self.origin + self.dir * t }
+    pub fn at(self, t: f32) -> Vec3 {
+        self.origin + self.dir * t
+    }
 }
 
 /// IEEE-754 `f32` -> `f16` bit-twiddle (for OpenEXR / compact LUTs, zero external deps).
@@ -501,7 +710,9 @@ pub fn f32_to_f16(v: f32) -> u16 {
         return sign | 0x7C00;
     }
     if new_exp <= 0 {
-        if new_exp < -10 { return sign; }
+        if new_exp < -10 {
+            return sign;
+        }
         let m = (mant | 0x0080_0000) >> (1 - new_exp);
         return sign | ((m + 0x0000_1000) >> 13) as u16;
     }
@@ -538,20 +749,32 @@ pub fn f16_to_f32(h: u16) -> f32 {
 /// IEC 61966-2-1 sRGB -> Linear.
 #[inline(always)]
 pub fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 /// IEC 61966-2-1 Linear -> sRGB.
 #[inline(always)]
 pub fn linear_to_srgb(c: f32) -> f32 {
     let c = c.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
 }
 
 /// Tanner Helland correlated color temperature (Kelvin -> linear Rec.709 RGB).
 pub fn kelvin_to_rgb(temp_k: f32) -> Vec3 {
     let t = (temp_k.clamp(1000.0, 40000.0)) * 0.01;
-    let r = if t <= 66.0 { 1.0 } else { (329.69873 * (t - 60.0).powf(-0.13320476) / 255.0).clamp(0.0, 1.0) };
+    let r = if t <= 66.0 {
+        1.0
+    } else {
+        (329.69873 * (t - 60.0).powf(-0.13320476) / 255.0).clamp(0.0, 1.0)
+    };
     let g = if t <= 66.0 {
         ((99.4708 * t.ln() - 161.11957) / 255.0).clamp(0.0, 1.0)
     } else {
@@ -586,15 +809,24 @@ pub fn cryptomatte_hash_f32(name: &str) -> (u32, f32) {
     const C1: u32 = 0xcc9e_2d51;
     const C2: u32 = 0x1b87_3593;
     for i in 0..nblocks {
-        let mut k1 = u32::from_le_bytes([data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]]);
+        let mut k1 = u32::from_le_bytes([
+            data[i * 4],
+            data[i * 4 + 1],
+            data[i * 4 + 2],
+            data[i * 4 + 3],
+        ]);
         k1 = k1.wrapping_mul(C1).rotate_left(15).wrapping_mul(C2);
         h1 ^= k1;
         h1 = h1.rotate_left(13).wrapping_mul(5).wrapping_add(0xe654_6b64);
     }
     let tail = &data[nblocks * 4..];
     let mut k1: u32 = 0;
-    if tail.len() >= 3 { k1 ^= (tail[2] as u32) << 16; }
-    if tail.len() >= 2 { k1 ^= (tail[1] as u32) << 8; }
+    if tail.len() >= 3 {
+        k1 ^= (tail[2] as u32) << 16;
+    }
+    if tail.len() >= 2 {
+        k1 ^= (tail[1] as u32) << 8;
+    }
     if !tail.is_empty() {
         k1 ^= tail[0] as u32;
         k1 = k1.wrapping_mul(C1).rotate_left(15).wrapping_mul(C2);

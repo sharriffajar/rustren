@@ -3,14 +3,9 @@
 //! DHT with 8-bit fast lookup table, DRI/RST restart intervals, and separable 8×8 IDCT.
 
 const ZIGZAG: [usize; 64] = [
-     0,  1,  8, 16,  9,  2,  3, 10,
-    17, 24, 32, 25, 18, 11,  4,  5,
-    12, 19, 26, 33, 40, 48, 41, 34,
-    27, 20, 13,  6,  7, 14, 21, 28,
-    35, 42, 49, 56, 57, 50, 43, 36,
-    29, 22, 15, 23, 30, 37, 44, 51,
-    58, 59, 52, 45, 38, 31, 39, 46,
-    53, 60, 61, 54, 47, 55, 62, 63,
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
+    13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
+    52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
 #[derive(Clone)]
@@ -24,13 +19,23 @@ struct JpegHuff {
 
 impl Default for JpegHuff {
     fn default() -> Self {
-        Self { fast: [0; 256], max_code: [-1; 17], val_offset: [0; 17], symbols: Vec::new() }
+        Self {
+            fast: [0; 256],
+            max_code: [-1; 17],
+            val_offset: [0; 17],
+            symbols: Vec::new(),
+        }
     }
 }
 
 impl JpegHuff {
     fn build(counts: &[u8; 16], symbols: Vec<u8>) -> Self {
-        let mut h = Self { fast: [0; 256], max_code: [-1; 17], val_offset: [0; 17], symbols };
+        let mut h = Self {
+            fast: [0; 256],
+            max_code: [-1; 17],
+            val_offset: [0; 17],
+            symbols,
+        };
         let mut code: i32 = 0;
         let mut idx: i32 = 0;
         for bits in 1..=16usize {
@@ -79,7 +84,13 @@ struct JpegBitReader<'a> {
 
 impl<'a> JpegBitReader<'a> {
     fn new(data: &'a [u8], pos: usize) -> Self {
-        Self { data, pos, buf: 0, bits: 0, marker_hit: 0 }
+        Self {
+            data,
+            pos,
+            buf: 0,
+            bits: 0,
+            marker_hit: 0,
+        }
     }
 
     #[inline(always)]
@@ -95,7 +106,11 @@ impl<'a> JpegBitReader<'a> {
             self.pos += 1;
             if b == 0xFF {
                 // Skip fill 0xFF bytes
-                let mut next = if self.pos < self.data.len() { self.data[self.pos] } else { 0xD9 };
+                let mut next = if self.pos < self.data.len() {
+                    self.data[self.pos]
+                } else {
+                    0xD9
+                };
                 while next == 0xFF && self.pos + 1 < self.data.len() {
                     self.pos += 1;
                     next = self.data[self.pos];
@@ -107,7 +122,9 @@ impl<'a> JpegBitReader<'a> {
                     self.bits += 8;
                 } else {
                     self.marker_hit = next;
-                    if self.pos < self.data.len() { self.pos += 1; }
+                    if self.pos < self.data.len() {
+                        self.pos += 1;
+                    }
                     self.buf = (self.buf << 8) | 0xFF;
                     self.bits += 8;
                 }
@@ -120,7 +137,9 @@ impl<'a> JpegBitReader<'a> {
 
     #[inline(always)]
     fn peek_bits(&mut self, n: u32) -> u32 {
-        if self.bits < n { self.fill(); }
+        if self.bits < n {
+            self.fill();
+        }
         ((self.buf >> (self.bits - n)) & ((1u64 << n) - 1)) as u32
     }
 
@@ -131,7 +150,9 @@ impl<'a> JpegBitReader<'a> {
 
     #[inline(always)]
     fn read_bits(&mut self, n: u32) -> i32 {
-        if n == 0 { return 0; }
+        if n == 0 {
+            return 0;
+        }
         let v = self.peek_bits(n) as i32;
         self.drop_bits(n);
         v
@@ -139,7 +160,9 @@ impl<'a> JpegBitReader<'a> {
 
     #[inline(always)]
     fn decode_huff(&mut self, tbl: &JpegHuff) -> Result<u8, String> {
-        if self.bits < 16 { self.fill(); }
+        if self.bits < 16 {
+            self.fill();
+        }
         let top8 = ((self.buf >> (self.bits - 8)) & 0xFF) as usize;
         let fast = tbl.fast[top8];
         if fast != 0 {
@@ -151,7 +174,11 @@ impl<'a> JpegBitReader<'a> {
             code = (code << 1) | self.read_bits(1);
             if code <= tbl.max_code[len] {
                 let idx = (code + tbl.val_offset[len]) as usize;
-                return tbl.symbols.get(idx).copied().ok_or_else(|| "jpeg: huffman index OOB".into());
+                return tbl
+                    .symbols
+                    .get(idx)
+                    .copied()
+                    .ok_or_else(|| "jpeg: huffman index OOB".into());
             }
         }
         Err("jpeg: invalid huffman code".into())
@@ -159,10 +186,16 @@ impl<'a> JpegBitReader<'a> {
 
     #[inline(always)]
     fn receive_extend(&mut self, n: u32) -> i32 {
-        if n == 0 { return 0; }
+        if n == 0 {
+            return 0;
+        }
         let v = self.read_bits(n);
         let threshold = 1i32 << (n - 1);
-        if v < threshold { v - ((1i32 << n) - 1) } else { v }
+        if v < threshold {
+            v - ((1i32 << n) - 1)
+        } else {
+            v
+        }
     }
 
     fn consume_restart(&mut self) {
@@ -174,7 +207,10 @@ impl<'a> JpegBitReader<'a> {
         }
         self.marker_hit = 0;
         while self.pos + 1 < self.data.len() {
-            if self.data[self.pos] == 0xFF && self.data[self.pos + 1] != 0x00 && self.data[self.pos + 1] != 0xFF {
+            if self.data[self.pos] == 0xFF
+                && self.data[self.pos + 1] != 0x00
+                && self.data[self.pos + 1] != 0xFF
+            {
                 let m = self.data[self.pos + 1];
                 if (0xD0..=0xD7).contains(&m) {
                     self.pos += 2;
@@ -192,14 +228,80 @@ impl<'a> JpegBitReader<'a> {
 fn idct_8x8(coeffs: &[f32; 64], out: &mut [u8; 64]) {
     // Precomputed `cos((2*x + 1) * u * pi / 16) * alpha(u) * 0.5`
     const C: [[f32; 8]; 8] = [
-        [ 0.35355339,  0.49039264,  0.46193977,  0.41573481,  0.35355339,  0.27778512,  0.19134172,  0.09754516],
-        [ 0.35355339,  0.41573481,  0.19134172, -0.09754516, -0.35355339, -0.49039264, -0.46193977, -0.27778512],
-        [ 0.35355339,  0.27778512, -0.19134172, -0.49039264, -0.35355339,  0.09754516,  0.46193977,  0.41573481],
-        [ 0.35355339,  0.09754516, -0.46193977, -0.27778512,  0.35355339,  0.41573481, -0.19134172, -0.49039264],
-        [ 0.35355339, -0.09754516, -0.46193977,  0.27778512,  0.35355339, -0.41573481, -0.19134172,  0.49039264],
-        [ 0.35355339, -0.27778512, -0.19134172,  0.49039264, -0.35355339, -0.09754516,  0.46193977, -0.41573481],
-        [ 0.35355339, -0.41573481,  0.19134172,  0.09754516, -0.35355339,  0.49039264, -0.46193977,  0.27778512],
-        [ 0.35355339, -0.49039264,  0.46193977, -0.41573481,  0.35355339, -0.27778512,  0.19134172, -0.09754516],
+        [
+            0.35355339, 0.49039264, 0.46193977, 0.41573481, 0.35355339, 0.27778512, 0.19134172,
+            0.09754516,
+        ],
+        [
+            0.35355339,
+            0.41573481,
+            0.19134172,
+            -0.09754516,
+            -0.35355339,
+            -0.49039264,
+            -0.46193977,
+            -0.27778512,
+        ],
+        [
+            0.35355339,
+            0.27778512,
+            -0.19134172,
+            -0.49039264,
+            -0.35355339,
+            0.09754516,
+            0.46193977,
+            0.41573481,
+        ],
+        [
+            0.35355339,
+            0.09754516,
+            -0.46193977,
+            -0.27778512,
+            0.35355339,
+            0.41573481,
+            -0.19134172,
+            -0.49039264,
+        ],
+        [
+            0.35355339,
+            -0.09754516,
+            -0.46193977,
+            0.27778512,
+            0.35355339,
+            -0.41573481,
+            -0.19134172,
+            0.49039264,
+        ],
+        [
+            0.35355339,
+            -0.27778512,
+            -0.19134172,
+            0.49039264,
+            -0.35355339,
+            -0.09754516,
+            0.46193977,
+            -0.41573481,
+        ],
+        [
+            0.35355339,
+            -0.41573481,
+            0.19134172,
+            0.09754516,
+            -0.35355339,
+            0.49039264,
+            -0.46193977,
+            0.27778512,
+        ],
+        [
+            0.35355339,
+            -0.49039264,
+            0.46193977,
+            -0.41573481,
+            0.35355339,
+            -0.27778512,
+            0.19134172,
+            -0.09754516,
+        ],
     ];
 
     let mut tmp = [0.0f32; 64];
@@ -207,16 +309,29 @@ fn idct_8x8(coeffs: &[f32; 64], out: &mut [u8; 64]) {
     for r in 0..8 {
         let row = &coeffs[r * 8..r * 8 + 8];
         // Fast DC-only row shortcut
-        if row[1] == 0.0 && row[2] == 0.0 && row[3] == 0.0
-            && row[4] == 0.0 && row[5] == 0.0 && row[6] == 0.0 && row[7] == 0.0
+        if row[1] == 0.0
+            && row[2] == 0.0
+            && row[3] == 0.0
+            && row[4] == 0.0
+            && row[5] == 0.0
+            && row[6] == 0.0
+            && row[7] == 0.0
         {
             let v = row[0] * 0.35355339;
-            for x in 0..8 { tmp[r * 8 + x] = v; }
+            for x in 0..8 {
+                tmp[r * 8 + x] = v;
+            }
         } else {
             for x in 0..8 {
                 let cx = &C[x];
-                tmp[r * 8 + x] = row[0] * cx[0] + row[1] * cx[1] + row[2] * cx[2] + row[3] * cx[3]
-                    + row[4] * cx[4] + row[5] * cx[5] + row[6] * cx[6] + row[7] * cx[7];
+                tmp[r * 8 + x] = row[0] * cx[0]
+                    + row[1] * cx[1]
+                    + row[2] * cx[2]
+                    + row[3] * cx[3]
+                    + row[4] * cx[4]
+                    + row[5] * cx[5]
+                    + row[6] * cx[6]
+                    + row[7] * cx[7];
             }
         }
     }
@@ -224,8 +339,14 @@ fn idct_8x8(coeffs: &[f32; 64], out: &mut [u8; 64]) {
     for x in 0..8 {
         for y in 0..8 {
             let cy = &C[y];
-            let sum = tmp[x] * cy[0] + tmp[8 + x] * cy[1] + tmp[16 + x] * cy[2] + tmp[24 + x] * cy[3]
-                + tmp[32 + x] * cy[4] + tmp[40 + x] * cy[5] + tmp[48 + x] * cy[6] + tmp[56 + x] * cy[7];
+            let sum = tmp[x] * cy[0]
+                + tmp[8 + x] * cy[1]
+                + tmp[16 + x] * cy[2]
+                + tmp[24 + x] * cy[3]
+                + tmp[32 + x] * cy[4]
+                + tmp[40 + x] * cy[5]
+                + tmp[48 + x] * cy[6]
+                + tmp[56 + x] * cy[7];
             out[y * 8 + x] = (sum + 128.5).clamp(0.0, 255.0) as u8;
         }
     }
@@ -254,15 +375,25 @@ pub fn decode_jpeg_rgba(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
             pos += 1;
             continue;
         }
-        while pos < data.len() && data[pos] == 0xFF { pos += 1; }
-        if pos >= data.len() { break; }
+        while pos < data.len() && data[pos] == 0xFF {
+            pos += 1;
+        }
+        if pos >= data.len() {
+            break;
+        }
         let marker = data[pos];
         pos += 1;
 
-        if marker == 0xD9 { break; } // EOI
-        if marker == 0x00 || (0xD0..=0xD8).contains(&marker) { continue; }
+        if marker == 0xD9 {
+            break;
+        } // EOI
+        if marker == 0x00 || (0xD0..=0xD8).contains(&marker) {
+            continue;
+        }
 
-        if pos + 2 > data.len() { return Err("jpeg: truncated marker length".into()); }
+        if pos + 2 > data.len() {
+            return Err("jpeg: truncated marker length".into());
+        }
         let seg_len = u16::from_be_bytes([data[pos], data[pos + 1]]) as usize;
         if seg_len < 2 || pos + seg_len > data.len() {
             return Err("jpeg: invalid segment length".into());
@@ -279,15 +410,24 @@ pub fn decode_jpeg_rgba(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
                     o += 1;
                     let prec = (pq_tq >> 4) as usize;
                     let tq = (pq_tq & 0x0F) as usize;
-                    if tq >= 4 { return Err("jpeg: invalid DQT id".into()); }
+                    if tq >= 4 {
+                        return Err("jpeg: invalid DQT id".into());
+                    }
                     if prec == 0 {
-                        if o + 64 > seg.len() { return Err("jpeg: truncated DQT".into()); }
-                        for i in 0..64 { qtables[tq][ZIGZAG[i]] = seg[o + i] as f32; }
+                        if o + 64 > seg.len() {
+                            return Err("jpeg: truncated DQT".into());
+                        }
+                        for i in 0..64 {
+                            qtables[tq][ZIGZAG[i]] = seg[o + i] as f32;
+                        }
                         o += 64;
                     } else {
-                        if o + 128 > seg.len() { return Err("jpeg: truncated 16-bit DQT".into()); }
+                        if o + 128 > seg.len() {
+                            return Err("jpeg: truncated 16-bit DQT".into());
+                        }
                         for i in 0..64 {
-                            qtables[tq][ZIGZAG[i]] = u16::from_be_bytes([seg[o + i * 2], seg[o + i * 2 + 1]]) as f32;
+                            qtables[tq][ZIGZAG[i]] =
+                                u16::from_be_bytes([seg[o + i * 2], seg[o + i * 2 + 1]]) as f32;
                         }
                         o += 128;
                     }
@@ -297,20 +437,30 @@ pub fn decode_jpeg_rgba(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
                 // DHT
                 let mut o = 0usize;
                 while o < seg.len() {
-                    if o + 17 > seg.len() { return Err("jpeg: truncated DHT".into()); }
+                    if o + 17 > seg.len() {
+                        return Err("jpeg: truncated DHT".into());
+                    }
                     let tc_th = seg[o];
                     let tc = (tc_th >> 4) as usize;
                     let th = (tc_th & 0x0F) as usize;
-                    if th >= 4 { return Err("jpeg: invalid DHT id".into()); }
+                    if th >= 4 {
+                        return Err("jpeg: invalid DHT id".into());
+                    }
                     let mut counts = [0u8; 16];
                     counts.copy_from_slice(&seg[o + 1..o + 17]);
                     o += 17;
                     let total: usize = counts.iter().map(|&c| c as usize).sum();
-                    if o + total > seg.len() { return Err("jpeg: truncated DHT symbols".into()); }
+                    if o + total > seg.len() {
+                        return Err("jpeg: truncated DHT symbols".into());
+                    }
                     let syms = seg[o..o + total].to_vec();
                     o += total;
                     let tbl = JpegHuff::build(&counts, syms);
-                    if tc == 0 { dc_huff[th] = tbl; } else { ac_huff[th] = tbl; }
+                    if tc == 0 {
+                        dc_huff[th] = tbl;
+                    } else {
+                        ac_huff[th] = tbl;
+                    }
                 }
             }
             0xDD => {
@@ -321,9 +471,13 @@ pub fn decode_jpeg_rgba(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
             }
             0xC0 | 0xC1 => {
                 // SOF0 / SOF1 baseline / extended sequential DCT
-                if seg.len() < 6 { return Err("jpeg: truncated SOF".into()); }
+                if seg.len() < 6 {
+                    return Err("jpeg: truncated SOF".into());
+                }
                 let prec = seg[0];
-                if prec != 8 { return Err(format!("jpeg: unsupported precision {prec}")); }
+                if prec != 8 {
+                    return Err(format!("jpeg: unsupported precision {prec}"));
+                }
                 height = u16::from_be_bytes([seg[1], seg[2]]) as usize;
                 width = u16::from_be_bytes([seg[3], seg[4]]) as usize;
                 num_comps = seg[5] as usize;
@@ -346,9 +500,13 @@ pub fn decode_jpeg_rgba(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
             0xC2 => return Err("jpeg: progressive SOF2 not supported in Tier 1".into()),
             0xDA => {
                 // SOS
-                if seg.len() < 1 { return Err("jpeg: truncated SOS".into()); }
+                if seg.len() < 1 {
+                    return Err("jpeg: truncated SOS".into());
+                }
                 let ns = seg[0] as usize;
-                if seg.len() < 1 + ns * 2 + 3 { return Err("jpeg: invalid SOS".into()); }
+                if seg.len() < 1 + ns * 2 + 3 {
+                    return Err("jpeg: invalid SOS".into());
+                }
                 for s in 0..ns {
                     let cid = seg[1 + s * 2];
                     let td_ta = seg[2 + s * 2];
@@ -371,8 +529,16 @@ pub fn decode_jpeg_rgba(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         return Err("jpeg: missing SOF header".into());
     }
 
-    let h_max = comps[..num_comps].iter().map(|c| c.h_samp).max().unwrap_or(1);
-    let v_max = comps[..num_comps].iter().map(|c| c.v_samp).max().unwrap_or(1);
+    let h_max = comps[..num_comps]
+        .iter()
+        .map(|c| c.h_samp)
+        .max()
+        .unwrap_or(1);
+    let v_max = comps[..num_comps]
+        .iter()
+        .map(|c| c.v_samp)
+        .max()
+        .unwrap_or(1);
     let mcu_w = h_max * 8;
     let mcu_h = v_max * 8;
     let mcus_x = (width + mcu_w - 1) / mcu_w;
@@ -387,7 +553,9 @@ pub fn decode_jpeg_rgba(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         for mx in 0..mcus_x {
             if restart_interval > 0 && mcu_done > 0 && mcu_done % restart_interval == 0 {
                 br.consume_restart();
-                for c in 0..num_comps { comps[c].dc_pred = 0; }
+                for c in 0..num_comps {
+                    comps[c].dc_pred = 0;
+                }
             }
 
             // Decode all 8×8 blocks in this MCU
@@ -411,7 +579,9 @@ pub fn decode_jpeg_rgba(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
                         let mut k = 1usize;
                         while k < 64 {
                             let rs = br.decode_huff(ac_t)?;
-                            if rs == 0x00 { break; } // EOB
+                            if rs == 0x00 {
+                                break;
+                            } // EOB
                             let run = (rs >> 4) as usize;
                             let size = (rs & 0x0F) as u32;
                             if rs == 0xF0 {
@@ -419,7 +589,9 @@ pub fn decode_jpeg_rgba(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
                                 continue;
                             }
                             k += run;
-                            if k >= 64 { break; }
+                            if k >= 64 {
+                                break;
+                            }
                             let val = br.receive_extend(size);
                             let zz = ZIGZAG[k];
                             coeffs[zz] = (val as f32) * qt[zz];

@@ -18,8 +18,8 @@ use super::fx::{
     set_layer_base_scale, set_layer_opacity, warp_perspective_3d_cropped,
 };
 use super::layout::{LayoutBox, effective_end_sec};
-use super::temporal::hash_bytes_fnv1a;
 use super::render_layer_inner;
+use super::temporal::hash_bytes_fnv1a;
 use crate::animation::eval_property;
 use crate::assets::AssetStore;
 use crate::schema::{AnimProperty, BlendModeSpec, Layer, LayerKind};
@@ -82,9 +82,7 @@ pub(super) fn render_layer_scoped(
     if !needs_fx {
         let is_vector_transform_native = matches!(
             layer.kind,
-            LayerKind::Rect { .. }
-                | LayerKind::Container { .. }
-                | LayerKind::Lottie { .. }
+            LayerKind::Rect { .. } | LayerKind::Container { .. } | LayerKind::Lottie { .. }
         );
         if !parent_transform.is_identity() && !is_vector_transform_native {
             let mut leaf_pm = cache::ScratchPixmap::new(pixmap.width(), pixmap.height())

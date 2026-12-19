@@ -4,7 +4,7 @@ use tiny_skia::{
     Pixmap, Point, RadialGradient, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
-use super::eval::{eval_color, eval_scalar, eval_shape_points, eval_vec2, eval_vec_n};
+use super::eval::{eval_color, eval_scalar, eval_shape_points, eval_vec_n, eval_vec2};
 use super::render::eval_ks;
 use super::resolve_color_override;
 
@@ -636,4 +636,3 @@ fn build_bezier_path(item: &Value, frame: f32) -> Option<Path> {
     }
     pb.finish()
 }
-

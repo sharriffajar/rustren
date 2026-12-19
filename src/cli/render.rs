@@ -104,8 +104,7 @@ pub(crate) fn cmd_render(
         ),
     }
 
-    let video_cache_bytes =
-        max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+    let video_cache_bytes = max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
     if let Err(e) = render_scene_to_file_with_budget(
         scene,
         &output,
@@ -221,8 +220,7 @@ pub(crate) fn cmd_snapshot(
         fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
     }
     let base_dir = input.parent();
-    let video_cache_bytes =
-        max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+    let video_cache_bytes = max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
     let assets = match AssetStore::load_for_scene_with_budget(
         scene,
         Path::new(&cache_dir),
@@ -426,8 +424,13 @@ pub fn render_scene_to_file_with_budget(
 
         if plan.all_overlays_static {
             let mut region_cache: Vec<Option<(u64, Vec<u8>)>> = vec![None; plan.regions.len()];
-            let strip_bytes =
-                renderer::render_direct_overlay_strip(&plan, scene, &assets, 0.0, &mut region_cache)?;
+            let strip_bytes = renderer::render_direct_overlay_strip(
+                &plan,
+                scene,
+                &assets,
+                0.0,
+                &mut region_cache,
+            )?;
             let img = image::RgbaImage::from_raw(strip_w, strip_h, strip_bytes)
                 .ok_or_else(|| anyhow::anyhow!("Failed to build static overlay image"))?;
             fs::create_dir_all(cache_dir)?;
@@ -435,8 +438,11 @@ pub fn render_scene_to_file_with_budget(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0);
-            let tmp_png =
-                cache_dir.join(format!("direct_overlay_{}_{}.png", std::process::id(), stamp));
+            let tmp_png = cache_dir.join(format!(
+                "direct_overlay_{}_{}.png",
+                std::process::id(),
+                stamp
+            ));
             img.save(&tmp_png)?;
             plan.encoder_spec.static_overlay_png = Some(tmp_png.clone());
 
@@ -914,11 +920,13 @@ pub(crate) fn render_snapshots(
         let is_dir = output.is_dir() || output.extension().is_none();
         if is_dir {
             fs::create_dir_all(output)?;
-            frames.into_par_iter().try_for_each(|(ts, img)| -> Result<()> {
-                let p = output.join(format!("frame_{ts:.2}s.png"));
-                img.save(p)?;
-                Ok(())
-            })?;
+            frames
+                .into_par_iter()
+                .try_for_each(|(ts, img)| -> Result<()> {
+                    let p = output.join(format!("frame_{ts:.2}s.png"));
+                    img.save(p)?;
+                    Ok(())
+                })?;
         } else {
             let stem = output
                 .file_stem()
@@ -929,11 +937,13 @@ pub(crate) fn render_snapshots(
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)?;
             }
-            frames.into_par_iter().try_for_each(|(ts, img)| -> Result<()> {
-                let p = parent.join(format!("{stem}_{ts:.2}s.{ext}"));
-                img.save(p)?;
-                Ok(())
-            })?;
+            frames
+                .into_par_iter()
+                .try_for_each(|(ts, img)| -> Result<()> {
+                    let p = parent.join(format!("{stem}_{ts:.2}s.{ext}"));
+                    img.save(p)?;
+                    Ok(())
+                })?;
         }
         return Ok(());
     }

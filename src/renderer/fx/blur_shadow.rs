@@ -427,7 +427,13 @@ pub(in crate::renderer) fn find_alpha_bounds(pixmap: &Pixmap) -> Option<(u32, u3
 }
 
 /// Zero out only the `[x0..x1, y0..y1]` dirty rectangle of a reusable scratch `Pixmap`.
-pub(in crate::renderer) fn clear_pixmap_rect(pixmap: &mut Pixmap, x0: u32, y0: u32, x1: u32, y1: u32) {
+pub(in crate::renderer) fn clear_pixmap_rect(
+    pixmap: &mut Pixmap,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) {
     let pw = pixmap.width();
     let ph = pixmap.height();
     let cx0 = x0.min(pw) as usize;
@@ -480,7 +486,13 @@ pub(in crate::renderer) fn crop_pixmap_padded(
 /// frame reuse a silhouette built from another frame's edge coverage, which produced
 /// ±1..4 RGB drift that depended on thread scheduling. Hashing the mask makes the key
 /// imply an identical silhouette.
-pub(in crate::renderer) fn hash_silhouette_alpha(src: &Pixmap, x0: u32, y0: u32, x1: u32, y1: u32) -> u64 {
+pub(in crate::renderer) fn hash_silhouette_alpha(
+    src: &Pixmap,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let sw = src.width() as usize;
     let data = src.data();
@@ -661,7 +673,9 @@ mod tests {
         let mut data = vec![0u8; w * h * 4];
         let mut s: u64 = 0x1234_5678_9ABC_DEF0;
         for px in data.chunks_exact_mut(4) {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let a = (s >> 56) as u8;
             let r = ((s >> 48) as u8).min(a);
             let g = ((s >> 40) as u8).min(a);
@@ -735,8 +749,7 @@ mod tests {
 
         let mut pm = Pixmap::new(64, 64).unwrap();
         pm.data_mut().copy_from_slice(&make_premul_pattern(64, 64));
-        let (sh, _, _) =
-            build_shadow_pixmap_cropped(&pm, 4, 4, 60, 60, "#16131080", 16.0).unwrap();
+        let (sh, _, _) = build_shadow_pixmap_cropped(&pm, 4, 4, 60, 60, "#16131080", 16.0).unwrap();
         for px in sh.data().chunks_exact(4) {
             assert!(
                 px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3],

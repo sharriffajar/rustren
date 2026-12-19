@@ -78,8 +78,16 @@ impl Segment {
             Self::Line(s) => s.length(),
             Self::Quad(s) => s.to_cubic().length(),
             Self::Cubic(s) => s.length(),
-            Self::Conic(s) => s.to_cubics(DEFAULT_CUBIC_TOL).iter().map(|c| c.length()).sum(),
-            Self::Nurbs(n) => n.to_cubics(DEFAULT_CUBIC_TOL).iter().map(|c| c.length()).sum(),
+            Self::Conic(s) => s
+                .to_cubics(DEFAULT_CUBIC_TOL)
+                .iter()
+                .map(|c| c.length())
+                .sum(),
+            Self::Nurbs(n) => n
+                .to_cubics(DEFAULT_CUBIC_TOL)
+                .iter()
+                .map(|c| c.length())
+                .sum(),
         }
     }
 

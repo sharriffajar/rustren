@@ -286,9 +286,7 @@ fn test_lottie_progress_and_color_overrides() {
         1.0,
     ));
     let px_h3 = pm_hex3.pixel(20, 50).unwrap();
-    assert!(
-        px_h3.alpha() > 240 && px_h3.green() > 240 && px_h3.blue() > 240 && px_h3.red() < 15
-    );
+    assert!(px_h3.alpha() > 240 && px_h3.green() > 240 && px_h3.blue() > 240 && px_h3.red() < 15);
 
     // Test non-identity parent_transform (90deg rotation around canvas center (50, 50))
     let rot_tf = Transform::from_rotate_at(90.0, 50.0, 50.0);

@@ -338,7 +338,11 @@ fn probe_bevel_2dir_rotated(
     }
 
     let cand = bev_n.try_normalize().unwrap_or(sn);
-    if cand.dot(gn) > 0.03 { cand } else { sn }
+    if cand.dot(gn) > 0.03 {
+        cand
+    } else {
+        sn
+    }
 }
 
 fn probe_bevel_and_curvature(
@@ -509,7 +513,9 @@ impl SurfacePoint {
             let k = (1.0 - eta * eta * (1.0 - cos_i * cos_i)).max(0.0);
             (incident * eta + self.shading_n * (eta * cos_i - k.sqrt())).normalize()
         };
-        if self.dispersion <= 0.0 { return sample(refract(self.ior)); }
+        if self.dispersion <= 0.0 {
+            return sample(refract(self.ior));
+        }
         Vec3::from_array(std::array::from_fn(|i| {
             let ior = jolteon_ir::dispersed_ior(self.ior, self.dispersion, i);
             sample(refract(ior)).axis(i)
@@ -528,7 +534,8 @@ impl SurfacePoint {
         front_face: bool,
     ) -> Self {
         Self::resolve_mode(
-            None, 0, 0, mat, textures, pos, geom_n, interp_n, tangent, uv, front_face, false, None, 0.0,
+            None, 0, 0, mat, textures, pos, geom_n, interp_n, tangent, uv, front_face, false, None,
+            0.0,
         )
     }
 
@@ -614,7 +621,8 @@ impl SurfacePoint {
         front_face: bool,
     ) -> Self {
         Self::resolve_mode(
-            None, 0, 0, mat, textures, pos, geom_n, interp_n, tangent, uv, front_face, true, None, 0.0,
+            None, 0, 0, mat, textures, pos, geom_n, interp_n, tangent, uv, front_face, true, None,
+            0.0,
         )
     }
 
@@ -732,7 +740,10 @@ impl SurfacePoint {
                         } else {
                             0.0
                         };
-                    let r_macro = r_wear.max(det.joint_radius * 0.5).max(det.bevel_radius).max(0.0004);
+                    let r_macro = r_wear
+                        .max(det.joint_radius * 0.5)
+                        .max(det.bevel_radius)
+                        .max(0.0004);
                     let r_cache2 = (0.42 * r_macro) * (0.42 * r_macro);
                     let cache_hit = probe_cache.as_deref().is_some_and(|c| {
                         c.valid
@@ -748,7 +759,14 @@ impl SurfacePoint {
                             sn
                         } else {
                             probe_bevel_2dir_rotated(
-                                scene, bvh, obj_idx, pos, gn, sn, det.bevel_radius, probe_phi,
+                                scene,
+                                bvh,
+                                obj_idx,
+                                pos,
+                                gn,
+                                sn,
+                                det.bevel_radius,
+                                probe_phi,
                             )
                         };
                         (bn, c.ray_convexity, c.concavity)
@@ -800,7 +818,8 @@ impl SurfacePoint {
                                 let bias_v = Vec3::from_array(det.wear_bias);
                                 let bias_len = bias_v.len();
                                 let dir_weight = if bias_len > 1e-4 {
-                                    let align = (sn.dot(bias_v * (1.0 / bias_len)) * 0.5 + 0.5).clamp(0.0, 1.0);
+                                    let align = (sn.dot(bias_v * (1.0 / bias_len)) * 0.5 + 0.5)
+                                        .clamp(0.0, 1.0);
                                     let strength = bias_len.clamp(0.0, 1.0);
                                     (1.0 - 0.32 * strength) + (0.48 * strength) * align.powf(1.2)
                                 } else {
@@ -822,8 +841,8 @@ impl SurfacePoint {
                                         if alloy.max_elem() < 0.60 {
                                             alloy = alloy.max(Vec3::splat(0.65));
                                         }
-                                        base_color =
-                                            (base_color * (1.0 - 0.28 * rim)).lerp(alloy, chip_mask);
+                                        base_color = (base_color * (1.0 - 0.28 * rim))
+                                            .lerp(alloy, chip_mask);
                                         if chip_mask > 0.08 {
                                             metalness = if chip_mask >= 0.5 { 0.98 } else { 0.95 };
                                         }
@@ -939,7 +958,8 @@ impl SurfacePoint {
                                     * (1.0 - 0.85 * chip_mask);
                                 if layer.scuff > 1e-3 && a > 1e-4 {
                                     let ns = eval_value_fbm3(pos * 460.0, 3, 0x5BE0_CD19);
-                                    let rub = ((ns - (0.76 - 0.22 * layer.scuff)) * 4.5).clamp(0.0, 0.88);
+                                    let rub =
+                                        ((ns - (0.76 - 0.22 * layer.scuff)) * 4.5).clamp(0.0, 0.88);
                                     a *= 1.0 - rub;
                                 }
                                 if a > 1e-4 {
@@ -952,11 +972,7 @@ impl SurfacePoint {
                             DecalPreset::FoilSticker => {
                                 let pad_u = (0.00045 / sx).min(0.12);
                                 let pad_v = (0.00045 / sy).min(0.12);
-                                if u < -pad_u
-                                    || u > 1.0 + pad_u
-                                    || v < -pad_v
-                                    || v > 1.0 + pad_v
-                                {
+                                if u < -pad_u || u > 1.0 + pad_u || v < -pad_v || v > 1.0 + pad_v {
                                     continue;
                                 }
                                 let samp = tex.sample_bilinear_clamped_alpha(u, v);
@@ -970,12 +986,9 @@ impl SurfacePoint {
                                             + tex.sample_alpha_clamped(u, v + dv_ao)
                                             + tex.sample_alpha_clamped(u, v - dv_ao));
                                     if samp.w < 0.55 && a_ring > 0.04 {
-                                        let undercut = ((1.0 - samp.w)
-                                            * a_ring
-                                            * 2.1
-                                            * face_fade
-                                            * z_fade)
-                                            .clamp(0.0, 0.78);
+                                        let undercut =
+                                            ((1.0 - samp.w) * a_ring * 2.1 * face_fade * z_fade)
+                                                .clamp(0.0, 0.78);
                                         baked_ao *= 1.0 - 0.55 * undercut;
                                         micro_ao *= 1.0 - 0.46 * undercut;
                                         base_color *= 1.0 - 0.25 * undercut;
@@ -997,7 +1010,8 @@ impl SurfacePoint {
                                     let mut peel_mask = 0.0f32;
                                     let mut corner_scuff = 0.0f32;
                                     if layer.peel > 1e-3 || layer.scuff > 1e-3 {
-                                        let r_peel_m = 0.00042 + 0.00055 * layer.peel.max(layer.scuff);
+                                        let r_peel_m =
+                                            0.00042 + 0.00055 * layer.peel.max(layer.scuff);
                                         let du_p = (r_peel_m / sx).min(0.18);
                                         let dv_p = (r_peel_m / sy).min(0.18);
                                         let a_erode = tex
@@ -1025,7 +1039,8 @@ impl SurfacePoint {
                                         let ux_c = (2.0 * u - 1.0).abs().clamp(0.0, 1.0);
                                         let vy_c = (2.0 * v - 1.0).abs().clamp(0.0, 1.0);
                                         let corner_w = (ux_c * ux_c * vy_c * vy_c).clamp(0.0, 1.0);
-                                        let edge_zone = (rim_band + 0.75 * corner_w).clamp(0.0, 1.0);
+                                        let edge_zone =
+                                            (rim_band + 0.75 * corner_w).clamp(0.0, 1.0);
                                         if edge_zone > 0.04 {
                                             let np1 = eval_value_fbm3(pos * 260.0, 3, 0xA54F_F53A);
                                             let np2 = eval_value_fbm3(pos * 1450.0, 2, 0x3C6E_F372);
@@ -1034,23 +1049,30 @@ impl SurfacePoint {
                                                 let p_score = rim_band * (0.48 + 0.75 * layer.peel)
                                                     + (n_peel - 0.54) * 0.72;
                                                 if p_score > 0.38 {
-                                                    let pt = ((p_score - 0.38) / 0.06).clamp(0.0, 1.0);
+                                                    let pt =
+                                                        ((p_score - 0.38) / 0.06).clamp(0.0, 1.0);
                                                     peel_mask = pt * pt * (3.0 - 2.0 * pt);
                                                 }
                                             }
                                             if layer.scuff > 1e-3 {
-                                                let ns1 = eval_value_fbm3(pos * 340.0, 3, 0x5BE0_CD19);
-                                                let ns2 = eval_value_fbm3(pos * 1680.0, 2, 0x1F83_D9AB);
+                                                let ns1 =
+                                                    eval_value_fbm3(pos * 340.0, 3, 0x5BE0_CD19);
+                                                let ns2 =
+                                                    eval_value_fbm3(pos * 1680.0, 2, 0x1F83_D9AB);
                                                 let n_sc = ns1 * 0.62 + ns2 * 0.38;
-                                                let s_score = edge_zone * (0.42 + 0.72 * layer.scuff)
+                                                let s_score = edge_zone
+                                                    * (0.42 + 0.72 * layer.scuff)
                                                     + (n_sc - 0.52) * 0.78;
                                                 if s_score > 0.48 {
-                                                    let st = ((s_score - 0.48) / 0.08).clamp(0.0, 1.0);
+                                                    let st =
+                                                        ((s_score - 0.48) / 0.08).clamp(0.0, 1.0);
                                                     corner_scuff = st * st * (3.0 - 2.0 * st);
                                                     // Outer chipped vinyl tears away to expose bare housing/adhesive
                                                     if s_score > 0.68 {
-                                                        let et = ((s_score - 0.68) / 0.07).clamp(0.0, 1.0);
-                                                        a *= 1.0 - 0.92 * (et * et * (3.0 - 2.0 * et));
+                                                        let et = ((s_score - 0.68) / 0.07)
+                                                            .clamp(0.0, 1.0);
+                                                        a *= 1.0
+                                                            - 0.92 * (et * et * (3.0 - 2.0 * et));
                                                     }
                                                 }
                                             }
@@ -1066,7 +1088,10 @@ impl SurfacePoint {
                                             let step_slope = grad_inward
                                                 * (layer.thickness_m * (2.6 + 1.8 * peel_mask));
                                             let crinkle_grad = if layer.crinkle > 1e-3 {
-                                                eval_foil_crinkle_grad(pos, 0.000_018 * layer.crinkle)
+                                                eval_foil_crinkle_grad(
+                                                    pos,
+                                                    0.000_018 * layer.crinkle,
+                                                )
                                             } else {
                                                 Vec3::ZERO
                                             };
@@ -1089,7 +1114,8 @@ impl SurfacePoint {
                                         base_color = base_color.lerp(sticker_col, a);
                                         metalness += (sticker_met - metalness) * a;
                                         roughness += (sticker_rgh - roughness) * a;
-                                        let prev_cw = coat_override.map_or(p.coat_weight, |(cw, _)| cw);
+                                        let prev_cw =
+                                            coat_override.map_or(p.coat_weight, |(cw, _)| cw);
                                         coat_override =
                                             Some((prev_cw + (sticker_coat - prev_cw) * a, 0.068));
                                     }
@@ -1135,12 +1161,10 @@ impl SurfacePoint {
                 let w_sm = (1.0 - 0.78 * foil_cover) * (1.0 - 0.75 * chip_mask);
                 roughness =
                     (roughness + mottle * det.smudge_roughness * 1.25 * w_sm).clamp(0.02, 1.0);
-                let oil_dark = (-mottle).clamp(0.0, 1.0)
-                    * (det.smudge_roughness * 1.4).min(0.24)
-                    * w_sm;
-                let dry_lift = mottle.clamp(0.0, 1.0)
-                    * (det.smudge_roughness * 0.35).min(0.06)
-                    * w_sm;
+                let oil_dark =
+                    (-mottle).clamp(0.0, 1.0) * (det.smudge_roughness * 1.4).min(0.24) * w_sm;
+                let dry_lift =
+                    mottle.clamp(0.0, 1.0) * (det.smudge_roughness * 0.35).min(0.06) * w_sm;
                 base_color =
                     base_color * (1.0 - oil_dark) + Vec3::new(0.0045, 0.0044, 0.0042) * dry_lift;
                 if let Some((cw, cr)) = coat_override {
@@ -1206,8 +1230,7 @@ impl SurfacePoint {
         let mut trans_color = Vec3::from_array(p.transmission_color);
         let mut ior = p.specular_ior;
         let mut dispersion = p.transmission_dispersion;
-        let (mut coat, coat_rough_val) =
-            coat_override.unwrap_or((p.coat_weight, p.coat_roughness));
+        let (mut coat, coat_rough_val) = coat_override.unwrap_or((p.coat_weight, p.coat_roughness));
         if dust_sheen > 1e-3 && coat_override.is_none() {
             coat *= 1.0 - 0.55 * dust_sheen;
         }
@@ -1364,7 +1387,9 @@ impl SurfacePoint {
             self.shading_n = self.shading_n.lerp(target, t).normalize();
             let prev_t = self.onb.t;
             let mut onb = Onb::from_normal(self.shading_n);
-            if let Some(t_ortho) = (prev_t - self.shading_n * self.shading_n.dot(prev_t)).try_normalize() {
+            if let Some(t_ortho) =
+                (prev_t - self.shading_n * self.shading_n.dot(prev_t)).try_normalize()
+            {
                 onb.t = t_ortho;
                 onb.b = self.shading_n.cross(t_ortho).normalize();
             }
@@ -1404,8 +1429,12 @@ fn ess_lut() -> &'static EssLut {
             let mut avg_acc = 0.0f32;
             let mut avg5_acc = 0.0f32;
             let mut w_acc = 0.0f32;
-            let ess_row = unsafe { std::slice::from_raw_parts_mut((ess_ptr as *mut f32).add(ir * LUT_N), LUT_N) };
-            let ess5_row = unsafe { std::slice::from_raw_parts_mut((ess5_ptr as *mut f32).add(ir * LUT_N), LUT_N) };
+            let ess_row = unsafe {
+                std::slice::from_raw_parts_mut((ess_ptr as *mut f32).add(ir * LUT_N), LUT_N)
+            };
+            let ess5_row = unsafe {
+                std::slice::from_raw_parts_mut((ess5_ptr as *mut f32).add(ir * LUT_N), LUT_N)
+            };
             for ic in 0..LUT_N {
                 let nov = ((ic as f32 + 0.5) / LUT_N as f32).clamp(0.005, 1.0);
                 let wo = Vec3::new((1.0 - nov * nov).max(0.0).sqrt(), 0.0, nov);
@@ -1444,7 +1473,12 @@ fn ess_lut() -> &'static EssLut {
                 *(ef5avg_ptr as *mut f32).add(ir) = e5a;
             }
         });
-        EssLut { ess, ess_f5, e_avg, e_f5_avg }
+        EssLut {
+            ess,
+            ess_f5,
+            e_avg,
+            e_f5_avg,
+        }
     })
 }
 
@@ -1491,11 +1525,17 @@ pub fn ggx_e_f5_avg(roughness: f32) -> f32 {
 #[inline(always)]
 pub fn fresnel_dielectric(mut cos_i: f32, eta_i: f32, eta_t: f32) -> f32 {
     cos_i = cos_i.clamp(-1.0, 1.0);
-    let (ei, et, ci) = if cos_i < 0.0 { (eta_t, eta_i, -cos_i) } else { (eta_i, eta_t, cos_i) };
+    let (ei, et, ci) = if cos_i < 0.0 {
+        (eta_t, eta_i, -cos_i)
+    } else {
+        (eta_i, eta_t, cos_i)
+    };
     let sin_i2 = (1.0 - ci * ci).max(0.0);
     let eta = ei / et;
     let sin_t2 = eta * eta * sin_i2;
-    if sin_t2 >= 1.0 { return 1.0; }
+    if sin_t2 >= 1.0 {
+        return 1.0;
+    }
     let ct = (1.0 - sin_t2).max(0.0).sqrt();
     let r_parl = (et * ci - ei * ct) / (et * ci + ei * ct);
     let r_perp = (ei * ci - et * ct) / (ei * ci + et * ct);
@@ -1518,11 +1558,16 @@ pub fn fresnel_f82_tint(cos_theta: f32, f0: Vec3, f82_tint: Vec3) -> Vec3 {
 }
 
 /// Belcour & Barla (SIGGRAPH 2017) analytical thin-film iridescence reflectance modulation (0 KB LUT).
-pub fn eval_thin_film_iridescence(cos_theta: f32, thickness_nm: f32, film_ior: f32, base_f0: Vec3) -> Vec3 {
+pub fn eval_thin_film_iridescence(
+    cos_theta: f32,
+    thickness_nm: f32,
+    film_ior: f32,
+    base_f0: Vec3,
+) -> Vec3 {
     let sin_t2 = (1.0 - cos_theta * cos_theta).max(0.0) / (film_ior * film_ior);
     let cos_t = (1.0 - sin_t2).max(0.0).sqrt();
     let opd = 2.0 * film_ior * thickness_nm * cos_t; // optical path difference in nm
-    // 3 CIE-aligned sensitivity wavelengths (R=610nm, G=540nm, B=460nm)
+                                                     // 3 CIE-aligned sensitivity wavelengths (R=610nm, G=540nm, B=460nm)
     let r12 = ((1.0 - film_ior) / (1.0 + film_ior)).powi(2);
     let mut out = [0.0f32; 3];
     let lambdas = [610.0f32, 540.0, 460.0];
@@ -1661,7 +1706,12 @@ pub fn eval_bsdf(sp: &SurfacePoint, wo_w: Vec3, wi_w: Vec3) -> Vec3 {
     if (sp.flags & LOBE_METAL) != 0 || sp.metalness > 1e-4 {
         let mut fm = fresnel_f82_tint(vo_h, sp.base_color, sp.specular_color);
         if (sp.flags & LOBE_THIN_FILM) != 0 && sp.thin_film_weight > 1e-4 {
-            let irid = eval_thin_film_iridescence(vo_h, sp.thin_film_thickness_nm, sp.thin_film_ior, sp.base_color);
+            let irid = eval_thin_film_iridescence(
+                vo_h,
+                sp.thin_film_thickness_nm,
+                sp.thin_film_ior,
+                sp.base_color,
+            );
             fm = fm.lerp(irid, sp.thin_film_weight);
         }
         // Hemispherical average conductor Fresnel (exact for Schlick; matches white F0=1 -> F_avg=1)
@@ -1696,7 +1746,12 @@ pub fn eval_bsdf(sp: &SurfacePoint, wo_w: Vec3, wi_w: Vec3) -> Vec3 {
         };
         let mut f_spec = Vec3::splat(f_diel_h) * sp.specular_weight * sp.specular_color;
         if (sp.flags & LOBE_THIN_FILM) != 0 && sp.thin_film_weight > 1e-4 {
-            let irid = eval_thin_film_iridescence(vo_h, sp.thin_film_thickness_nm, sp.thin_film_ior, Vec3::splat(f0_d));
+            let irid = eval_thin_film_iridescence(
+                vo_h,
+                sp.thin_film_thickness_nm,
+                sp.thin_film_ior,
+                Vec3::splat(f0_d),
+            );
             f_spec = f_spec.lerp(irid * sp.specular_weight, sp.thin_film_weight);
         }
         // Exact hemispherical average of Schlick Fresnel: (20/21)*F0 + (1/21)
@@ -1711,16 +1766,23 @@ pub fn eval_bsdf(sp: &SurfacePoint, wo_w: Vec3, wi_w: Vec3) -> Vec3 {
             let ess5_o = ggx_ess_f5(wo.z, sp.roughness);
             let ess5_i = ggx_ess_f5(wi.z, sp.roughness);
             let e5_avg = ggx_e_f5_avg(sp.roughness);
-            let e_spec_o = (sp.specular_weight * (f0_d * ess_o + (1.0 - f0_d) * ess5_o + (1.0 - ess_o) * f_ms_d)).clamp(0.0, 0.995);
-            let e_spec_i = (sp.specular_weight * (f0_d * ess_i + (1.0 - f0_d) * ess5_i + (1.0 - ess_i) * f_ms_d)).clamp(0.0, 0.995);
-            let e_spec_avg = (sp.specular_weight * (f0_d * e_avg + (1.0 - f0_d) * e5_avg + (1.0 - e_avg) * f_ms_d)).clamp(0.0, 0.995);
+            let e_spec_o = (sp.specular_weight
+                * (f0_d * ess_o + (1.0 - f0_d) * ess5_o + (1.0 - ess_o) * f_ms_d))
+                .clamp(0.0, 0.995);
+            let e_spec_i = (sp.specular_weight
+                * (f0_d * ess_i + (1.0 - f0_d) * ess5_i + (1.0 - ess_i) * f_ms_d))
+                .clamp(0.0, 0.995);
+            let e_spec_avg = (sp.specular_weight
+                * (f0_d * e_avg + (1.0 - f0_d) * e5_avg + (1.0 - e_avg) * f_ms_d))
+                .clamp(0.0, 0.995);
             let num = (1.0 - e_spec_o) * (1.0 - e_spec_i);
             let t_sub = Vec3::new(
                 num / (1.0 - sp.base_color.x * e_spec_avg).max(1e-4),
                 num / (1.0 - sp.base_color.y * e_spec_avg).max(1e-4),
                 num / (1.0 - sp.base_color.z * e_spec_avg).max(1e-4),
             );
-            f_diel_diff = eval_eon_diffuse(sp.base_color, sp.diffuse_roughness, wi, wo) * t_sub * opaque_w;
+            f_diel_diff =
+                eval_eon_diffuse(sp.base_color, sp.diffuse_roughness, wi, wo) * t_sub * opaque_w;
         }
     }
 
@@ -1750,16 +1812,23 @@ pub fn eval_bsdf(sp: &SurfacePoint, wo_w: Vec3, wi_w: Vec3) -> Vec3 {
             0.0
         };
         let coat_lobe = Vec3::splat(fc * dc * gc / denom + sp.coat_weight * f_ms_c * kc_c);
-        let e_coat_o = (sp.coat_weight * (f0_c * ess_co + (1.0 - f0_c) * ess5_co + (1.0 - ess_co) * f_ms_c)).clamp(0.0, 0.995);
-        let e_coat_i = (sp.coat_weight * (f0_c * ess_ci + (1.0 - f0_c) * ess5_ci + (1.0 - ess_ci) * f_ms_c)).clamp(0.0, 0.995);
-        let e_coat_avg = (sp.coat_weight * (f0_c * e_cavg + (1.0 - f0_c) * e5_cavg + (1.0 - e_cavg) * f_ms_c)).clamp(0.0, 0.995);
+        let e_coat_o = (sp.coat_weight
+            * (f0_c * ess_co + (1.0 - f0_c) * ess5_co + (1.0 - ess_co) * f_ms_c))
+            .clamp(0.0, 0.995);
+        let e_coat_i = (sp.coat_weight
+            * (f0_c * ess_ci + (1.0 - f0_c) * ess5_ci + (1.0 - ess_ci) * f_ms_c))
+            .clamp(0.0, 0.995);
+        let e_coat_avg = (sp.coat_weight
+            * (f0_c * e_cavg + (1.0 - f0_c) * e5_cavg + (1.0 - e_cavg) * f_ms_c))
+            .clamp(0.0, 0.995);
         // Specular substrate uses symmetric `1 - max(E_o, E_i)` (exact at mirror peak, strictly <= 1);
         // Diffuse substrate uses exact reciprocal slab factor `(1 - E_o)(1 - E_i) / (1 - E_avg)`.
         let coat_trans_spec = 1.0 - e_coat_o.max(e_coat_i);
         let coat_trans_diff = (1.0 - e_coat_o) * (1.0 - e_coat_i) / (1.0 - e_coat_avg).max(1e-4);
         let coat_tint = Vec3::ONE.lerp(sp.coat_color, sp.coat_weight);
         // #5: ASWF OpenPBR v1.1.2 §6.3 per-channel RGB internal TIR coat darkening (`deltaDark`)
-        let kr = 1.0 - (1.0 - fresnel_dielectric(0.5, 1.0, sp.coat_ior)) / (sp.coat_ior * sp.coat_ior);
+        let kr =
+            1.0 - (1.0 - fresnel_dielectric(0.5, 1.0, sp.coat_ior)) / (sp.coat_ior * sp.coat_ior);
         let alb = sp.base_color.clamp(0.0, 1.0);
         let dark_rgb = Vec3::new(
             (1.0 - kr) / (1.0 - alb.x * kr).max(1e-4),
@@ -1815,12 +1884,15 @@ pub fn eval_bsdf_pdf(sp: &SurfacePoint, wo_w: Vec3, wi_w: Vec3) -> f32 {
     if wo.z > 1e-5 && wi.z < -1e-5 {
         return eval_rough_transmission(sp, wo, wi).map_or(0.0, |t| t.pdf);
     }
-    if wo.z <= 1e-5 || wi.z <= 1e-5 { return 0.0; }
+    if wo.z <= 1e-5 || wi.z <= 1e-5 {
+        return 0.0;
+    }
 
     let (w_coat, w_spec, w_diff, _w_trans) = lobe_weights(sp, wo.z, sp.front_face);
     let h = (wo + wi).normalize();
 
-    let pdf_spec = ggx_d(h, sp.alpha_x, sp.alpha_y) * ggx_g1(wo, sp.alpha_x, sp.alpha_y) / (4.0 * wo.z).max(1e-6);
+    let pdf_spec = ggx_d(h, sp.alpha_x, sp.alpha_y) * ggx_g1(wo, sp.alpha_x, sp.alpha_y)
+        / (4.0 * wo.z).max(1e-6);
     let pdf_diff = wi.z * INV_PI;
     let mut pdf = w_spec * pdf_spec + w_diff * pdf_diff;
     if w_coat > 1e-4 {
@@ -1846,7 +1918,11 @@ struct TransmissionEval {
 /// carries, shared by `sample_bsdf` and `eval_rough_transmission`.
 #[inline]
 fn transmission_scale(sp: &SurfacePoint, w_coat: f32) -> Vec3 {
-    let tint = if sp.transmission_depth > 0.0 { Vec3::ONE } else { sp.transmission_color };
+    let tint = if sp.transmission_depth > 0.0 {
+        Vec3::ONE
+    } else {
+        sp.transmission_color
+    };
     tint * ((1.0 - w_coat) * (1.0 - sp.metalness) * sp.transmission_weight)
 }
 
@@ -1854,7 +1930,11 @@ fn transmission_scale(sp: &SurfacePoint, w_coat: f32) -> Vec3 {
 /// sides, so it always enters from air and never totally internally reflects.
 #[inline]
 fn refraction_etas(sp: &SurfacePoint) -> (f32, f32) {
-    if sp.front_face || sp.thin_walled { (1.0, sp.ior) } else { (sp.ior, 1.0) }
+    if sp.front_face || sp.thin_walled {
+        (1.0, sp.ior)
+    } else {
+        (sp.ior, 1.0)
+    }
 }
 
 /// Rough transmission in the local frame, `wo.z > 0 > wi.z`.
@@ -1882,7 +1962,8 @@ fn eval_rough_transmission(sp: &SurfacePoint, wo: Vec3, wi: Vec3) -> Option<Tran
         }
         let d = ggx_d(h, ax, ay);
         let fresnel = fresnel_dielectric(cos_oh, 1.0, sp.ior);
-        let f = scale * ((1.0 - fresnel) * d * ggx_g2(wo, wi_up, ax, ay) / (4.0 * wo.z * wi_up.z).max(1e-7));
+        let f = scale
+            * ((1.0 - fresnel) * d * ggx_g2(wo, wi_up, ax, ay) / (4.0 * wo.z * wi_up.z).max(1e-7));
         let pdf = w_trans * ggx_g1(wo, ax, ay) * d / (4.0 * wo.z).max(1e-7);
         return Some(TransmissionEval { f, pdf });
     }
@@ -1905,7 +1986,9 @@ fn eval_rough_transmission(sp: &SurfacePoint, wo: Vec3, wi: Vec3) -> Option<Tran
     let d = ggx_d(h, ax, ay);
     let jacobian = -cos_ih / (denom * denom);
     let fresnel = fresnel_dielectric(cos_oh, eta_i, eta_t);
-    let f = scale * ((1.0 - fresnel) * d * ggx_g2(wo, wi_up, ax, ay) * cos_oh * jacobian / (wo.z * wi_up.z).max(1e-7));
+    let f = scale
+        * ((1.0 - fresnel) * d * ggx_g2(wo, wi_up, ax, ay) * cos_oh * jacobian
+            / (wo.z * wi_up.z).max(1e-7));
     let pdf = w_trans * ggx_g1(wo, ax, ay) * d * cos_oh * jacobian / wo.z;
     Some(TransmissionEval { f, pdf })
 }
@@ -1918,7 +2001,11 @@ fn lobe_weights(sp: &SurfacePoint, nov: f32, front_face: bool) -> (f32, f32, f32
         0.0
     };
     let rem = 1.0 - f_coat;
-    let (eta_i, eta_t) = if front_face || sp.thin_walled { (1.0, sp.ior) } else { (sp.ior, 1.0) };
+    let (eta_i, eta_t) = if front_face || sp.thin_walled {
+        (1.0, sp.ior)
+    } else {
+        (sp.ior, 1.0)
+    };
     let f_diel = fresnel_dielectric(nov, eta_i, eta_t) * sp.specular_weight;
     let w_metal = sp.metalness;
     let w_diel = 1.0 - w_metal;
@@ -1940,9 +2027,17 @@ fn lobe_weights(sp: &SurfacePoint, nov: f32, front_face: bool) -> (f32, f32, f32
 }
 
 /// Importance-sample OpenPBR v1.1.2 BSDF (Clearcoat, Anisotropic VNDF GGX, EON Diffuse, Dielectric Transmission).
-pub fn sample_bsdf(sp: &SurfacePoint, wo_w: Vec3, u_lobe: f32, u: Vec2, front_face: bool) -> Option<BsdfSample> {
+pub fn sample_bsdf(
+    sp: &SurfacePoint,
+    wo_w: Vec3,
+    u_lobe: f32,
+    u: Vec2,
+    front_face: bool,
+) -> Option<BsdfSample> {
     let wo = sp.onb.to_local(wo_w);
-    if wo.z <= 1e-5 { return None; }
+    if wo.z <= 1e-5 {
+        return None;
+    }
 
     let (w_coat, w_spec, w_diff, w_trans) = lobe_weights(sp, wo.z, front_face);
 
@@ -1951,19 +2046,27 @@ pub fn sample_bsdf(sp: &SurfacePoint, wo_w: Vec3, u_lobe: f32, u: Vec2, front_fa
         let (eta_i, eta_t) = refraction_etas(sp);
         let eta = eta_i / eta_t;
         let rough = sp.roughness >= ROUGH_TRANSMISSION_MIN;
-        let h = if rough { sample_ggx_vndf(wo, sp.alpha_x, sp.alpha_y, u) } else { Vec3::Z };
+        let h = if rough {
+            sample_ggx_vndf(wo, sp.alpha_x, sp.alpha_y, u)
+        } else {
+            Vec3::Z
+        };
         let cos_i = wo.dot(h).clamp(0.0, 1.0);
         let wi_local = if sp.thin_walled {
             // Microfacet reflection mirrored through the sheet (`-wo` when smooth).
             let r = (-wo).reflect(h).normalize();
-            if r.z <= 1e-5 { return None; }
+            if r.z <= 1e-5 {
+                return None;
+            }
             Vec3::new(r.x, r.y, -r.z)
         } else {
             let sin2_t = eta * eta * (1.0 - cos_i * cos_i).max(0.0);
             if sin2_t >= 1.0 {
                 // Total internal reflection
                 let r_local = (-wo).reflect(h).normalize();
-                let tir_w = ((1.0 - w_coat) * (1.0 - sp.metalness) * sp.transmission_weight / w_trans.max(1e-5)).min(4.0);
+                let tir_w = ((1.0 - w_coat) * (1.0 - sp.metalness) * sp.transmission_weight
+                    / w_trans.max(1e-5))
+                .min(4.0);
                 return Some(BsdfSample {
                     wi: sp.onb.to_world(r_local),
                     weight: Vec3::splat(tir_w),
@@ -1975,14 +2078,20 @@ pub fn sample_bsdf(sp: &SurfacePoint, wo_w: Vec3, u_lobe: f32, u: Vec2, front_fa
             let cos_t = (1.0 - sin2_t).sqrt();
             (h * (eta * cos_i - cos_t) - wo * eta).normalize()
         };
-        if wi_local.z >= -1e-5 { return None; }
+        if wi_local.z >= -1e-5 {
+            return None;
+        }
 
         if rough {
             // Weight and pdf come from the same evaluation NEE uses, so MIS stays consistent.
             let t = eval_rough_transmission(sp, wo, wi_local)?;
-            if t.pdf <= 1e-7 { return None; }
+            if t.pdf <= 1e-7 {
+                return None;
+            }
             let weight = t.f * (-wi_local.z / t.pdf);
-            if !weight.is_finite() { return None; }
+            if !weight.is_finite() {
+                return None;
+            }
             return Some(BsdfSample {
                 wi: sp.onb.to_world(wi_local),
                 weight: weight.max(Vec3::ZERO),
@@ -1993,8 +2102,13 @@ pub fn sample_bsdf(sp: &SurfacePoint, wo_w: Vec3, u_lobe: f32, u: Vec2, front_fa
         }
 
         let f_micro = fresnel_dielectric(cos_i, eta_i, eta_t);
-        let tint = if sp.transmission_depth > 0.0 { Vec3::ONE } else { sp.transmission_color };
-        let trans_num = (1.0 - w_coat) * (1.0 - sp.metalness) * sp.transmission_weight * (1.0 - f_micro);
+        let tint = if sp.transmission_depth > 0.0 {
+            Vec3::ONE
+        } else {
+            sp.transmission_color
+        };
+        let trans_num =
+            (1.0 - w_coat) * (1.0 - sp.metalness) * sp.transmission_weight * (1.0 - f_micro);
         return Some(BsdfSample {
             wi: sp.onb.to_world(wi_local),
             weight: tint * (trans_num / w_trans.max(1e-5)).min(4.0),
@@ -2018,14 +2132,20 @@ pub fn sample_bsdf(sp: &SurfacePoint, wo_w: Vec3, u_lobe: f32, u: Vec2, front_fa
         crate::sampler::sample_cosine_hemisphere(u)
     };
 
-    if wi_local.z <= 1e-5 { return None; }
+    if wi_local.z <= 1e-5 {
+        return None;
+    }
     let wi_w = sp.onb.to_world(wi_local);
     let f = eval_bsdf(sp, wo_w, wi_w);
     let pdf = eval_bsdf_pdf(sp, wo_w, wi_w);
-    if pdf <= 1e-7 { return None; }
+    if pdf <= 1e-7 {
+        return None;
+    }
 
     let w_raw = f * (wi_local.z / pdf);
-    if !w_raw.is_finite() { return None; }
+    if !w_raw.is_finite() {
+        return None;
+    }
 
     Some(BsdfSample {
         wi: wi_w,
@@ -2066,7 +2186,16 @@ pub fn white_furnace_check() -> (f32, f32) {
             pbr.coat_darkening = 0.0;
             pbr.recompute_flags();
             let mat = Material::from_pbr("furnace", pbr);
-            let sp = SurfacePoint::resolve(&mat, &[], Vec3::ZERO, Vec3::Z, Vec3::Z, [1.0, 0.0, 0.0, 1.0], Vec2::ZERO, true);
+            let sp = SurfacePoint::resolve(
+                &mat,
+                &[],
+                Vec3::ZERO,
+                Vec3::Z,
+                Vec3::Z,
+                [1.0, 0.0, 0.0, 1.0],
+                Vec2::ZERO,
+                true,
+            );
             for &cos_o in &[0.15f32, 0.5, 0.95] {
                 let wo = Vec3::new((1.0 - cos_o * cos_o).sqrt(), 0.0, cos_o);
                 let mut sum = 0.0f32;
@@ -2114,7 +2243,16 @@ mod tests {
             pbr.coat_darkening = 0.0;
             pbr.recompute_flags();
             let mat = Material::from_pbr("furnace", pbr);
-            let sp = SurfacePoint::resolve(&mat, &[], Vec3::ZERO, Vec3::Z, Vec3::Z, [1.0, 0.0, 0.0, 1.0], Vec2::ZERO, true);
+            let sp = SurfacePoint::resolve(
+                &mat,
+                &[],
+                Vec3::ZERO,
+                Vec3::Z,
+                Vec3::Z,
+                [1.0, 0.0, 0.0, 1.0],
+                Vec2::ZERO,
+                true,
+            );
             for &cos_o in &[0.15f32, 0.5, 0.95] {
                 let wo = Vec3::new((1.0 - cos_o * cos_o).sqrt(), 0.0, cos_o);
                 let mut sum = 0.0f32;

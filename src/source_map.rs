@@ -14,7 +14,10 @@ impl SourceMap {
                 line_starts.push(idx + 1);
             }
         }
-        Self { line_starts, len: src.len() }
+        Self {
+            line_starts,
+            len: src.len(),
+        }
     }
 
     pub fn line_col(&self, offset: usize) -> (usize, usize) {
@@ -25,6 +28,4 @@ impl SourceMap {
         };
         (line_idx + 1, offset - self.line_starts[line_idx] + 1)
     }
-
-
 }

@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use clipen_geom::{path::DEFAULT_CUBIC_TOL, Path2D, PrimitiveHint, Segment, Subpath};
-use clipen_scene::{BlendMode, Document, FillRule, GradientInterp, GradientStop, Paint, StrokeStyle};
+use clipen_scene::{
+    BlendMode, Document, FillRule, GradientInterp, GradientStop, Paint, StrokeStyle,
+};
 use clipen_topo::build_arrowhead;
 
 /// Configuration for SVG output (matches Illustrator 2027 `SVGOMGOptions.eve`).
@@ -139,7 +141,11 @@ pub fn export_svg(doc: &Document, opts: SvgOptions) -> String {
             let mut decl = format!("fill:{fill_val};");
             if let Some(st) = primary_stroke {
                 let sp = emit_paint(&st.paint, xf, &mut defs, &mut def_id, opts.precision, nl);
-                let _ = write!(decl, "stroke:{sp};stroke-width:{};", fmt_num(st.width, opts.precision));
+                let _ = write!(
+                    decl,
+                    "stroke:{sp};stroke-width:{};",
+                    fmt_num(st.width, opts.precision)
+                );
             } else {
                 decl.push_str("stroke:none;");
             }
@@ -229,7 +235,14 @@ pub fn export_svg(doc: &Document, opts: SvgOptions) -> String {
             } else {
                 cached_d.clone()
             };
-            let sp = emit_paint(&extra_s.paint, xf, &mut defs, &mut def_id, opts.precision, nl);
+            let sp = emit_paint(
+                &extra_s.paint,
+                xf,
+                &mut defs,
+                &mut def_id,
+                opts.precision,
+                nl,
+            );
             let sa = format_stroke_attrs(&sp, extra_s, opts.precision);
             let _ = write!(
                 body,
@@ -364,7 +377,11 @@ fn emit_paint(
             let c = xf.apply(*center);
             let f_attr = if let Some(fp) = focal {
                 let f = xf.apply(*fp);
-                format!(" fx=\"{}\" fy=\"{}\"", fmt_num(f.x, prec), fmt_num(f.y, prec))
+                format!(
+                    " fx=\"{}\" fy=\"{}\"",
+                    fmt_num(f.x, prec),
+                    fmt_num(f.y, prec)
+                )
             } else {
                 String::new()
             };
@@ -435,7 +452,10 @@ fn emit_svg_stops(stops: &[GradientStop], interp: GradientInterp, defs: &mut Str
 }
 
 fn format_stroke_attrs(color: &str, st: &StrokeStyle, prec: usize) -> String {
-    let mut s = format!(" stroke=\"{color}\" stroke-width=\"{}\"", fmt_num(st.width, prec));
+    let mut s = format!(
+        " stroke=\"{color}\" stroke-width=\"{}\"",
+        fmt_num(st.width, prec)
+    );
     let cap = match st.cap {
         clipen_topo::CapStyle::Butt => "butt",
         clipen_topo::CapStyle::Round => "round",
@@ -467,7 +487,12 @@ fn append_subpath_d(sp: &Subpath, prec: usize, out: &mut String) {
     let Some(start) = sp.start() else {
         return;
     };
-    let _ = write!(out, "M{} {}", fmt_num(start.x, prec), fmt_num(start.y, prec));
+    let _ = write!(
+        out,
+        "M{} {}",
+        fmt_num(start.x, prec),
+        fmt_num(start.y, prec)
+    );
     let mut last_cmd = 'M';
     for seg in &sp.segments {
         match seg {

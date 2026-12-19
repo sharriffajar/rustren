@@ -78,7 +78,9 @@ impl GltfAnimator {
             let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
             let kind = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap());
             let start = pos + 8;
-            let end = start.checked_add(len).ok_or_else(|| "GLB chunk overflow".to_string())?;
+            let end = start
+                .checked_add(len)
+                .ok_or_else(|| "GLB chunk overflow".to_string())?;
             if end > bytes.len() {
                 return Err("truncated GLB chunk".into());
             }
@@ -99,7 +101,11 @@ impl GltfAnimator {
     }
 
     fn from_parsed_json(root: &Value, bin: &[u8]) -> Result<Self, String> {
-        let nodes_j = root.get("nodes").and_then(Value::as_array).cloned().unwrap_or_default();
+        let nodes_j = root
+            .get("nodes")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let meshes_len = root
             .get("meshes")
             .and_then(Value::as_array)
@@ -234,7 +240,11 @@ impl GltfAnimator {
                     let Some(target) = ch.get("target") else {
                         continue;
                     };
-                    let Some(node_idx) = target.get("node").and_then(Value::as_u64).map(|n| n as usize) else {
+                    let Some(node_idx) = target
+                        .get("node")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize)
+                    else {
                         continue;
                     };
                     if node_idx >= nodes.len() {
@@ -251,10 +261,18 @@ impl GltfAnimator {
                         Some("CUBICSPLINE") => Interp::CubicSpline,
                         _ => Interp::Linear,
                     };
-                    let Some(input_idx) = sampler_j.get("input").and_then(Value::as_u64).map(|n| n as usize) else {
+                    let Some(input_idx) = sampler_j
+                        .get("input")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize)
+                    else {
                         continue;
                     };
-                    let Some(output_idx) = sampler_j.get("output").and_then(Value::as_u64).map(|n| n as usize) else {
+                    let Some(output_idx) = sampler_j
+                        .get("output")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize)
+                    else {
                         continue;
                     };
                     let keys = match read_accessor_f32(root, bin, input_idx, 1) {
@@ -369,7 +387,11 @@ impl GltfAnimator {
                 if let Some(&(_, d)) = deltas.iter().find(|(ni, _)| *ni == i) {
                     local = local
                         * Mat4::from_translation(d.translation)
-                        * Mat4::from_euler_deg(d.rotation_deg.x, d.rotation_deg.y, d.rotation_deg.z)
+                        * Mat4::from_euler_deg(
+                            d.rotation_deg.x,
+                            d.rotation_deg.y,
+                            d.rotation_deg.z,
+                        )
                         * Mat4::from_scale(d.scale);
                 }
                 local
@@ -398,7 +420,14 @@ impl GltfAnimator {
         }
         let root_parent = Mat4::yup_to_zup();
         for &r in &self.roots {
-            visit(r, root_parent, &self.nodes, &local_mats, &mut worlds, &mut visited);
+            visit(
+                r,
+                root_parent,
+                &self.nodes,
+                &local_mats,
+                &mut worlds,
+                &mut visited,
+            );
         }
         worlds
     }
@@ -454,7 +483,9 @@ fn read_accessor_f32(
         .and_then(Value::as_u64)
         .unwrap_or(5126);
     if component_type != 5126 {
-        return Err(format!("unsupported animation componentType {component_type}"));
+        return Err(format!(
+            "unsupported animation componentType {component_type}"
+        ));
     }
     let count = acc.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
     let acc_type = acc.get("type").and_then(Value::as_str).unwrap_or("SCALAR");
@@ -467,7 +498,9 @@ fn read_accessor_f32(
         _ => return Err(format!("unsupported accessor type {acc_type}")),
     };
     if comps != expected_comps {
-        return Err(format!("unexpected accessor comps {comps} != {expected_comps}"));
+        return Err(format!(
+            "unexpected accessor comps {comps} != {expected_comps}"
+        ));
     }
     let bv_idx = acc
         .get("bufferView")
@@ -549,12 +582,7 @@ fn sample_vec(ch: &ChannelSampler, t: f32, comps: usize) -> Vec<f32> {
             let h01 = -2.0 * u3 + 3.0 * u2;
             let h11 = u3 - u2;
             (0..comps)
-                .map(|c| {
-                    h00 * v0[c]
-                        + h10 * dt * out_tan[c]
-                        + h01 * v1[c]
-                        + h11 * dt * in_tan[c]
-                })
+                .map(|c| h00 * v0[c] + h10 * dt * out_tan[c] + h01 * v1[c] + h11 * dt * in_tan[c])
                 .collect()
         }
     }
@@ -670,11 +698,19 @@ mod tests {
             comps: 3,
             interp,
         };
-        let step = ch(Interp::Step, vec![0.0, 1.0], vec![0.0, 0.0, 0.0, 5.0, 0.0, 0.0]);
+        let step = ch(
+            Interp::Step,
+            vec![0.0, 1.0],
+            vec![0.0, 0.0, 0.0, 5.0, 0.0, 0.0],
+        );
         assert_eq!(sample_vec(&step, 0.5, 3), vec![0.0, 0.0, 0.0]);
         assert_eq!(sample_vec(&step, 1.0, 3), vec![5.0, 0.0, 0.0]);
 
-        let lin = ch(Interp::Linear, vec![0.0, 2.0], vec![0.0, 0.0, 0.0, 10.0, 0.0, 0.0]);
+        let lin = ch(
+            Interp::Linear,
+            vec![0.0, 2.0],
+            vec![0.0, 0.0, 0.0, 10.0, 0.0, 0.0],
+        );
         let mid = sample_vec(&lin, 1.0, 3);
         assert!((mid[0] - 5.0).abs() < 1e-5);
 

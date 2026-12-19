@@ -44,7 +44,10 @@ fn build_studio_scene() -> Scene {
 fn test_white_furnace_energy_conservation() {
     let (lo, hi) = white_furnace_check();
     eprintln!("furnace range = {lo:.4}..{hi:.4}");
-    assert!(lo >= 0.90 && hi <= 1.08, "furnace out of range: {lo:.4}..{hi:.4}");
+    assert!(
+        lo >= 0.90 && hi <= 1.08,
+        "furnace out of range: {lo:.4}..{hi:.4}"
+    );
 }
 
 #[test]
@@ -104,7 +107,10 @@ fn test_fast_eevee_and_cycles_pt_strict_pass_and_determinism() {
     let f1 = render_scene(&scene, &cfg_fast);
     let f2 = render_scene(&scene, &cfg_fast);
     assert!(f1.audit.strict_pass, "fast strict failed:\n{}", f1.summary);
-    assert_eq!(f1.audit.hash, f2.audit.hash, "fast render must be deterministic");
+    assert_eq!(
+        f1.audit.hash, f2.audit.hash,
+        "fast render must be deterministic"
+    );
 
     // 2. Cycles-Lite Path Tracing mode (8 spp + Welford À-Trous + PBR Neutral)
     let mut cfg_pt = RenderConfig::default();
@@ -116,7 +122,10 @@ fn test_fast_eevee_and_cycles_pt_strict_pass_and_determinism() {
     let p1 = render_scene(&scene, &cfg_pt);
     let p2 = render_scene(&scene, &cfg_pt);
     assert!(p1.audit.strict_pass, "pt strict failed:\n{}", p1.summary);
-    assert_eq!(p1.audit.hash, p2.audit.hash, "pt render must be deterministic");
+    assert_eq!(
+        p1.audit.hash, p2.audit.hash,
+        "pt render must be deterministic"
+    );
 }
 
 #[test]
@@ -149,13 +158,21 @@ fn test_glb_hullyeah_interop_hulls_and_embedded_png() {
     let mut bin: Vec<u8> = Vec::new();
     // 3 vertices (VEC3 f32 = 36 bytes)
     let verts: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-    for v in &verts { for c in v { bin.extend_from_slice(&c.to_le_bytes()); } }
+    for v in &verts {
+        for c in v {
+            bin.extend_from_slice(&c.to_le_bytes());
+        }
+    }
     // 3 indices (u16 = 6 bytes + 2 pad)
-    for i in [0u16, 1, 2] { bin.extend_from_slice(&i.to_le_bytes()); }
+    for i in [0u16, 1, 2] {
+        bin.extend_from_slice(&i.to_le_bytes());
+    }
     bin.extend_from_slice(&[0u8, 0]);
     let png_off = bin.len();
     bin.extend_from_slice(&png);
-    while bin.len() % 4 != 0 { bin.push(0); }
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
 
     let json = format!(
         r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{}}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":6}},{{"buffer":0,"byteOffset":{},"byteLength":{}}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}},{{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}}],"images":[{{"bufferView":2,"mimeType":"image/png"}}],"textures":[{{"source":0}}],"materials":[{{"name":"baked","pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}},"metallicFactor":0.2,"roughnessFactor":0.4}}}}],"meshes":[{{"name":"part_visual","primitives":[{{"attributes":{{"POSITION":0}},"indices":1,"material":0}}]}},{{"name":"UCX_part_0","primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}],"nodes":[{{"name":"part_visual","mesh":0}},{{"name":"UCX_part_0","mesh":1}}]}}"#,
@@ -164,7 +181,9 @@ fn test_glb_hullyeah_interop_hulls_and_embedded_png() {
         png.len()
     );
     let mut jbytes = json.into_bytes();
-    while jbytes.len() % 4 != 0 { jbytes.push(b' '); }
+    while jbytes.len() % 4 != 0 {
+        jbytes.push(b' ');
+    }
 
     let total_len = 12 + 8 + jbytes.len() + 8 + bin.len();
     let mut glb = Vec::with_capacity(total_len);
@@ -228,9 +247,20 @@ fn test_realtime_mode_csm_taa_and_fxaa() {
     cfg_fxaa.fxaa_enabled = true;
     let r1 = render_scene(&scene, &cfg_fxaa);
     let r2 = render_scene(&scene, &cfg_fxaa);
-    assert!(r1.audit.strict_pass, "realtime fxaa strict failed:\n{}", r1.summary);
-    assert!(r1.summary.contains("cpu:realtime") && r1.summary.contains("csm=3") && r1.summary.contains("fxaa"));
-    assert_eq!(r1.audit.hash, r2.audit.hash, "realtime fxaa must be deterministic");
+    assert!(
+        r1.audit.strict_pass,
+        "realtime fxaa strict failed:\n{}",
+        r1.summary
+    );
+    assert!(
+        r1.summary.contains("cpu:realtime")
+            && r1.summary.contains("csm=3")
+            && r1.summary.contains("fxaa")
+    );
+    assert_eq!(
+        r1.audit.hash, r2.audit.hash,
+        "realtime fxaa must be deterministic"
+    );
 
     // 2. Multi-frame Halton-jittered YCoCg TAA + Catmull-Rom + CAS (4 frames)
     let mut cfg_taa = cfg_fxaa;
@@ -238,9 +268,16 @@ fn test_realtime_mode_csm_taa_and_fxaa() {
     cfg_taa.rt_sharpen = 0.35;
     let t1 = render_scene(&scene, &cfg_taa);
     let t2 = render_scene(&scene, &cfg_taa);
-    assert!(t1.audit.strict_pass, "realtime taa strict failed:\n{}", t1.summary);
+    assert!(
+        t1.audit.strict_pass,
+        "realtime taa strict failed:\n{}",
+        t1.summary
+    );
     assert!(t1.summary.contains("taa=4"));
-    assert_eq!(t1.audit.hash, t2.audit.hash, "realtime taa must be deterministic");
+    assert_eq!(
+        t1.audit.hash, t2.audit.hash,
+        "realtime taa must be deterministic"
+    );
 
     // 3. Schuiten-style internal render_scale (0.75) + bilinear upscale + CAS
     let mut cfg_scaled = cfg_taa;
@@ -250,8 +287,15 @@ fn test_realtime_mode_csm_taa_and_fxaa() {
     assert_eq!(s1.buffers.width, 96);
     assert_eq!(s1.buffers.height, 96);
     assert_eq!(s1.rgba8.len(), 128 * 128 * 4);
-    assert!(s1.audit.strict_pass, "realtime scaled strict failed:\n{}", s1.summary);
-    assert_eq!(s1.audit.hash, s2.audit.hash, "realtime scaled must be deterministic");
+    assert!(
+        s1.audit.strict_pass,
+        "realtime scaled strict failed:\n{}",
+        s1.summary
+    );
+    assert_eq!(
+        s1.audit.hash, s2.audit.hash,
+        "realtime scaled must be deterministic"
+    );
 }
 
 #[test]
@@ -260,9 +304,13 @@ fn test_gltf_camera_lights_data_uri_and_rt_sheen() {
     // 3 vertices (36 bytes) + 3 u16 indices (6 bytes) + 2 pad = 44 bytes -> base64
     let mut bin: Vec<u8> = Vec::new();
     for v in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-        for c in v { bin.extend_from_slice(&c.to_le_bytes()); }
+        for c in v {
+            bin.extend_from_slice(&c.to_le_bytes());
+        }
     }
-    for i in [0u16, 1, 2] { bin.extend_from_slice(&i.to_le_bytes()); }
+    for i in [0u16, 1, 2] {
+        bin.extend_from_slice(&i.to_le_bytes());
+    }
     bin.extend_from_slice(&[0u8, 0]);
     const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut b64 = String::new();
@@ -273,19 +321,40 @@ fn test_gltf_camera_lights_data_uri_and_rt_sheen() {
         let n = (b0 << 16) | (b1 << 8) | b2;
         b64.push(B64[((n >> 18) & 63) as usize] as char);
         b64.push(B64[((n >> 12) & 63) as usize] as char);
-        b64.push(if chunk.len() > 1 { B64[((n >> 6) & 63) as usize] as char } else { '=' });
-        b64.push(if chunk.len() > 2 { B64[(n & 63) as usize] as char } else { '=' });
+        b64.push(if chunk.len() > 1 {
+            B64[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        b64.push(if chunk.len() > 2 {
+            B64[(n & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     let gltf = format!(
         r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{},"uri":"data:application/octet-stream;base64,{}"}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":6}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}},{{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}}],"cameras":[{{"type":"perspective","perspective":{{"yfov":0.8726646,"znear":0.05,"zfar":200.0}}}}],"extensions":{{"KHR_lights_punctual":{{"lights":[{{"name":"spot0","type":"spot","color":[1,0.9,0.8],"intensity":120,"spot":{{"innerConeAngle":0.2,"outerConeAngle":0.6}}}}]}}}},"meshes":[{{"name":"tri","primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}],"nodes":[{{"name":"tri_node","mesh":0}},{{"name":"cam_node","camera":0,"translation":[0,1,4]}},{{"name":"light_node","translation":[2,3,2],"extensions":{{"KHR_lights_punctual":{{"light":0}}}}}}]}}"#,
-        bin.len(), b64
+        bin.len(),
+        b64
     );
     let mut scene = Scene::default();
-    let objs = load_scene_bytes(&mut scene, gltf.as_bytes(), "gltf", "test_gltf").expect("gltf data uri load");
+    let objs = load_scene_bytes(&mut scene, gltf.as_bytes(), "gltf", "test_gltf")
+        .expect("gltf data uri load");
     assert_eq!(objs.len(), 1);
-    assert!(scene.camera_from_asset, "embedded glTF camera must set camera_from_asset");
-    assert!((scene.camera.fov_y_deg - 50.0).abs() < 0.2, "expected ~50 deg fov, got {}", scene.camera.fov_y_deg);
-    assert_eq!(scene.lights.len(), 1, "expected 1 KHR_lights_punctual spot light");
+    assert!(
+        scene.camera_from_asset,
+        "embedded glTF camera must set camera_from_asset"
+    );
+    assert!(
+        (scene.camera.fov_y_deg - 50.0).abs() < 0.2,
+        "expected ~50 deg fov, got {}",
+        scene.camera.fov_y_deg
+    );
+    assert_eq!(
+        scene.lights.len(),
+        1,
+        "expected 1 KHR_lights_punctual spot light"
+    );
 
     // Verify Real-Time sheen lobe brightens dark velvet cloth
     let mut sc_no_sheen = build_studio_scene();
@@ -300,12 +369,18 @@ fn test_gltf_camera_lights_data_uri_and_rt_sheen() {
     sc_sheen.materials[2].pbr.fuzz_roughness = 0.5;
 
     let mut cfg = RenderConfig::default();
-    cfg.width = 96; cfg.height = 96; cfg.engine = RenderEngineKind::Realtime; cfg.strict = false;
+    cfg.width = 96;
+    cfg.height = 96;
+    cfg.engine = RenderEngineKind::Realtime;
+    cfg.strict = false;
     let r_off = render_scene(&sc_no_sheen, &cfg);
     let r_on = render_scene(&sc_sheen, &cfg);
     let red_off: f32 = r_off.buffers.beauty.iter().map(|c| c.x).sum();
     let red_on: f32 = r_on.buffers.beauty.iter().map(|c| c.x).sum();
-    assert!(red_on > red_off * 1.02, "RT sheen should brighten velvet red energy ({red_on} vs {red_off})");
+    assert!(
+        red_on > red_off * 1.02,
+        "RT sheen should brighten velvet red energy ({red_on} vs {red_off})"
+    );
 }
 
 #[test]
@@ -379,17 +454,33 @@ fn test_alpha_mask_cutout_rays_and_shadows() {
     scene.camera.pos = Vec3::new(0.0, -3.0, 0.0);
     scene.camera.target = Vec3::new(0.0, 0.0, 0.0);
     scene.camera.fov_y_deg = 45.0;
-    scene.lights.push(Light::sun("sun", Vec3::new(0.0, -1.0, 0.25).normalize(), Vec3::ONE, 6.0, 0.5));
+    scene.lights.push(Light::sun(
+        "sun",
+        Vec3::new(0.0, -1.0, 0.25).normalize(),
+        Vec3::ONE,
+        6.0,
+        0.5,
+    ));
 
     // Verify both Path Tracing and Real-Time see green leaf center AND red backdrop through transparent corners!
     for engine in [RenderEngineKind::Path, RenderEngineKind::Realtime] {
         let mut cfg = RenderConfig::default();
-        cfg.width = 64; cfg.height = 64; cfg.spp = 4; cfg.engine = engine; cfg.strict = false;
+        cfg.width = 64;
+        cfg.height = 64;
+        cfg.spp = 4;
+        cfg.engine = engine;
+        cfg.strict = false;
         let out = render_scene(&scene, &cfg);
         let center = out.buffers.beauty[32 * 64 + 32];
         let corner = out.buffers.beauty[10 * 64 + 10]; // inside leaf card quad (r=0.48 > disc r=0.28)!
-        assert!(center.y > center.x * 1.5, "{engine:?}: center should hit green leaf disc ({center:?})");
-        assert!(corner.x > corner.y * 2.0, "{engine:?}: transparent leaf corner must pass through to red backdrop ({corner:?})");
+        assert!(
+            center.y > center.x * 1.5,
+            "{engine:?}: center should hit green leaf disc ({center:?})"
+        );
+        assert!(
+            corner.x > corner.y * 2.0,
+            "{engine:?}: transparent leaf corner must pass through to red backdrop ({corner:?})"
+        );
     }
 }
 
@@ -411,14 +502,24 @@ fn test_radiance_hdr_roundtrip_and_ibl_render() {
     assert_eq!(decoded.width, w);
     assert_eq!(decoded.height, h);
     let hot = decoded.sample_bilinear(17.0 / w as f32, 6.0 / h as f32);
-    assert!((hot.x - 24.0).abs() < 0.6 && (hot.y - 16.0).abs() < 0.5, "HDR peak mismatch: {hot:?}");
+    assert!(
+        (hot.x - 24.0).abs() < 0.6 && (hot.y - 16.0).abs() < 0.5,
+        "HDR peak mismatch: {hot:?}"
+    );
 
     let mut scene = build_studio_scene();
     scene.env.preset = EnvPreset::Hdri(decoded);
     let mut cfg = RenderConfig::default();
-    cfg.width = 96; cfg.height = 96; cfg.spp = 8; cfg.engine = RenderEngineKind::Path;
+    cfg.width = 96;
+    cfg.height = 96;
+    cfg.spp = 8;
+    cfg.engine = RenderEngineKind::Path;
     let out = render_scene(&scene, &cfg);
-    assert!(out.audit.strict_pass, "HDRI render failed strict: {:?}", out.audit.failures);
+    assert!(
+        out.audit.strict_pass,
+        "HDRI render failed strict: {:?}",
+        out.audit.failures
+    );
 }
 
 #[test]
@@ -441,8 +542,12 @@ fn dispersive_paths_reproduce_clear_glass_as_band_indices_converge() {
     let mat = scene.objects[1].material_override.unwrap() as usize;
     scene.materials[mat] = Material::preset("glass");
     let cfg = RenderConfig {
-        engine: RenderEngineKind::Path, width: 48, height: 48, spp: 16,
-        denoise: jolteon_ir::DenoiseMode::Off, ..RenderConfig::default()
+        engine: RenderEngineKind::Path,
+        width: 48,
+        height: 48,
+        spp: 16,
+        denoise: jolteon_ir::DenoiseMode::Off,
+        ..RenderConfig::default()
     };
     let clear = render_scene(&scene, &cfg).buffers.beauty;
     scene.materials[mat].pbr.transmission_dispersion = 1e-8;
@@ -450,7 +555,10 @@ fn dispersive_paths_reproduce_clear_glass_as_band_indices_converge() {
     assert_eq!(clear, weak, "sub-ULP dispersion introduced color noise");
     scene.materials[mat].pbr.transmission_dispersion = 4.0;
     let strong = render_scene(&scene, &cfg).buffers.beauty;
-    assert!(clear.iter().zip(strong).any(|(a, b)| (*a - b).abs().max_elem() > 0.02));
+    assert!(clear
+        .iter()
+        .zip(strong)
+        .any(|(a, b)| (*a - b).abs().max_elem() > 0.02));
 }
 
 #[test]
@@ -464,10 +572,14 @@ fn filmic_matches_blender_neutral_display_swatches() {
         ([4.0, 4.0, 4.0], [242, 242, 242]),
         ([100.0, 1.0, 1.0], [255, 228, 228]),
     ] {
-        let result = jolteon_cpu::postfx::apply_tonemap(Vec3::from_array(linear), ToneMapper::Filmic);
+        let result =
+            jolteon_cpu::postfx::apply_tonemap(Vec3::from_array(linear), ToneMapper::Filmic);
         for (channel, code) in [result.x, result.y, result.z].into_iter().zip(expected) {
             let actual = (jolteon_ir::linear_to_srgb(channel) * 255.0).round() as i32;
-            assert!((actual - code).abs() <= 1, "Filmic {linear:?} produced {actual}, expected {code}");
+            assert!(
+                (actual - code).abs() <= 1,
+                "Filmic {linear:?} produced {actual}, expected {code}"
+            );
         }
     }
 }

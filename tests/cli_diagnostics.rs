@@ -340,10 +340,18 @@ fn mcp_tools_persist_and_sense_end_to_end() {
     let tools = responses[1]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 19);
     for idx in [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15] {
-        assert!(responses[idx].get("error").is_none(), "req[{idx}] failed: {:?}", responses[idx]);
+        assert!(
+            responses[idx].get("error").is_none(),
+            "req[{idx}] failed: {:?}",
+            responses[idx]
+        );
     }
     // Req 10 (unknown field `colour`) MUST be rejected!
-    assert!(responses[10].get("error").is_some(), "expected unknown-field rejection: {:?}", responses[10]);
+    assert!(
+        responses[10].get("error").is_some(),
+        "expected unknown-field rejection: {:?}",
+        responses[10]
+    );
 
     // All valid edits must be persisted cleanly on disk (2 layers, dot reordered to 0, fps=24).
     let on_disk: serde_json::Value =
@@ -356,7 +364,9 @@ fn mcp_tools_persist_and_sense_end_to_end() {
 
     // get_layer_details returned full layer object
     let details: serde_json::Value = serde_json::from_str(
-        responses[8]["result"]["content"][0]["text"].as_str().unwrap(),
+        responses[8]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(details["data"]["name"], "dot");
@@ -381,7 +391,11 @@ fn mcp_tools_persist_and_sense_end_to_end() {
 
     // snapshot_scene MUST return [text, image/png] inline visual feedback!
     let snap_content = responses[13]["result"]["content"].as_array().unwrap();
-    assert_eq!(snap_content.len(), 2, "snapshot_scene must return text + MCP image block");
+    assert_eq!(
+        snap_content.len(),
+        2,
+        "snapshot_scene must return text + MCP image block"
+    );
     assert_eq!(snap_content[1]["type"], "image");
     assert_eq!(snap_content[1]["mimeType"], "image/png");
     assert!(!snap_content[1]["data"].as_str().unwrap().is_empty());
@@ -389,7 +403,9 @@ fn mcp_tools_persist_and_sense_end_to_end() {
 
     // render_preview MUST produce real draft MP4 with fps <= 12!
     let preview_payload: serde_json::Value = serde_json::from_str(
-        responses[14]["result"]["content"][0]["text"].as_str().unwrap(),
+        responses[14]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(preview_payload["ok"], true);
@@ -411,16 +427,31 @@ fn doctor_and_init_templates_work_zero_clone() {
     assert_eq!(exit_code(&doc), 0, "doctor failed: {}", stderr(&doc));
     let doc_json: serde_json::Value = serde_json::from_str(&stdout(&doc)).unwrap();
     assert_eq!(doc_json["ok"], true);
-    assert!(doc_json["checks"].as_array().unwrap().iter().any(|c| c["name"] == "ffmpeg" && c["status"] == "ok"));
+    assert!(
+        doc_json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "ffmpeg" && c["status"] == "ok")
+    );
 
     // Zero-clone template (`2d`) scaffolds a valid scene that passes `rustren validate`!
     {
         let (tpl, entry) = ("2d", "scene.json");
         let proj = dir.join(format!("proj_{tpl}"));
         let init_out = run(&["init", proj.to_str().unwrap(), "--template", tpl]);
-        assert_eq!(exit_code(&init_out), 0, "init {tpl} failed: {}", stderr(&init_out));
+        assert_eq!(
+            exit_code(&init_out),
+            0,
+            "init {tpl} failed: {}",
+            stderr(&init_out)
+        );
         let entry_path = proj.join(entry);
-        assert!(entry_path.is_file(), "init {tpl} missing {}", entry_path.display());
+        assert!(
+            entry_path.is_file(),
+            "init {tpl} missing {}",
+            entry_path.display()
+        );
         let val_out = run(&["validate", entry_path.to_str().unwrap()]);
         assert_eq!(
             exit_code(&val_out),
@@ -431,8 +462,17 @@ fn doctor_and_init_templates_work_zero_clone() {
     }
 
     // Re-running `init` without `--force` refuses to clobber existing project
-    let clobber = run(&["init", dir.join("proj_2d").to_str().unwrap(), "--template", "2d"]);
-    assert_ne!(exit_code(&clobber), 0, "init without --force must refuse overwriting");
+    let clobber = run(&[
+        "init",
+        dir.join("proj_2d").to_str().unwrap(),
+        "--template",
+        "2d",
+    ]);
+    assert_ne!(
+        exit_code(&clobber),
+        0,
+        "init without --force must refuse overwriting"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -518,10 +558,7 @@ fn render_draft_emits_480p_12fps_json_and_respects_crf_preset_overrides() {
 
 #[test]
 fn layout_supports_multi_timestamps_samples_and_issues_only() {
-    let dir = std::env::temp_dir().join(format!(
-        "rustren_cli_layout_times_{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("rustren_cli_layout_times_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let scene = dir.join("scene.json");
@@ -541,13 +578,22 @@ fn layout_supports_multi_timestamps_samples_and_issues_only() {
     let scene = scene.to_str().unwrap();
 
     let multi = run(&[
-        "layout", scene, "--t", "0.2,9.5", "--diagnose", "--issues-only",
+        "layout",
+        scene,
+        "--t",
+        "0.2,9.5",
+        "--diagnose",
+        "--issues-only",
     ]);
     assert_eq!(exit_code(&multi), 0, "{}", stderr(&multi));
     assert!(stderr(&multi).is_empty(), "{}", stderr(&multi));
     let payload: serde_json::Value = serde_json::from_str(&stdout(&multi)).unwrap();
     assert_eq!(payload["timestamps_checked"].as_array().unwrap().len(), 2);
-    assert_eq!(payload["issues_by_time"].as_array().unwrap().len(), 1, "{payload}");
+    assert_eq!(
+        payload["issues_by_time"].as_array().unwrap().len(),
+        1,
+        "{payload}"
+    );
     assert_eq!(payload["issues_by_time"][0]["t"], 9.5);
     assert!(payload["total_issues"].as_u64().unwrap() >= 1);
     assert_eq!(
@@ -556,7 +602,12 @@ fn layout_supports_multi_timestamps_samples_and_issues_only() {
     );
 
     let sampled = run(&[
-        "layout", scene, "--samples", "5", "--diagnose", "--issues-only",
+        "layout",
+        scene,
+        "--samples",
+        "5",
+        "--diagnose",
+        "--issues-only",
     ]);
     assert_eq!(exit_code(&sampled), 0, "{}", stderr(&sampled));
     let payload: serde_json::Value = serde_json::from_str(&stdout(&sampled)).unwrap();
@@ -577,11 +628,19 @@ fn layout_supports_multi_timestamps_samples_and_issues_only() {
     let layouts = run(&["layout", scene, "--t", "0.2,9.5"]);
     assert_eq!(exit_code(&layouts), 0, "{}", stderr(&layouts));
     let payload: serde_json::Value = serde_json::from_str(&stdout(&layouts)).unwrap();
-    assert_eq!(payload["timestamps_checked"].as_array().unwrap().len(), 2, "{payload}");
+    assert_eq!(
+        payload["timestamps_checked"].as_array().unwrap().len(),
+        2,
+        "{payload}"
+    );
     assert_eq!(payload["layouts"].as_array().unwrap().len(), 2, "{payload}");
 
     let missing_diagnose = run(&["layout", scene, "--issues-only"]);
-    assert_ne!(exit_code(&missing_diagnose), 0, "--issues-only must require --diagnose");
+    assert_ne!(
+        exit_code(&missing_diagnose),
+        0,
+        "--issues-only must require --diagnose"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -638,10 +697,18 @@ fn layout_diagnose_excludes_vector2d_and_scene3d_backdrops() {
     )
     .unwrap();
     let out = run(&[
-        "layout", scene.to_str().unwrap(), "--t", "0.5", "--diagnose", "--issues-only",
+        "layout",
+        scene.to_str().unwrap(),
+        "--t",
+        "0.5",
+        "--diagnose",
+        "--issues-only",
     ]);
     assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
     let payload: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
-    assert_eq!(payload["total_issues"], 0, "backdrops must not cause overlap issues: {payload}");
+    assert_eq!(
+        payload["total_issues"], 0,
+        "backdrops must not cause overlap issues: {payload}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

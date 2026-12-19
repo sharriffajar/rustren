@@ -59,7 +59,13 @@ pub fn offset_curve(path: &Path2D, dist: f64, opts: OffsetOptions) -> Path2D {
     for sp in &path.subpaths {
         if opts.both_sides {
             if !sp.closed && opts.cap_ends {
-                subpaths.extend(stroke_open_subpath(sp, dist.abs(), opts.join, opts.cap, opts.miter_limit));
+                subpaths.extend(stroke_open_subpath(
+                    sp,
+                    dist.abs(),
+                    opts.join,
+                    opts.cap,
+                    opts.miter_limit,
+                ));
             } else {
                 if let Some(a) = offset_single_subpath(sp, dist.abs(), opts) {
                     subpaths.push(a);

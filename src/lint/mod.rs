@@ -84,12 +84,7 @@ pub fn validate_scene_file(
     }
     crate::capabilities::validate_scene_capabilities(scene)?;
     let format = compiler.format_name();
-    let warnings = collect_scene_warnings(
-        scene,
-        strict_determinism,
-        check_assets,
-        input.parent(),
-    );
+    let warnings = collect_scene_warnings(scene, strict_determinism, check_assets, input.parent());
     Ok(SceneValidationReport {
         scene: scene.clone(),
         format,
