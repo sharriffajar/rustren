@@ -2,8 +2,8 @@
 name: rustren
 description: Render MP4 videos from declarative JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> draft -> render loop.
 metadata:
-  skill_version: "2.3.0"
-  rustren_version: "0.7.2"
+  skill_version: "2.4.0"
+  rustren_version: "0.8.0"
   schema_version: "1.2"
   renderer_version: "1.2"
 ---
@@ -156,6 +156,7 @@ Validate early with `rustren validate scene.json`.
 
 ## Changelog
 
+- **2.4.0** (rustren 0.8.0, schema 1.2): added AMD `h264_amf` hardware encoding with 256x256 active probes, `--3d-backend auto|cpu|gpu` abstraction with optional `gpu` feature, optional `cef-rs-renderer` `web` sidecar layer with odd-dimension warning/safe even rounding, and Android/Termux `/system/fonts` fallback.
 - **2.3.0** (rustren 0.7.2, schema 1.2): hardened 3D/MCP paths (ancestor script resolution, symlink guards, single-mesh humanoid, overlay layout noise), added DNS-rebinding SSRF defense, concurrent `RenderCacheGuard` sessions, FX/renderer hot-loop optimizations, QA `ebur128`/EOF freeze fixes, `h264_vaapi`, and hardened three-kit/Python skills.
 - **2.2.0** (rustren 0.7.1, schema 1.2): added zero-clone onboarding (`rustren doctor`, `rustren init`), SHA-256 verified self-updater (`rustren update`), MCP `check_update` + inline PNG `snapshot_scene` / `snapshot_three` + `render_preview` + 6 structured editing tools (`patch_scene`, `update_layer`, etc.), and AI update-notice conventions.
 - **2.1.0** (rustren 0.7.0, schema 1.2): added hybrid `skills/three-3d/SKILL.md` + `scripts/render_three.mjs` (`--workers`, GPU auto-detect), `out/<project>/` self-contained project layout convention, full-res single-frame snapshot check for diagrams/dense labels, inline CSS `style="..."` support, and `gate` overlap/clipping stage.

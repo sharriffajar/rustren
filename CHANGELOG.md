@@ -3,7 +3,13 @@
 All notable changes to `rustren` are documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0] - 2026-12-19
+
+### Added
+- **AMD AMF hardware encoding + 256x256 HW probes**: added `h264_amf` detection/override (`RUSTREN_HW_ENCODER=h264_amf`), Windows priority `h264_nvenc -> h264_amf -> h264_qsv -> libx264`, AMF CQP/quality arguments, and 256x256 active probe frames so NVENC minimum-dimension limits no longer cause false fallback to `libx264`.
+- **3D backend abstraction**: added `--3d-backend auto|cpu|gpu` global CLI selection, clean `Scene3dBackend` abstraction with default `auto -> pure-CPU jolteon-cpu`, and optional default-OFF Cargo feature `gpu` stub; default release binary remains pure-CPU with no Vulkan/Metal/wgpu driver requirement.
+- **Optional `cef-rs-renderer` web sidecar layer**: added `web` (alias `cef`) layers that invoke an external `cef-rs-renderer render-frame` subprocess via `RUSTREN_CEF_BIN`/`PATH` (optional `RUSTREN_CEF_DIR`/`CEF_PATH` -> `--cef-dir`), with zero `libcef` linkage and zero overhead for scenes without web layers. Odd web dimensions emit a `WEB_ODD_DIMENSIONS` validation warning; rendering safely rounds up to even dimensions for yuv420p and crops back to the logical layer size during compositing.
+- **Android/Termux font fallback**: `/system/fonts` scanning fallback for Android/Termux plus documented native `aarch64-linux-android` build steps in `README.md`.
 
 ### Removed
 - **Headless Chromium / Three.js integration**: removed the `<three>` layer kind, MCP `snapshot_three` tool, `scripts/render_three.mjs` / `preview_three.mjs` runtime, `three-kit/`, `starter-mocap` assets, `three-3d` skill, `init --template three`, and Node/Chromium doctor checks. `scene3d` (Jolteon CPU) is now the sole 3D path.
