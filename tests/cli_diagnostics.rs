@@ -515,3 +515,133 @@ fn render_draft_emits_480p_12fps_json_and_respects_crf_preset_overrides() {
         "expected explicit crf=18 preset=medium override in stdout, got: {stdout2}"
     );
 }
+
+#[test]
+fn layout_supports_multi_timestamps_samples_and_issues_only() {
+    let dir = std::env::temp_dir().join(format!(
+        "rustren_cli_layout_times_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let scene = dir.join("scene.json");
+    std::fs::write(
+        &scene,
+        r##"{
+          "schema_version": "1.2",
+          "canvas": { "width": 200, "height": 100, "fps": 30, "duration_secs": 10.0, "background": "#000000" },
+          "layers": [{
+            "type": "text", "name": "drifter", "content": "Drifts",
+            "x": 10, "y": 30, "font_size": 20, "color": "#FFFFFF", "max_width": 140,
+            "animations": [{ "property": "x", "from": 10, "to": 400, "start_sec": 0.0, "end_sec": 10.0 }]
+          }]
+        }"##,
+    )
+    .unwrap();
+    let scene = scene.to_str().unwrap();
+
+    let multi = run(&[
+        "layout", scene, "--t", "0.2,9.5", "--diagnose", "--issues-only",
+    ]);
+    assert_eq!(exit_code(&multi), 0, "{}", stderr(&multi));
+    assert!(stderr(&multi).is_empty(), "{}", stderr(&multi));
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&multi)).unwrap();
+    assert_eq!(payload["timestamps_checked"].as_array().unwrap().len(), 2);
+    assert_eq!(payload["issues_by_time"].as_array().unwrap().len(), 1, "{payload}");
+    assert_eq!(payload["issues_by_time"][0]["t"], 9.5);
+    assert!(payload["total_issues"].as_u64().unwrap() >= 1);
+    assert_eq!(
+        payload["issues_by_time"][0]["diagnostics"][0]["kind"],
+        "canvas_out_of_bounds"
+    );
+
+    let sampled = run(&[
+        "layout", scene, "--samples", "5", "--diagnose", "--issues-only",
+    ]);
+    assert_eq!(exit_code(&sampled), 0, "{}", stderr(&sampled));
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&sampled)).unwrap();
+    let checked = payload["timestamps_checked"].as_array().unwrap();
+    assert_eq!(checked.len(), 5, "{payload}");
+    assert!((checked[0].as_f64().unwrap() - 0.5).abs() < 1e-4);
+    assert!((checked[4].as_f64().unwrap() - 9.5).abs() < 1e-4);
+    assert!(payload["total_issues"].as_u64().unwrap() >= 1);
+
+    // Backward compatibility: one timestamp + --diagnose still returns the full layout tree.
+    let legacy = run(&["layout", scene, "--t", "0.2", "--diagnose"]);
+    assert_eq!(exit_code(&legacy), 0, "{}", stderr(&legacy));
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&legacy)).unwrap();
+    assert!(payload["layout"].is_array(), "{payload}");
+    assert!(payload["diagnostics"].is_array(), "{payload}");
+    assert!(stderr(&legacy).contains("layout diagnostics:"));
+
+    let layouts = run(&["layout", scene, "--t", "0.2,9.5"]);
+    assert_eq!(exit_code(&layouts), 0, "{}", stderr(&layouts));
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&layouts)).unwrap();
+    assert_eq!(payload["timestamps_checked"].as_array().unwrap().len(), 2, "{payload}");
+    assert_eq!(payload["layouts"].as_array().unwrap().len(), 2, "{payload}");
+
+    let missing_diagnose = run(&["layout", scene, "--issues-only"]);
+    assert_ne!(exit_code(&missing_diagnose), 0, "--issues-only must require --diagnose");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn layout_diagnose_excludes_vector2d_and_scene3d_backdrops() {
+    let dir = std::env::temp_dir().join(format!(
+        "rustren_cli_layout_backdrop_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cube = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/mesh_cube.glb")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let scene = dir.join("scene.json");
+    std::fs::write(
+        &scene,
+        serde_json::json!({
+            "schema_version": "1.2",
+            "canvas": { "width": 400, "height": 200, "fps": 30, "duration_secs": 1.0, "background": "#09111D" },
+            "layers": [
+                {
+                    "type": "container", "name": "card", "x": 20, "y": 20, "width": 180, "height": 160,
+                    "children": [
+                        {
+                            "type": "vector2d", "position": "absolute", "name": "card_bg",
+                            "x": 0, "y": 0, "width": 180, "height": 160, "transparent": true,
+                            "script": "artboard(w=180,h=160,bg=\"none\");"
+                        },
+                        {
+                            "type": "text", "position": "absolute", "name": "card_title",
+                            "x": 16, "y": 16, "content": "CARD TITLE", "font_size": 20,
+                            "color": "#FFFFFF", "max_width": 140
+                        }
+                    ]
+                },
+                {
+                    "type": "vector2d", "name": "card_art_root", "x": 210, "y": 20, "width": 180, "height": 160,
+                    "transparent": true, "script": "artboard(w=180,h=160,bg=\"none\");"
+                },
+                {
+                    "type": "scene3d", "name": "full_bg", "x": 0, "y": 0, "width": 400, "height": 200,
+                    "src": cube, "engine": "fast", "spp": 1, "strict": false, "transparent": true
+                },
+                {
+                    "type": "text", "name": "overlay", "x": 260, "y": 130,
+                    "content": "Overlay", "font_size": 20, "color": "#FFFFFF", "max_width": 120
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out = run(&[
+        "layout", scene.to_str().unwrap(), "--t", "0.5", "--diagnose", "--issues-only",
+    ]);
+    assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(payload["total_issues"], 0, "backdrops must not cause overlap issues: {payload}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

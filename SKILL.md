@@ -12,9 +12,9 @@ metadata:
 
 `rustren` turns a text scene file (JSON) into an MP4 with zero browser/Chromium overhead.
 
-- **References (read only when needed, do NOT read upfront):** [HTML.md](HTML.md) (HTML DSL attributes), [SCHEMA.md](SCHEMA.md) (JSON reference), [schema.json](schema.json) (JSON Schema), [REFERENCE.md](REFERENCE.md) (public 44-asset catalog, `validate` warning fixes, cache-aware authoring, MCP/HTTP API), [examples/](examples/).
+- **References (read only when needed, do NOT read upfront):** [SCHEMA.md](SCHEMA.md) (JSON reference), [schema.json](schema.json) (JSON Schema), [REFERENCE.md](REFERENCE.md) (public 44-asset catalog, `validate` warning fixes, cache-aware authoring, MCP/HTTP API), [examples/](examples/).
 - **Format:** Use strict **JSON** ([SCHEMA.md](SCHEMA.md), [schema.json](schema.json)); HTML input has been removed. For **loops, data charts, grids, or parametric scenes**, write a small Python/TS script using [sdk/python/rustren_sdk.py](sdk/python/rustren_sdk.py) (`SceneBuilder`, `SafeZone`, zero deps) or [sdk/typescript/rustren_sdk.ts](sdk/typescript/rustren_sdk.ts) to emit `scene.json` instead of hand-copying layers.
-- **Project layout:** Keep each video self-contained under `out/<project>/` (easy to `.gitignore` `out/`): `scene.json`, `assets/` (SVG/PNG/Lottie/audio), `preview/` (sheets, snapshots, `--draft`), and `out.mp4` (final render). Never scatter temporary files in the repo root.
+- **Project layout:** Keep each video self-contained under `out/<project>/` (easy to `.gitignore` `out/`): `scene.json`, `assets/` (SVG/PNG/Lottie/audio/fonts), `preview/` (full-res snapshots, `--draft`; contact sheets only for user presentation), and `out.mp4` (final render). Never scatter temporary files in the repo root.
 
 ## 1. Mandatory 3-Phase Iteration Gate
 
@@ -22,8 +22,9 @@ Never burn time on full renders, polish, or reading huge docs before checking a 
 
 1. **Phase 1 — Style & Layout (no MP4 render, no `grain`):**
    - Start from a working example (`rustren examples --tag basics`) or write a clean scene directly.
-   - Run `rustren gate scene.json --allow-warnings` (fast smoke test) → `rustren snapshot scene.json --t 0.5,3,6 --sheet -o sheet.png`.
-   - Open `sheet.png` to verify pacing and overall style. For beats with diagrams, charts, or dense labels, also inspect a **full-res single-frame snapshot** (`rustren snapshot scene.json --t <sec> -o frame.png`) to catch fine line/text overlaps that contact-sheet thumbnails hide.
+   - Run `rustren gate scene.json --allow-warnings` (fast smoke test) → render **individual full-res snapshots** at representative/dense-text/diagram times (`rustren snapshot scene.json --t 0.5,3,6 -o preview/frame.png`). Do **not** use a contact sheet (`--sheet`) as the agent's debugging target; sheets are only for presenting to the user.
+   - Inspect each individual full-res snapshot; for diagrams/charts/dense labels this is the only way to catch fine line/text overlaps that thumbnails hide.
+   - **Text-only / non-vision agents:** when PNG inspection is unavailable, run `rustren validate scene.json --strict --error-format json` and `rustren layout scene.json --samples 5 --diagnose --issues-only`; resolve all reported errors/non-backdrop overlaps before Phase 2.
 2. **Phase 2 — Motion Draft (`--draft`):**
    - Run `rustren render scene.json -o preview.mp4 --draft` (480p / ≤12fps / CRF 28 / ultrafast, grain auto-stripped) to check motion and pacing in seconds.
 3. **Phase 3 — Final Render (only after approval):**
@@ -38,9 +39,9 @@ Never burn time on full renders, polish, or reading huge docs before checking a 
 ```bash
 # Phase 1: Style & Layout (no MP4, no grain)
 rustren gate scene.json --allow-warnings
-rustren snapshot scene.json --t 0.5,3,6 --sheet -o sheet.png
-# If geometry/overlap looks off:
-rustren layout scene.json --t 3 --diagnose
+rustren snapshot scene.json --t 0.5,3,6 -o preview/frame.png   # inspect individual full-res PNGs
+# Geometry/overlap audit (text-only agents: one compact call, 5 sampled times):
+rustren layout scene.json --samples 5 --diagnose --issues-only
 
 # Phase 2: Fast Motion Draft
 rustren render scene.json -o preview.mp4 --draft
@@ -56,8 +57,8 @@ rustren qa out.mp4 --json
 |---|---|---|
 | `validate <file>` | Schema + lint check (no render) | `--fix --in-place`, `--error-format json`, `--check-assets` |
 | `gate <file>` | Schema + lint + blank-frame smoke test | `--allow-warnings`, `--frames N`, `--video <mp4>` |
-| `snapshot <file>` | Render PNG(s) at timestamps | `--t 0.5,3,6` (required), `--sheet`, `-o` |
-| `layout <file>` | Computed boxes as JSON | `--t <sec>`, `--diagnose` |
+| `snapshot <file>` | Render PNG(s) at timestamps | `--t 0.5,3,6` (required), `-o` (`--sheet` only for user presentation) |
+| `layout <file>` | Computed boxes/diagnostics as JSON | `--t 0.5,3`, `--samples N`, `--diagnose`, `--issues-only` |
 | `render <file>` | Produce MP4 | `-o`, `--draft`, `--final`, `--crf`, `--preset`, `--composition` |
 | `build <manifest>` | Multi-segment cached build | `-o`, `--draft`, `--final`, `--no-cache` |
 | `examples` | List/print built-in working scenes | `<name>`, `--tag <tag>` |
@@ -70,35 +71,59 @@ rustren qa out.mp4 --json
 
 > **Update notices:** If MCP (`initialize`, `get_scene_summary`, `validate_scene`, `check_update`) or CLI reports `update_available`, briefly let the user know they can upgrade with `rustren update`. Never self-update without explicit user approval.
 
-## 4. Minimal Scene
+## 4. Minimal Scene (strict JSON)
 
-Root tag is `<scene>` (not `<html>`). Standard `kebab-case` attributes and inline CSS `style="..."` (auto-stripping `px`) are both supported:
+Author strict JSON (`schema_version: "1.2"`, snake_case). Copy bundled fonts into the project's `assets/fonts/` and set `font_family` explicitly on every text layer:
 
-```html
-<scene width="1080" height="1920" fps="30" duration="5.0" background="#090D16">
-  <container x="90" y="760" width="900" height="320" radius="24"
-             background="#111827" layout="column" padding="40" gap="16"
-             cascade-opacity="true">
-    <text font-size="64" color="#F8FAFC" font-weight="bold" max-width="820">
-      Hello from rustren
-      <animate property="opacity" from="0" to="1" start="0.2" end="0.7" easing="ease_out" />
-    </text>
-  </container>
-</scene>
+```json
+{
+  "schema_version": "1.2",
+  "canvas": { "width": 1080, "height": 1920, "fps": 30, "duration_secs": 5.0, "background": "#090D16" },
+  "fonts": ["assets/fonts/Allo-Regular.otf", "assets/fonts/Allo-Bold.otf"],
+  "layers": [
+    {
+      "type": "container",
+      "name": "hero",
+      "x": 90, "y": 760, "width": 900, "height": 320,
+      "radius": 24, "background": "#111827",
+      "layout": { "direction": "column", "padding": 40, "gap": 16 },
+      "cascade_opacity": true,
+      "animations": [
+        { "property": "opacity", "from": 0, "to": 1, "start_sec": 0.2, "end_sec": 0.7, "easing": "ease_out" }
+      ],
+      "children": [
+        {
+          "type": "text",
+          "name": "headline",
+          "content": "Hello from rustren",
+          "font_family": "Allo",
+          "font_size": 64,
+          "font_weight": "bold",
+          "color": "#F8FAFC",
+          "max_width": 820
+        }
+      ]
+    }
+  ]
+}
 ```
+
+Validate early with `rustren validate scene.json`.
 
 ## 5. Top DSL Gotchas (Prevent 90% of Errors)
 
-1. **Do not invent fields.** Check [SCHEMA.md](SCHEMA.md) or `rustren capabilities` only if `validate` rejects a field.
+1. **Do not invent fields.** Check [SCHEMA.md](SCHEMA.md) or `rustren capabilities` only if `validate` rejects a field. Layer objects reject `id`; use `name`.
 2. **Absolute `x`/`y` keyframes:** Keyframes are absolute canvas/container coordinates, not offsets (`84 -> 78`, never `6 -> 0`).
-3. **Flex container children:** Any child inside a `layout="row|column"` container that uses explicit `x`/`y` MUST set `position="absolute"`.
-4. **`line_height` is a multiplier** (e.g., `1.35`), NOT pixels. Text inside a container needs `max-width` (`max_width` in JSON).
-5. **Fade whole groups:** Set `cascade-opacity="true"` (`cascade_opacity: true`) on containers to fade children together.
-6. **`Circle` motion:** Animate `cx`/`cy` (not `x`/`y`, which is an additive offset).
-7. **`audio[]`:** Always set `trim-end` (`trim_end_sec`) `<= duration`.
-8. **Inline `<svg>`:** Always include `viewBox="0 0 W H"`. Put `<path>` inside `<svg>`.
-9. **Modular rigs & Lottie:** Split moving parts into nested `<container>`s with `pivot-x`/`pivot-y`; never hand-edit raw Lottie JSON (control curated `.json` via `progress` and `color-overrides`).
-10. **9:16 safe zone:** Keep body text `>= 28px` and primary content within 15%–78% vertical height.
+3. **Flex container children:** Any child inside a `layout.direction = "row" | "column"` container that uses explicit `x`/`y` MUST set `"position": "absolute"`.
+4. **`line_height` is a multiplier** (e.g., `1.35`), NOT pixels. Text inside a container needs `max_width`.
+5. **Fade whole groups:** Set `"cascade_opacity": true` on containers to fade children together.
+6. **Fonts must be bundled:** list local fonts in root `"fonts"` and set `"font_family"` on every text layer; system fallback fonts wrap/overlap differently on other machines.
+7. **`scene3d` axes:** `node_transforms` deltas use glTF Y-up local axes (Sculta Z-up world delta `(dx, dy, dz)` becomes `(dx, dz, -dy)`); node/camera animations follow the layer timeline clock.
+8. **`vector2d` timing:** Clipen receives `t` / `progress` and `vars.<key>`; compute animated/path positions directly from them (avoid sparse spline `curve_through` over linear vars). Clipen `text()` has no implicit stroke: use `| fill(...)`, or `| stroke(...)` explicitly; `outlines=false` starts `fill=none`.
+9. **`audio[]`:** Always set `"trim_end_sec"` `<= canvas.duration_secs`.
+10. **Inline SVG:** Use `"type": "svg"` with `src` containing an SVG that includes `viewBox="0 0 W H"`.
+11. **Modular rigs & Lottie:** Split moving parts into nested containers with `pivot_x`/`pivot_y`; never hand-edit raw Lottie JSON (control curated `.json` via `progress` and `color_overrides`).
+12. **9:16 safe zone:** Keep body text `>= 28px` and primary content within 15%–78% vertical height.
 
 ## 6. Genre Skills (Load Only When Relevant)
 
@@ -119,4 +144,4 @@ Root tag is `<scene>` (not `<html>`). Standard `kebab-case` attributes and inlin
 - **2.3.0** (rustren 0.7.2, schema 1.2): hardened 3D/MCP paths (ancestor script resolution, symlink guards, single-mesh humanoid, overlay layout noise), added DNS-rebinding SSRF defense, concurrent `RenderCacheGuard` sessions, FX/renderer hot-loop optimizations, QA `ebur128`/EOF freeze fixes, `h264_vaapi`, and hardened three-kit/Python skills.
 - **2.2.0** (rustren 0.7.1, schema 1.2): added zero-clone onboarding (`rustren doctor`, `rustren init`), SHA-256 verified self-updater (`rustren update`), MCP `check_update` + inline PNG `snapshot_scene` / `snapshot_three` + `render_preview` + 6 structured editing tools (`patch_scene`, `update_layer`, etc.), and AI update-notice conventions.
 - **2.1.0** (rustren 0.7.0, schema 1.2): added hybrid `skills/three-3d/SKILL.md` + `scripts/render_three.mjs` (`--workers`, GPU auto-detect), `out/<project>/` self-contained project layout convention, full-res single-frame snapshot check for diagrams/dense labels, inline CSS `style="..."` support, and `gate` overlap/clipping stage.
-- **2.0.0** (rustren 0.6.1, schema 1.2): trimmed `SKILL.md` from ~47 KB to ~6 KB to cut agent-loop latency; kept 3-phase iteration gate, opt-in `grain`, anti-metric-chasing hard stop, top DSL gotchas, and pointers to `HTML.md` / `SCHEMA.md`. Older entries moved to [CHANGELOG.md](CHANGELOG.md).
+- **2.0.0** (rustren 0.6.1, schema 1.2): trimmed `SKILL.md` from ~47 KB to ~6 KB to cut agent-loop latency; kept 3-phase iteration gate, opt-in `grain`, anti-metric-chasing hard stop, top DSL gotchas, and pointers to `SCHEMA.md` / `schema.json`. Older entries moved to [CHANGELOG.md](CHANGELOG.md).

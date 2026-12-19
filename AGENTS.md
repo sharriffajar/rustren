@@ -4,6 +4,8 @@ description: Engineering verification, cross-platform CI safety, and release dis
 
 # Rustren Workspace Engineering Rules
 
+> **Routing:** For video scene authoring/debugging (JSON / Clipen / Sculta), start with [SKILL.md](SKILL.md) and [SCHEMA.md](SCHEMA.md). For Rust/repo changes, follow the engineering rules below.
+
 ## 1. Never Claim Verified Before Rebuild & Execution
 - Never claim a code change, fix, or feature is verified until the affected target has actually been rebuilt and executed after the final edit.
 - After Rust changes, run and pass:
@@ -29,13 +31,14 @@ description: Engineering verification, cross-platform CI safety, and release dis
   - `rustren snapshot` on 3-5 representative frames, or a half-resolution / `spp=1` probe.
 - NEVER run a full-resolution (`1080p`) or production-quality (`spp >= 2`, full TAA/CSM) `rustren render` during drafting or while checking layout/camera/piston positions. Only run full quality after the user explicitly says "render final" / "final render".
 - Limit visual iteration to at most 3 loops per task. After that, inspect a representative still or ask before spending another full pass.
+- **Text-only / non-vision agents:** when PNG inspection is unavailable, run `rustren validate scene.json --strict --error-format json` and `rustren layout scene.json --samples 5 --diagnose --issues-only`; resolve reported errors/non-backdrop overlaps and check `scene3d` oracle telemetry before `--draft`.
 
 ## 5. Integration Gotchas (scene3d / vector2d / strict JSON)
 - **Fonts must be bundled + explicit**: never rely on the host/VPS default font for production scenes. Copy font files into the project's `assets/fonts/` (the rustren repo ships `assets/fonts/allo/Allo-Regular/Medium/SemiBold/Bold/Black.otf`), list them in root `"fonts": [...]`, and set `"font_family"` on every text layer. System fallback fonts are wider and cause wrapping/overlap (e.g. `Headless Chromium + Node.js` or `FFmpeg Pipe` wrapping into the line below). After changing fonts, snapshot the densest text moments (cuts/cards) and widen `max_width` or reduce `font_size` until text is single-line with no collision. Treat visual defects found in snapshots as higher priority than intentional QA `frozen_frames` hold warnings.
 - **Sculta Z-up -> GLB Y-up**: `scene3d.node_transforms` deltas are in glTF local axes. For a Sculta Z-up model, vertical up/down is `[0, dz, 0]` (Y), and rotation around the front/back axis is `[0, 0, -theta]` (Z). Convert a world delta `(dx, dy, dz)` to glTF as `(dx, dz, -dy)`.
 - **vector2d animation sync**: `vars.<key>` keyframes interpolate linearly per segment; drawing graph curves with `curve_through` (spline) from sparse keyframes will drift off the animated points. Compute positions directly from `t` / `progress` inside the Clipen script, or use `polyline` whose segments match the keyframes 1:1.
 - **Strict JSON schema**: layer objects reject an `id` property (use `name`); root audio uses `"audio": [...]` tracks (each with optional `"id"`, `"src"`, `"trim_start_sec"`, `"trim_end_sec"`); `rustren snapshot` timestamps use `-t` / `--t` (not `--time`). Run `rustren validate scene.json` early to fail fast before rendering.
-- **`layout --diagnose` is bbox-based**: `sibling_overlap` advisories between full-card `vector2d`/`scene3d` layers and native card headers/glows are often false positives; confirm on full-res snapshots instead of redesigning around them.
+- **`layout --diagnose` is bbox-based**: `vector2d`/`scene3d` art layers and full-card/container backdrops are excluded from sibling-overlap checks, but residual bbox advisories around decorative rect glows/overlays can still be false positives. Use `--samples N --diagnose --issues-only` for compact text-only audits; confirm genuine collisions with full-res snapshots.
 
 ## 6. Time-Saving Workflow Rules (Mandatory)
 1. **Never rebuild rustren unless a `.rs` or `Cargo.toml` file changed.** If only JSON, Python generators, assets, fonts, or docs changed, reuse the existing compiled `rustren` binary.

@@ -74,12 +74,35 @@ pub(crate) fn run_examples(
     Ok(())
 }
 
+fn resolve_layout_times(duration_secs: f32, t: &[f32], samples: Option<usize>) -> Vec<f32> {
+    if let Some(n) = samples {
+        let n = n.max(1);
+        let dur = duration_secs.max(0.0);
+        let start = dur * 0.05;
+        let end = dur * 0.95;
+        if n == 1 {
+            return vec![(start + end) * 0.5];
+        }
+        return (0..n)
+            .map(|i| start + (end - start) * (i as f32 / (n - 1) as f32))
+            .collect();
+    }
+    if t.is_empty() {
+        vec![0.0]
+    } else {
+        t.to_vec()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_layout(
     input: PathBuf,
-    t: f32,
+    t: Vec<f32>,
+    samples: Option<usize>,
     cache_dir: PathBuf,
     composition: Option<String>,
     diagnose: bool,
+    issues_only: bool,
     error_format: ErrorFormat,
 ) -> Result<()> {
     require_input(&input, &error_format);
@@ -89,20 +112,96 @@ pub(crate) fn cmd_layout(
         Ok(a) => a,
         Err(e) => fail(&error_format, "missing_asset", &format!("{e:#}"), 1),
     };
-    let layout = match renderer::inspect_layout_at_time(&scene, &assets, t) {
-        Ok(l) => l,
-        Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
-    };
-    if diagnose {
-        let diagnostics = match renderer::diagnose_layout_at_time(&scene, &assets, t) {
-            Ok(d) => d,
+    let times = resolve_layout_times(scene.canvas.duration_secs, &t, samples);
+
+    if issues_only {
+        let mut total_issues = 0usize;
+        let mut issues_by_time = Vec::new();
+        for &time in &times {
+            let diagnostics = match renderer::diagnose_layout_at_time(&scene, &assets, time) {
+                Ok(d) => d,
+                Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
+            };
+            total_issues += diagnostics.len();
+            if !diagnostics.is_empty() {
+                issues_by_time.push(serde_json::json!({
+                    "t": time,
+                    "diagnostics": diagnostics,
+                }));
+            }
+        }
+        let out = serde_json::json!({
+            "timestamps_checked": times,
+            "total_issues": total_issues,
+            "issues_by_time": issues_by_time,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return Ok(());
+    }
+
+    if times.len() == 1 {
+        let time = times[0];
+        let layout = match renderer::inspect_layout_at_time(&scene, &assets, time) {
+            Ok(l) => l,
             Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
         };
-        eprintln!("rustren: layout diagnostics: {} issue(s) found", diagnostics.len());
-        let out = serde_json::json!({ "layout": layout, "diagnostics": diagnostics });
+        if diagnose {
+            let diagnostics = match renderer::diagnose_layout_at_time(&scene, &assets, time) {
+                Ok(d) => d,
+                Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
+            };
+            eprintln!("rustren: layout diagnostics: {} issue(s) found", diagnostics.len());
+            let out = serde_json::json!({ "layout": layout, "diagnostics": diagnostics });
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        } else {
+            println!("{}", serde_json::to_string_pretty(&layout).unwrap());
+        }
+        return Ok(());
+    }
+
+    if diagnose {
+        let mut total_issues = 0usize;
+        let mut results = Vec::with_capacity(times.len());
+        for &time in &times {
+            let layout = match renderer::inspect_layout_at_time(&scene, &assets, time) {
+                Ok(l) => l,
+                Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
+            };
+            let diagnostics = match renderer::diagnose_layout_at_time(&scene, &assets, time) {
+                Ok(d) => d,
+                Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
+            };
+            total_issues += diagnostics.len();
+            results.push(serde_json::json!({
+                "t": time,
+                "layout": layout,
+                "diagnostics": diagnostics,
+            }));
+        }
+        eprintln!(
+            "rustren: layout diagnostics: {} issue(s) found across {} timestamp(s)",
+            total_issues,
+            times.len()
+        );
+        let out = serde_json::json!({
+            "timestamps_checked": times,
+            "results": results,
+        });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
     } else {
-        println!("{}", serde_json::to_string_pretty(&layout).unwrap());
+        let mut layouts = Vec::with_capacity(times.len());
+        for &time in &times {
+            let layout = match renderer::inspect_layout_at_time(&scene, &assets, time) {
+                Ok(l) => l,
+                Err(e) => fail(&error_format, "layout_failed", &format!("{e:#}"), 1),
+            };
+            layouts.push(serde_json::json!({ "t": time, "layout": layout }));
+        }
+        let out = serde_json::json!({
+            "timestamps_checked": times,
+            "layouts": layouts,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
     }
     Ok(())
 }

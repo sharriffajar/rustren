@@ -191,12 +191,23 @@ fn main() -> Result<()> {
         Commands::Layout {
             input,
             t,
+            samples,
             cache_dir,
             composition,
             diagnose,
+            issues_only,
             error_format,
         } => {
-            cli::inspect::cmd_layout(input, t, cache_dir, composition, diagnose, error_format)?;
+            cli::inspect::cmd_layout(
+                input,
+                t,
+                samples.map(|n| n as usize),
+                cache_dir,
+                composition,
+                diagnose,
+                issues_only,
+                error_format,
+            )?;
         }
         #[cfg(feature = "server")]
         Commands::Serve {

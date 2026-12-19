@@ -124,19 +124,27 @@ fn find_layer_by_path<'a>(scene: &'a Scene, path: &str) -> Option<&'a Layer> {
 }
 
 fn is_container_backdrop(layer: &LayerLayoutInfo, container_w: f32, container_h: f32) -> bool {
-    matches!(layer.layer_type.as_str(), "rect" | "circle")
-        && layer.w >= container_w * 0.8
+    matches!(
+        layer.layer_type.as_str(),
+        "rect" | "vector2d" | "scene3d"
+    ) && layer.w >= container_w * 0.8
         && layer.h >= container_h * 0.8
 }
 
-/// Full-canvas media/rect backdrops intentionally sit behind overlays, so their
+/// Full-canvas media/rect/vector backdrops intentionally sit behind overlays, so their
 /// overlap with text or other decorations is not a layout bug.
 fn is_full_canvas_backdrop(layer: &LayerLayoutInfo, canvas_w: f32, canvas_h: f32) -> bool {
     matches!(
         layer.layer_type.as_str(),
-        "video" | "rect" | "image"
+        "video" | "rect" | "image" | "vector2d" | "scene3d"
     ) && layer.w >= canvas_w * 0.90
         && layer.h >= canvas_h * 0.90
+}
+
+/// Raster/vector-art layers are commonly used as card/canvas artboards with native
+/// text overlaid on top; bbox overlap against them is not actionable as a sibling collision.
+fn is_raster_art_layer(layer: &LayerLayoutInfo) -> bool {
+    matches!(layer.layer_type.as_str(), "vector2d" | "scene3d")
 }
 
 /// A text layer cleanly contained inside a sibling Rect pill/card is a valid
@@ -266,6 +274,7 @@ fn collect_diagnostics_for_siblings(
             || a.h <= 0.0
             || is_container_backdrop(a, container_w, container_h)
             || is_full_canvas_backdrop(a, container_w, container_h)
+            || is_raster_art_layer(a)
         {
             continue;
         }
@@ -275,6 +284,7 @@ fn collect_diagnostics_for_siblings(
                 || b.h <= 0.0
                 || is_container_backdrop(b, container_w, container_h)
                 || is_full_canvas_backdrop(b, container_w, container_h)
+                || is_raster_art_layer(b)
             {
                 continue;
             }

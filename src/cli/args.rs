@@ -151,13 +151,16 @@ pub(crate) enum Commands {
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
     },
-    /// Inspect computed bounding boxes and measured text sizes at a given timestamp
+    /// Inspect computed bounding boxes and measured text sizes at one or more timestamps
     Layout {
         /// Path to the scene JSON file
         input: PathBuf,
-        /// Timestamp in seconds to evaluate layout and animations
-        #[arg(short, long, default_value_t = 0.0)]
-        t: f32,
+        /// Comma-separated timestamps in seconds (e.g. "0.5" or "0.5,3.0,6.0")
+        #[arg(short, long, value_delimiter = ',', default_values_t = [0.0])]
+        t: Vec<f32>,
+        /// Evenly sample N timestamps across canvas.duration_secs (overrides -t)
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=30))]
+        samples: Option<u32>,
         /// Directory for caching downloaded assets
         #[arg(long, default_value = ".rustren_cache")]
         cache_dir: PathBuf,
@@ -167,6 +170,9 @@ pub(crate) enum Commands {
         /// Run automated layout troubleshooting diagnostics (overlaps, clipping, overflow)
         #[arg(long, default_value_t = false)]
         diagnose: bool,
+        /// With --diagnose, omit the full layout tree and emit only diagnostic issues
+        #[arg(long, default_value_t = false, requires = "diagnose")]
+        issues_only: bool,
         /// Emit a machine-readable JSON error payload instead of plain text
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
