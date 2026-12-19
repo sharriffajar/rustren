@@ -157,7 +157,9 @@ rustren render examples/cuboid_carousel.html -o cuboid.mp4
 
 ## Prerequisites & Installation
 - **`ffmpeg`** (and `ffprobe` for `video` layers) available in `PATH`
-- **Automatic GPU Hardware Encoding**: Probes for a working GPU H.264 encoder (`h264_nvenc`, `h264_videotoolbox`, `h264_qsv`) by default and falls back cleanly to `libx264` CPU encoding when unavailable. Override with `RUSTREN_HW_ENCODER=off` (force CPU) or an explicit encoder name.
+- **Automatic GPU Hardware Encoding**: Probes for a working GPU H.264 encoder (`h264_nvenc`, `h264_amf`, `h264_videotoolbox`, `h264_qsv`; Windows priority NVENC → AMF → QSV) by default and falls back cleanly to `libx264` CPU encoding when unavailable. Override with `RUSTREN_HW_ENCODER=off` (force CPU) or an explicit encoder name (e.g. `h264_amf`).
+- **3D rendering**: default build is pure-CPU (`jolteon-cpu`, no Vulkan/Metal/wgpu driver required). Select `--3d-backend auto|cpu|gpu`; the optional Cargo feature `gpu` is default-OFF and currently a clean stub until a compatible `jolteon-gpu` IR integration is wired.
+- **Optional web layers**: `web` layers call an external `cef-rs-renderer` sidecar (`RUSTREN_CEF_BIN` or `PATH`); rustren never links `libcef.so` or a `cef` crate. Scenes without `web` layers have zero sidecar overhead/dependency.
 
 ### Quick Install (Prebuilt Binary — No Rust or Git Clone Required)
 Always installs the latest prebuilt binary (`.exe` / Linux `x86_64` & `aarch64` / macOS Apple Silicon / Android Termux) + companion 3D runtime + all 12 agent skills. Upgrade anytime with `rustren update` (SHA-256 verified self-update):
@@ -194,6 +196,29 @@ cargo build --release
 cargo build --profile release-fast
 # Binary will be at ./target/release-fast/rustren
 ```
+
+### Build Natively on Android / Termux (`aarch64-linux-android`)
+
+`cargo check --no-default-features` is the slim, server-less Android/Termux target
+(no axum/tokio/desktop-server code); the default build remains pure-CPU and
+zero-browser with no Vulkan/Metal/wgpu requirement.
+
+```bash
+pkg install rust clang make pkg-config ffmpeg
+cargo check --no-default-features
+cargo build --release --no-default-features
+# Binary: ./target/release/rustren (Termux aarch64)
+```
+
+Runtime notes for native Termux:
+- System fonts fall back to `/system/fonts` when `FontSystem::new()` finds no
+  fontconfig database (Android/Termux detection via target + `TERMUX_VERSION` /
+  `PREFIX`).
+- Desktop-only `/dev/dri/renderD128` VAAPI probing is guarded by path existence
+  and safely skips on Android; use `RUSTREN_HW_ENCODER=off` or `libx264` if no
+  hardware H.264 encoder is available.
+- Optional `web` layers require an external `cef-rs-renderer` sidecar; it is
+  never linked into the Termux binary.
 
 ## Quick Start
 Save a minimal scene as `hello.json`:
@@ -279,6 +304,28 @@ rustren preview scene.json
 rustren serve --port 8080
 rustren mcp scene.json
 ```
+
+### Optional Web Layer Sidecar (`web` layer)
+
+Rustren stays browserless: adding a `"type": "web"` layer (alias `"cef"`) never
+links `libcef.so` or a `cef` crate. The layer invokes an external
+`cef-rs-renderer` executable discovered from `RUSTREN_CEF_BIN` or `PATH` and
+composites its PNG frame into the timeline:
+
+```json
+{ "type": "web", "x": 0, "y": 0, "width": 640, "height": 360, "src": "card.html" }
+```
+
+Sidecar contract (per rustren frame; URL is a `file://` URL and the HTML
+directory is passed via `--allow-file-root`):
+```text
+cef-rs-renderer render-frame --url <file-url> --frame <n> --width <w> --height <h> --fps <fps> \
+  --output <frame.png> --allow-file-root <dir> [--cef-dir <cef-dir>] --overwrite --json
+```
+`--cef-dir` is forwarded when `RUSTREN_CEF_DIR` or `CEF_PATH` is set. If the
+sidecar binary is missing, rendering returns an actionable installation hint.
+Scenes without `web` layers spawn no sidecar and have zero extra
+dependency/overhead.
 
 ## MCP Server for AI Agents (`rustren mcp`)
 `rustren mcp scene.json` speaks JSON-RPC 2.0 over stdio, so an agent can close the

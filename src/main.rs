@@ -15,6 +15,7 @@ mod animation;
 mod assets;
 mod capabilities;
 mod captions;
+mod cef;
 mod cli;
 mod compilers;
 #[cfg(test)]
@@ -26,12 +27,12 @@ mod ir;
 mod lint;
 mod manifest;
 mod mcp;
-#[cfg(test)] mod property_tests;
+#[cfg(test)]
+mod property_tests;
 mod qa;
 mod renderer;
-mod schema;
 mod scene3d;
-mod vector2d;
+mod schema;
 mod security;
 #[cfg(feature = "server")]
 mod server;
@@ -40,6 +41,7 @@ mod structdiff;
 #[cfg(feature = "server")]
 mod studio;
 mod update;
+mod vector2d;
 
 #[allow(unused_imports)]
 pub(crate) use cli::inspect::run_diff;
@@ -70,6 +72,7 @@ fn main() -> Result<()> {
             .build_global();
     }
     let cli = Cli::parse();
+    scene3d::set_active_backend(cli.backend_3d.into());
 
     if !matches!(
         cli.command,

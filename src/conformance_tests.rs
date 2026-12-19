@@ -39,6 +39,7 @@ fn test_schema_field_parity_matches_lint() {
             "caption" => "CaptionLayer",
             "scene3d" => "Scene3dLayer",
             "vector2d" => "Vector2dLayer",
+            "web" => "WebLayer",
             "include" => "IncludeLayer",
             other => panic!("no schema $def mapping for layer kind '{other}'"),
         }
@@ -182,6 +183,7 @@ fn test_schema_and_capabilities_alignment() {
     assert!(reg.capabilities.elements.svg);
     assert!(reg.capabilities.elements.image);
     assert!(reg.capabilities.elements.video);
+    assert!(reg.capabilities.elements.web);
     assert!(reg.capabilities.media.video);
     assert!(reg.capabilities.animation.color_interpolation);
     assert!(reg.capabilities.animation.path_animation);
@@ -644,7 +646,6 @@ fn test_conformance_svg_path_and_rect_stroke_animation() {
     assert_eq!(pixel_at(&fr, 40, 20, 5), [255, 0, 0, 255]);
     assert_eq!(pixel_at(&fr, 40, 20, 35), [0, 0, 0, 255]);
 }
-
 
 #[test]
 fn test_schema_md_examples_parse_and_validate() {
@@ -1143,6 +1144,8 @@ fn test_v1_1_frozen_golden_regression_and_phase0_primitives() {
         captions: std::collections::HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
         vector2d_scripts: std::collections::HashMap::new(),
+        web_paths: std::collections::HashMap::new(),
+        scene_fps: 30,
     };
     let evicted = store.evict_images_before(&shot_scene, 11.0);
     assert_eq!(

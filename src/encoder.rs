@@ -144,50 +144,108 @@ fn probe_hw_encoder_vaapi() -> bool {
         .unwrap_or(false)
 }
 
+/// Platform-aware auto-probe priority. Windows prefers NVENC, then AMD AMF,
+/// then Intel QSV before falling back to libx264.
+const HW_ENCODER_CANDIDATES_WINDOWS: &[&str] = &["h264_nvenc", "h264_amf", "h264_qsv"];
+const HW_ENCODER_CANDIDATES_MACOS: &[&str] =
+    &["h264_videotoolbox", "h264_nvenc", "h264_amf", "h264_qsv"];
+const HW_ENCODER_CANDIDATES_GENERIC: &[&str] =
+    &["h264_nvenc", "h264_videotoolbox", "h264_amf", "h264_qsv"];
+
+fn hw_encoder_candidates_for_os(os: &str) -> &'static [&'static str] {
+    match os {
+        "windows" => HW_ENCODER_CANDIDATES_WINDOWS,
+        "macos" => HW_ENCODER_CANDIDATES_MACOS,
+        _ => HW_ENCODER_CANDIDATES_GENERIC,
+    }
+}
+
+fn hw_encoder_candidates() -> &'static [&'static str] {
+    let os = if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "generic"
+    };
+    hw_encoder_candidates_for_os(os)
+}
+
+fn parse_hw_encoder_override(mode: &str) -> Option<&'static str> {
+    let mode_trim = mode.trim();
+    if mode_trim.is_empty() || mode_trim.eq_ignore_ascii_case("auto") {
+        return None;
+    }
+    if mode_trim == "0"
+        || mode_trim.eq_ignore_ascii_case("off")
+        || mode_trim.eq_ignore_ascii_case("cpu")
+        || mode_trim.eq_ignore_ascii_case("libx264")
+    {
+        return Some("libx264");
+    }
+    const EXPLICIT: &[&str] = &[
+        "h264_nvenc",
+        "h264_amf",
+        "h264_videotoolbox",
+        "h264_qsv",
+        "h264_vaapi",
+    ];
+    EXPLICIT
+        .iter()
+        .copied()
+        .find(|encoder| mode_trim.eq_ignore_ascii_case(encoder))
+}
+
+fn detect_video_encoder_with(
+    mode: &str,
+    encoder_list: &str,
+    mut probe: impl FnMut(&str) -> bool,
+    mut probe_vaapi: impl FnMut() -> bool,
+) -> &'static str {
+    if let Some(encoder) = parse_hw_encoder_override(mode) {
+        return encoder;
+    }
+    for candidate in hw_encoder_candidates() {
+        if encoder_list.contains(candidate) && probe(candidate) {
+            return candidate;
+        }
+    }
+    if encoder_list.contains("h264_vaapi") && probe_vaapi() {
+        return "h264_vaapi";
+    }
+    "libx264"
+}
+
 /// Detect a working H.264 hardware encoder by default (`auto`), falling back
 /// cleanly to `libx264` when no GPU encoder is usable.
 /// Set `RUSTREN_HW_ENCODER=off` (or `0`/`cpu`) to force `libx264`, or an explicit
-/// encoder name (`h264_nvenc`, `h264_videotoolbox`, `h264_qsv`, `h264_vaapi`).
+/// encoder name (`h264_nvenc`, `h264_amf`, `h264_videotoolbox`, `h264_qsv`,
+/// `h264_vaapi`).
 fn detect_video_encoder() -> &'static str {
     static CACHED: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     CACHED.get_or_init(|| {
         let mode = std::env::var("RUSTREN_HW_ENCODER").unwrap_or_default();
-        let mode_trim = mode.trim();
-        if mode_trim == "0"
-            || mode_trim.eq_ignore_ascii_case("off")
-            || mode_trim.eq_ignore_ascii_case("cpu")
-            || mode_trim.eq_ignore_ascii_case("libx264")
-        {
-            return "libx264";
-        }
-        if mode_trim.eq_ignore_ascii_case("h264_nvenc") {
-            return "h264_nvenc";
-        }
-        if mode_trim.eq_ignore_ascii_case("h264_videotoolbox") {
-            return "h264_videotoolbox";
-        }
-        if mode_trim.eq_ignore_ascii_case("h264_qsv") {
-            return "h264_qsv";
-        }
-        if mode_trim.eq_ignore_ascii_case("h264_vaapi") {
-            return "h264_vaapi";
-        }
-        if let Ok(out) = Command::new("ffmpeg")
+        let encoder_list = Command::new("ffmpeg")
             .args(["-hide_banner", "-encoders"])
             .output()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            for candidate in ["h264_nvenc", "h264_videotoolbox", "h264_qsv"] {
-                if text.contains(candidate) && probe_hw_encoder(candidate) {
-                    return candidate;
-                }
-            }
-            if text.contains("h264_vaapi") && probe_hw_encoder_vaapi() {
-                return "h264_vaapi";
-            }
-        }
-        "libx264"
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        detect_video_encoder_with(
+            &mode,
+            &encoder_list,
+            probe_hw_encoder,
+            probe_hw_encoder_vaapi,
+        )
     })
+}
+
+fn amf_quality_for_preset(preset: &str) -> &'static str {
+    match preset {
+        "ultrafast" | "superfast" | "veryfast" | "faster" => "speed",
+        "slow" | "slower" | "veryslow" | "placebo" => "quality",
+        _ => "balanced",
+    }
 }
 
 pub(crate) const VALID_X264_PRESETS: &[&str] = &[
@@ -262,6 +320,18 @@ fn attach_video_encoder_args(
     match vcodec {
         "h264_nvenc" => {
             cmd.args(["-preset", "p4", "-cq", &crf_arg]);
+        }
+        "h264_amf" => {
+            cmd.args([
+                "-quality",
+                amf_quality_for_preset(preset),
+                "-rc",
+                "cqp",
+                "-qp_i",
+                &crf_arg,
+                "-qp_p",
+                &crf_arg,
+            ]);
         }
         "h264_qsv" => {
             cmd.args(["-preset", "faster", "-global_quality", &crf_arg]);
@@ -886,6 +956,81 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_hw_encoder_override_accepts_h264_amf() {
+        assert_eq!(parse_hw_encoder_override("h264_amf"), Some("h264_amf"));
+        assert_eq!(parse_hw_encoder_override("  H264_AMF  "), Some("h264_amf"));
+        assert_eq!(parse_hw_encoder_override("h264_nvenc"), Some("h264_nvenc"));
+        assert_eq!(parse_hw_encoder_override("auto"), None);
+        assert_eq!(parse_hw_encoder_override(""), None);
+        assert_eq!(parse_hw_encoder_override("off"), Some("libx264"));
+        assert_eq!(parse_hw_encoder_override("cpu"), Some("libx264"));
+        assert_eq!(parse_hw_encoder_override("unknown_encoder"), None);
+    }
+
+    #[test]
+    fn test_hw_encoder_candidate_priority_includes_amf() {
+        assert_eq!(
+            hw_encoder_candidates_for_os("windows"),
+            &["h264_nvenc", "h264_amf", "h264_qsv"]
+        );
+        assert_eq!(
+            hw_encoder_candidates_for_os("macos")[0],
+            "h264_videotoolbox"
+        );
+        assert!(hw_encoder_candidates_for_os("linux").contains(&"h264_amf"));
+    }
+
+    #[test]
+    fn test_detect_video_encoder_honors_amf_override_and_probe_fallback() {
+        assert_eq!(
+            detect_video_encoder_with("h264_amf", "", |_| false, || false),
+            "h264_amf"
+        );
+        assert_eq!(
+            detect_video_encoder_with(
+                "auto",
+                "h264_nvenc h264_amf h264_qsv",
+                |encoder| encoder == "h264_amf",
+                || false
+            ),
+            "h264_amf"
+        );
+        assert_eq!(
+            detect_video_encoder_with("auto", "h264_nvenc h264_amf h264_qsv", |_| false, || false),
+            "libx264"
+        );
+    }
+
+    #[test]
+    fn test_h264_amf_ffmpeg_args_map_preset_and_crf_to_amf_options() {
+        let mut fast = Command::new("ffmpeg");
+        attach_video_encoder_args(&mut fast, "h264_amf", 21, "fast", false);
+        let args: Vec<String> = fast
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.windows(2).any(|w| w == ["-c:v", "h264_amf"]));
+        assert!(args.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
+        assert!(args.windows(2).any(|w| w == ["-quality", "balanced"]));
+        assert!(args.windows(2).any(|w| w == ["-rc", "cqp"]));
+        assert!(args.windows(2).any(|w| w == ["-qp_i", "21"]));
+        assert!(args.windows(2).any(|w| w == ["-qp_p", "21"]));
+
+        let mut slow = Command::new("ffmpeg");
+        attach_video_encoder_args(&mut slow, "h264_amf", 18, "ultrafast", false);
+        let slow_args: Vec<String> = slow
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(slow_args.windows(2).any(|w| w == ["-quality", "speed"]));
+        assert!(slow_args.windows(2).any(|w| w == ["-qp_i", "18"]));
+        assert!(slow_args.windows(2).any(|w| w == ["-qp_p", "18"]));
+
+        assert_eq!(amf_quality_for_preset("medium"), "balanced");
+        assert_eq!(amf_quality_for_preset("veryslow"), "quality");
+    }
+
+    #[test]
     fn test_audio_filter_complex_loudnorm_and_sidechain_ducking() {
         let vo = AudioTrack {
             id: Some("vo".to_string()),
@@ -939,6 +1084,4 @@ mod tests {
             "expected loudnorm in: {fc}"
         );
     }
-
-
 }

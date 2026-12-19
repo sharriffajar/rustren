@@ -1,7 +1,26 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 use crate::cli::ErrorFormat;
+use crate::scene3d::Scene3dBackend;
+
+#[derive(ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Backend3dArg {
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+impl From<Backend3dArg> for Scene3dBackend {
+    fn from(value: Backend3dArg) -> Self {
+        match value {
+            Backend3dArg::Auto => Scene3dBackend::Auto,
+            Backend3dArg::Cpu => Scene3dBackend::Cpu,
+            Backend3dArg::Gpu => Scene3dBackend::Gpu,
+        }
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -10,6 +29,9 @@ use crate::cli::ErrorFormat;
     about = "Browserless 2D Video Render Engine in Rust"
 )]
 pub(crate) struct Cli {
+    /// 3D render backend selection (default: auto -> pure-CPU jolteon-cpu; gpu requires optional feature)
+    #[arg(long = "3d-backend", value_enum, global = true, default_value_t = Backend3dArg::Auto)]
+    pub(crate) backend_3d: Backend3dArg,
     #[command(subcommand)]
     pub(crate) command: Commands,
 }
@@ -391,4 +413,32 @@ pub(crate) enum Commands {
         #[arg(long)]
         force: bool,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_global_3d_backend_flag() {
+        let default_cli = Cli::try_parse_from(["rustren", "validate", "scene.json"]).unwrap();
+        assert_eq!(default_cli.backend_3d, Backend3dArg::Auto);
+
+        let cpu = Cli::try_parse_from(["rustren", "render", "scene.json", "--3d-backend", "cpu"])
+            .unwrap();
+        assert_eq!(cpu.backend_3d, Backend3dArg::Cpu);
+        assert_eq!(Scene3dBackend::from(cpu.backend_3d), Scene3dBackend::Cpu);
+
+        let gpu = Cli::try_parse_from([
+            "rustren",
+            "--3d-backend=gpu",
+            "snapshot",
+            "scene.json",
+            "-t",
+            "0.5",
+        ])
+        .unwrap();
+        assert_eq!(gpu.backend_3d, Backend3dArg::Gpu);
+        assert_eq!(Scene3dBackend::from(gpu.backend_3d), Scene3dBackend::Gpu);
+    }
 }

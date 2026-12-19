@@ -63,6 +63,8 @@ fn test_render_frame_with_container_and_absolute() {
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
         vector2d_scripts: std::collections::HashMap::new(),
+        web_paths: std::collections::HashMap::new(),
+        scene_fps: 30,
     };
     let frame = render_frame(&scene, &assets, 0).unwrap();
     assert_eq!(frame.len(), 320 * 240 * 4);
@@ -97,6 +99,8 @@ fn test_track_matte_alpha_and_inverted() {
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
         vector2d_scripts: std::collections::HashMap::new(),
+        web_paths: std::collections::HashMap::new(),
+        scene_fps: 30,
     };
     let frame = render_frame(&scene, &assets, 0).unwrap();
     // Pixel at (10, 10) is outside matte -> should be black (0, 0, 0)
@@ -145,6 +149,8 @@ fn test_track_matte_inside_25d_container() {
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
         vector2d_scripts: std::collections::HashMap::new(),
+        web_paths: std::collections::HashMap::new(),
+        scene_fps: 30,
     };
     let frame = render_frame(&scene, &assets, 0).unwrap();
     let green_pixels = frame
@@ -186,6 +192,8 @@ fn test_echo_smear_renders_trail() {
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
         vector2d_scripts: std::collections::HashMap::new(),
+        web_paths: std::collections::HashMap::new(),
+        scene_fps: 30,
     };
     // At frame 15 (t = 0.5s), main rect is at x = 75..95, echo 1 (t=0.4s) is at x = 60..80
     let frame = render_frame(&scene, &assets, 15).unwrap();
@@ -377,6 +385,8 @@ fn test_assets() -> AssetStore {
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
         vector2d_scripts: std::collections::HashMap::new(),
+        web_paths: std::collections::HashMap::new(),
+        scene_fps: 30,
     }
 }
 
@@ -919,7 +929,6 @@ fn test_video_windowed_decode_is_bounded_and_deterministic() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-
 #[test]
 fn test_cross_layer_parent_inherits_translation() {
     let json = r##"{
@@ -1004,10 +1013,7 @@ fn test_native_caption_layer_renders_only_during_active_cue() {
 
 #[test]
 fn test_diagnose_layout_ignores_full_canvas_backdrop_and_text_contained_in_rect_pill() {
-    let dir = std::env::temp_dir().join(format!(
-        "rustren_inspect_overlay_{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("rustren_inspect_overlay_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -1035,12 +1041,9 @@ fn test_diagnose_layout_ignores_full_canvas_backdrop_and_text_contained_in_rect_
         ]
     }"##;
     let scene: Scene = serde_json::from_str(json).unwrap();
-    let assets = AssetStore::load_for_layout_with_base(
-        &scene,
-        &dir.join(".rustren_cache"),
-        Some(&dir),
-    )
-    .unwrap();
+    let assets =
+        AssetStore::load_for_layout_with_base(&scene, &dir.join(".rustren_cache"), Some(&dir))
+            .unwrap();
 
     let diags = diagnose_layout_at_time(&scene, &assets, 0.5).unwrap();
     assert!(
@@ -1132,8 +1135,14 @@ fn vector2d_text_colors_survive_draft_preview() {
             black += 1;
         }
     }
-    assert!(white > 50, "draft vector2d white text must stay white, got {white} white px");
-    assert!(orange > 1000, "draft vector2d orange pill must stay orange, got {orange} orange px");
+    assert!(
+        white > 50,
+        "draft vector2d white text must stay white, got {white} white px"
+    );
+    assert!(
+        orange > 1000,
+        "draft vector2d orange pill must stay orange, got {orange} orange px"
+    );
     assert_eq!(black, 0, "draft vector2d text must not turn black");
     crate::vector2d::cache::clear_cache();
     let _ = std::fs::remove_dir_all(&cache);

@@ -621,6 +621,16 @@ export interface Vector2dLayer extends BaseLayer {
   vars?: Record<string, unknown>;
 }
 
+export interface WebLayer extends BaseLayer {
+  type: "web";
+  /** min: 0 */
+  width: number;
+  /** min: 0 */
+  height: number;
+  /** Local HTML/CSS/Three.js entry file rendered by the external cef-rs-renderer sidecar */
+  src?: string;
+}
+
 export interface IncludeLayer {
   type: "include";
   src: string;
@@ -640,6 +650,7 @@ export type Layer =
   | Scene3dLayer
   | CaptionLayer
   | Vector2dLayer
+  | WebLayer
   | IncludeLayer;
 
 // Canvas and top-level scene fields.

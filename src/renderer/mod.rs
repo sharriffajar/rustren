@@ -18,25 +18,25 @@ mod tests;
 mod text;
 mod yuv;
 
+#[cfg(test)]
+pub use cache::RENDER_CACHE_SESSION_TEST_LOCK;
+#[cfg(test)]
+pub use cache::clear_render_caches;
 pub use cache::{
     begin_render_cache_session, get_cache_stats, get_frame_dedup_stats, get_text_cache_stats,
     record_frame_dedup_hits, recycle_frame_buffer,
 };
-#[cfg(test)]
-pub use cache::clear_render_caches;
-#[cfg(test)]
-pub use cache::RENDER_CACHE_SESSION_TEST_LOCK;
 #[allow(unused_imports)]
 pub use inspect::{
     LayerLayoutInfo, LayoutDiagnostic, LayoutDiagnosticKind, TextMeasureInfo,
     diagnose_layout_at_time, inspect_layout_at_time,
 };
+#[cfg(test)]
+pub use temporal::compute_frame_temporal_signature;
 pub use temporal::{
     build_static_prefix_pixmap, compute_frame_temporal_signature_with_hash,
     compute_scene_content_hash,
 };
-#[cfg(test)]
-pub use temporal::compute_frame_temporal_signature;
 
 use anyhow::{Result, anyhow};
 use cosmic_text::{FontSystem, SwashCache};
@@ -549,7 +549,10 @@ fn conservative_overlay_layer_bbox(
                 1.0,
             );
             let box_w = text::resolve_text_box_width(None, *max_width, mw, *text_align);
-            let out_pad = outline.as_ref().map(|o| o.width.max(0.0) * 2.0).unwrap_or(0.0);
+            let out_pad = outline
+                .as_ref()
+                .map(|o| o.width.max(0.0) * 2.0)
+                .unwrap_or(0.0);
             extra_pad += out_pad + 12.0;
             let (ax, ay) = layer.anchor.factors();
             let bx0 = x_min - ax * box_w;
@@ -840,11 +843,7 @@ pub fn detect_direct_overlay_plan(
         if groups.len() <= 4 {
             // Sort top-to-bottom for deterministic packing.
             groups.sort_by_key(|(b, _)| (b[1], b[0]));
-            let max_w = groups
-                .iter()
-                .map(|(b, _)| b[2] - b[0])
-                .max()
-                .unwrap_or(cw);
+            let max_w = groups.iter().map(|(b, _)| b[2] - b[0]).max().unwrap_or(cw);
             let total_h: u32 = groups.iter().map(|(b, _)| b[3] - b[1]).sum();
             let packed_area = (max_w as u64) * (total_h as u64);
             let full_area = (cw as u64) * (ch as u64);
@@ -942,6 +941,7 @@ fn compute_region_signature(layers: &[Layer], time_sec: f32, dur: f32) -> Option
             LayerKind::Video { .. }
             | LayerKind::Lottie { .. }
             | LayerKind::Caption { .. }
+            | LayerKind::Web { .. }
             | LayerKind::Container { .. } => return None,
             LayerKind::Text {
                 text_animator: Some(_),
@@ -1346,7 +1346,6 @@ pub fn render_frame_at_time_with_base_profile(
     };
 
     with_thread_font_system(assets, |font_system, swash_cache| {
-
         let world_cam = scene
             .world
             .as_ref()
@@ -1556,7 +1555,9 @@ fn layer_local_transform_at(layer: &Layer, time_sec: f32) -> Transform {
         LayerKind::Text { x, y, scale, .. } | LayerKind::Caption { x, y, scale, .. } => {
             (*x, *y, 0.0, *scale)
         }
-        LayerKind::Scene3d { x, y, scale, .. } | LayerKind::Vector2d { x, y, scale, .. } => (*x, *y, 0.0, *scale),
+        LayerKind::Scene3d { x, y, scale, .. }
+        | LayerKind::Vector2d { x, y, scale, .. }
+        | LayerKind::Web { x, y, scale, .. } => (*x, *y, 0.0, *scale),
     };
     let (tx, ty) = (
         eval_property(&layer.animations, AnimProperty::X, time_sec, bx),
@@ -1700,9 +1701,7 @@ fn render_layer_with_transform_scoped(
             if !echo.tint_colors.is_empty() {
                 let tint = &echo.tint_colors[(i as usize - 1) % echo.tint_colors.len()];
                 match &mut echo_layer.kind {
-                    LayerKind::Text { color, .. }
-                    | LayerKind::Rect { color, .. }
- => {
+                    LayerKind::Text { color, .. } | LayerKind::Rect { color, .. } => {
                         *color = tint.clone();
                     }
                     _ => {}
@@ -1935,6 +1934,15 @@ fn render_layer_inner(
             parent_opacity,
             parent_transform,
         ),
+        LayerKind::Web { .. } => media::render_web_layer(
+            layer,
+            time_sec,
+            assets,
+            pixmap,
+            layout_override,
+            parent_opacity,
+            parent_transform,
+        ),
     }
 }
 
@@ -2016,7 +2024,9 @@ mod perf_unit_tests {
             audio_paths: Vec::new(),
             captions: std::collections::HashMap::new(),
             scene3d_paths: std::collections::HashMap::new(),
-        vector2d_scripts: std::collections::HashMap::new(),
+            vector2d_scripts: std::collections::HashMap::new(),
+            web_paths: std::collections::HashMap::new(),
+            scene_fps: 30,
         };
         assets.videos.insert(
             "bg.mp4".to_string(),
@@ -2129,7 +2139,9 @@ mod perf_unit_tests {
             audio_paths: Vec::new(),
             captions: std::collections::HashMap::new(),
             scene3d_paths: std::collections::HashMap::new(),
-        vector2d_scripts: std::collections::HashMap::new(),
+            vector2d_scripts: std::collections::HashMap::new(),
+            web_paths: std::collections::HashMap::new(),
+            scene_fps: 30,
         };
         assets.videos.insert(
             "bg.mp4".to_string(),

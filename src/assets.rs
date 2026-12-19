@@ -382,6 +382,10 @@ pub struct AssetStore {
     pub scene3d_paths: HashMap<String, PathBuf>,
     /// Preloaded Clipen-Pipe source files for `vector2d` layers keyed by layer `src`.
     pub vector2d_scripts: HashMap<String, String>,
+    /// Resolved local HTML entry paths for optional `web` sidecar layers keyed by layer `src`.
+    pub web_paths: HashMap<String, PathBuf>,
+    /// Scene canvas FPS used to derive deterministic frame indices for `web` sidecars.
+    pub scene_fps: u32,
 }
 
 impl Drop for AssetStore {
@@ -395,7 +399,6 @@ impl Drop for AssetStore {
 }
 
 impl AssetStore {
-
     /// Shot-windowed memory eviction: drops decoded `RgbaImage` assets whose
     /// latest active `end_sec` across the entire scene has already passed
     /// `evict_before_sec`. Keeps long-form (5-20 min) renders bounded to active
@@ -466,8 +469,8 @@ fn collect_image_last_use(
             }
             crate::schema::TimelineMode::Series => {
                 // Mirror renderer/layout.rs::resolve_child_timelines exactly!
-                let c_start = (series_cursor + layer.start_sec + stagger - layer.overlap_secs)
-                    .max(0.0);
+                let c_start =
+                    (series_cursor + layer.start_sec + stagger - layer.overlap_secs).max(0.0);
                 let c_dur = layer
                     .duration_secs
                     .or_else(|| layer.end_sec.map(|e| (e - layer.start_sec).max(0.0)))
@@ -522,7 +525,14 @@ fn collect_image_last_use(
                 stagger_secs: child_stagger,
                 ..
             } => {
-                collect_image_last_use(children, *timeline, eff_start, eff_end, *child_stagger, out);
+                collect_image_last_use(
+                    children,
+                    *timeline,
+                    eff_start,
+                    eff_end,
+                    *child_stagger,
+                    out,
+                );
             }
             _ => {}
         }
@@ -658,6 +668,7 @@ impl AssetStore {
 
         let scene3d_paths = collect_scene3d_paths(&scene.layers, cache_dir, base_dir)?;
         let vector2d_scripts = collect_vector2d_scripts(&scene.layers, cache_dir, base_dir)?;
+        let web_paths = collect_web_paths(&scene.layers, cache_dir, base_dir)?;
 
         Ok(Self {
             fonts,
@@ -669,6 +680,8 @@ impl AssetStore {
             captions,
             scene3d_paths,
             vector2d_scripts,
+            web_paths,
+            scene_fps: scene.canvas.fps,
         })
     }
 
@@ -696,9 +709,42 @@ fn collect_vector2d_scripts(
                 LayerKind::Vector2d { src, .. } if !src.trim().is_empty() => {
                     if !out.contains_key(src) {
                         let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
-                        let source = fs::read_to_string(&path)
-                            .with_context(|| format!("Failed to read vector2d Clipen script: {}", path.display()))?;
+                        let source = fs::read_to_string(&path).with_context(|| {
+                            format!("Failed to read vector2d Clipen script: {}", path.display())
+                        })?;
                         out.insert(src.clone(), source);
+                    }
+                }
+                LayerKind::Container { children, .. } => {
+                    walk(children, cache_dir, base_dir, out)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    let mut out = HashMap::new();
+    walk(layers, cache_dir, base_dir, &mut out)?;
+    Ok(out)
+}
+
+fn collect_web_paths(
+    layers: &[Layer],
+    cache_dir: &Path,
+    base_dir: Option<&Path>,
+) -> Result<HashMap<String, PathBuf>> {
+    fn walk(
+        layers: &[Layer],
+        cache_dir: &Path,
+        base_dir: Option<&Path>,
+        out: &mut HashMap<String, PathBuf>,
+    ) -> Result<()> {
+        for layer in layers {
+            match &layer.kind {
+                LayerKind::Web { src, .. } if !src.trim().is_empty() => {
+                    if !out.contains_key(src) {
+                        let path = resolve_to_path_with_base(src, cache_dir, base_dir)?;
+                        out.insert(src.clone(), path);
                     }
                 }
                 LayerKind::Container { children, .. } => {
@@ -746,8 +792,6 @@ fn collect_scene3d_paths(
     Ok(out)
 }
 
-
-
 #[allow(clippy::too_many_arguments)]
 fn collect_layer_assets(
     layers: &[Layer],
@@ -771,7 +815,7 @@ fn collect_layer_assets(
                 svgs,
                 lotties,
                 videos,
-                    captions,
+                captions,
             )?;
         }
         for extra_src in [
@@ -856,7 +900,7 @@ fn collect_layer_assets(
                     svgs,
                     lotties,
                     videos,
-                            captions,
+                    captions,
                 )?;
             }
             _ => {}
@@ -915,7 +959,12 @@ pub fn rustren_share_dir() -> Option<PathBuf> {
     if let Ok(home) = std::env::var("HOME")
         && !home.trim().is_empty()
     {
-        return Some(PathBuf::from(home).join(".local").join("share").join("rustren"));
+        return Some(
+            PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("rustren"),
+        );
     }
     None
 }
@@ -983,7 +1032,11 @@ fn load_video_asset(path: &Path, video_cache_bytes: usize) -> Result<VideoAsset>
                 fps = st["r_frame_rate"]
                     .as_str()
                     .and_then(parse_fps_rational_opt)
-                    .or_else(|| st["avg_frame_rate"].as_str().and_then(parse_fps_rational_opt))
+                    .or_else(|| {
+                        st["avg_frame_rate"]
+                            .as_str()
+                            .and_then(parse_fps_rational_opt)
+                    })
                     .unwrap_or(30.0);
                 nb_frames = st["nb_frames"]
                     .as_str()
@@ -1139,5 +1192,3 @@ pub fn resolve_to_path_with_base(
         Ok(resolve_local_asset(src, base_dir))
     }
 }
-
-

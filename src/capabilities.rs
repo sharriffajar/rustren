@@ -60,6 +60,7 @@ pub struct ElementCapabilities {
     pub caption: bool,
     pub scene3d: bool,
     pub vector2d: bool,
+    pub web: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -147,6 +148,7 @@ impl CapabilityRegistry {
                     caption: true,
                     scene3d: true,
                     vector2d: true,
+                    web: true,
                 },
                 styles: StyleCapabilities {
                     solid_color: true,

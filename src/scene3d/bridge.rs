@@ -4,19 +4,18 @@
 //! timestamp, renders RGBA frames into rustren's compositor, and reuses the
 //! scene BVH/IBL across frames when only the camera moves.
 
+use super::backend::{ResolvedScene3dBackend, Scene3dBackend, gpu_unavailable_message};
 use super::gltf_anim::{GltfAnimator, NodeDelta};
 use crate::animation::apply_easing;
-use crate::schema::{
-    NodeEmissiveSpec, NodeTransformSpec, NodeVisibleSpec, parse_hex_linear,
-};
+use crate::schema::{NodeEmissiveSpec, NodeTransformSpec, NodeVisibleSpec, parse_hex_linear};
 use jolteon_bvh::SceneBvh;
 use jolteon_cpu::env::BakedEnv;
 use jolteon_cpu::loaders::load_scene_path;
 use jolteon_cpu::oracle::RenderAudit;
 use jolteon_cpu::realtime::TemporalHistory;
 use jolteon_ir::{
-    EnvConfig, EnvPreset, Light, RenderConfig, RenderEngineKind, Scene, ToneMapper,
-    Vec3, kelvin_to_rgb,
+    EnvConfig, EnvPreset, Light, RenderConfig, RenderEngineKind, Scene, ToneMapper, Vec3,
+    kelvin_to_rgb,
 };
 use std::path::Path;
 
@@ -26,6 +25,8 @@ pub struct Scene3dOptions {
     pub height: u32,
     /// Preserve transparent background pixels as RGBA alpha for 2D compositing.
     pub transparent: bool,
+    /// Render backend selection: auto resolves to CPU by default.
+    pub backend: Scene3dBackend,
     pub engine: RenderEngineKind,
     pub spp: u32,
     pub taa_frames: u32,
@@ -66,6 +67,7 @@ impl Default for Scene3dOptions {
             width: 640,
             height: 360,
             transparent: true,
+            backend: Scene3dBackend::Auto,
             engine: RenderEngineKind::Fast,
             spp: 16,
             taa_frames: 1,
@@ -151,16 +153,48 @@ struct StudioConfig {
 
 impl StudioConfig {
     fn from_options(opts: &Scene3dOptions) -> Self {
-        let (default_base, default_rough, default_metal, default_spec, key_k, rim_k, key_mul, rim_mul) =
-            if opts.studio_preset == "clean_white" {
-                ([0.62, 0.65, 0.70], 0.88, 0.0, 0.08, 5600.0, 6500.0, 1.0, 0.85)
-            } else {
-                ([0.006, 0.008, 0.011], 0.91, 0.0, 0.02, 5200.0, 8200.0, 1.0, 1.0)
-            };
+        let (
+            default_base,
+            default_rough,
+            default_metal,
+            default_spec,
+            key_k,
+            rim_k,
+            key_mul,
+            rim_mul,
+        ) = if opts.studio_preset == "clean_white" {
+            (
+                [0.62, 0.65, 0.70],
+                0.88,
+                0.0,
+                0.08,
+                5600.0,
+                6500.0,
+                1.0,
+                0.85,
+            )
+        } else {
+            (
+                [0.006, 0.008, 0.011],
+                0.91,
+                0.0,
+                0.02,
+                5200.0,
+                8200.0,
+                1.0,
+                1.0,
+            )
+        };
         Self {
             base_color: opts.cyclorama_color.unwrap_or(default_base),
-            roughness: opts.cyclorama_roughness.unwrap_or(default_rough).clamp(0.0, 1.0),
-            metallic: opts.cyclorama_metallic.unwrap_or(default_metal).clamp(0.0, 1.0),
+            roughness: opts
+                .cyclorama_roughness
+                .unwrap_or(default_rough)
+                .clamp(0.0, 1.0),
+            metallic: opts
+                .cyclorama_metallic
+                .unwrap_or(default_metal)
+                .clamp(0.0, 1.0),
             specular_weight: default_spec,
             key_color: opts
                 .key_color
@@ -209,6 +243,10 @@ struct EmissivePose {
 
 impl Scene3dBridge {
     pub fn load(path: &Path, opts: Scene3dOptions) -> Result<Self, String> {
+        match opts.backend.resolve()? {
+            ResolvedScene3dBackend::Cpu => {}
+            ResolvedScene3dBackend::Gpu => return Err(gpu_unavailable_message()),
+        }
         let alias = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -234,9 +272,9 @@ impl Scene3dBridge {
             ..Default::default()
         };
 
-        let animator = GltfAnimator::from_path(path).ok().filter(|a| {
-            a.object_count() == scene.objects.len() && a.object_count() > 0
-        });
+        let animator = GltfAnimator::from_path(path)
+            .ok()
+            .filter(|a| a.object_count() == scene.objects.len() && a.object_count() > 0);
 
         let mut node_transform_tracks = Vec::new();
         let mut node_visible_tracks = Vec::new();
@@ -276,7 +314,11 @@ impl Scene3dBridge {
                             })
                             .unwrap_or(0) as usize;
                         let obj_name = obj.name.clone();
-                        let mut mat = scene.materials.get(base_mat_idx).cloned().unwrap_or_default();
+                        let mut mat = scene
+                            .materials
+                            .get(base_mat_idx)
+                            .cloned()
+                            .unwrap_or_default();
                         mat.name = format!("{}_emissive_{}", obj_name, spec.node);
                         let new_idx = scene.add_material(mat) as usize;
                         scene.objects[obj_idx].material_override = Some(new_idx as u32);
@@ -326,10 +368,9 @@ impl Scene3dBridge {
     }
 
     fn add_studio_cyclorama(&mut self) {
-        let b = self.scene.hero_bounds(
-            self.config.include_collision_hulls,
-            self.config.lod_level,
-        );
+        let b = self
+            .scene
+            .hero_bounds(self.config.include_collision_hulls, self.config.lod_level);
         if !b.is_valid() {
             return;
         }
@@ -349,9 +390,7 @@ impl Scene3dBridge {
         let c = b.center();
         let mut obj = jolteon_ir::SceneObject::new(0, "studio_cyclorama", mesh_idx);
         obj.set_transform(jolteon_ir::Mat4::from_translation(Vec3::new(
-            c.x,
-            c.y,
-            b.min.z,
+            c.x, c.y, b.min.z,
         )));
         obj.is_hero = false;
         obj.material_override = Some(mat_idx);
@@ -361,10 +400,9 @@ impl Scene3dBridge {
     }
 
     fn add_default_studio_lights(&mut self) {
-        let b = self.scene.hero_bounds(
-            self.config.include_collision_hulls,
-            self.config.lod_level,
-        );
+        let b = self
+            .scene
+            .hero_bounds(self.config.include_collision_hulls, self.config.lod_level);
         if !b.is_valid() {
             return;
         }
@@ -415,17 +453,14 @@ impl Scene3dBridge {
     ) {
         use std::f32::consts::PI;
         self.scene.camera.fov_y_deg = fov_deg.clamp(10.0, 150.0);
-        let use_framing = force
-            || !self.scene.camera_from_asset
-            || dist.is_some()
-            || target.is_some();
+        let use_framing =
+            force || !self.scene.camera_from_asset || dist.is_some() || target.is_some();
         if !use_framing {
             return;
         }
-        let b = self.scene.hero_bounds(
-            self.config.include_collision_hulls,
-            self.config.lod_level,
-        );
+        let b = self
+            .scene
+            .hero_bounds(self.config.include_collision_hulls, self.config.lod_level);
         if !b.is_valid() {
             return;
         }
@@ -434,12 +469,8 @@ impl Scene3dBridge {
         let radius = (b.extent().len() * 0.5).max(0.01);
         let az = az_deg * (PI / 180.0);
         let el = el_deg * (PI / 180.0);
-        let dir_from_target = Vec3::new(
-            az.sin() * el.cos(),
-            -az.cos() * el.cos(),
-            el.sin(),
-        )
-        .normalize();
+        let dir_from_target =
+            Vec3::new(az.sin() * el.cos(), -az.cos() * el.cos(), el.sin()).normalize();
         let half_fov_y = (self.scene.camera.fov_y_deg * 0.5 * PI / 180.0).max(0.05);
         let half_fov_x = (half_fov_y.tan() * aspect.max(0.1)).atan();
         let min_half_fov = half_fov_y.min(half_fov_x);
@@ -522,9 +553,7 @@ impl Scene3dBridge {
             ));
             self.bvh_rebuilds += 1;
             self.geometry_dirty = false;
-            if visibility_dynamic
-                && let Some(bvh) = self.bvh.as_mut()
-            {
+            if visibility_dynamic && let Some(bvh) = self.bvh.as_mut() {
                 bvh.refit(&self.scene);
             }
         } else if (pose_changed || visibility_changed)
@@ -545,8 +574,14 @@ impl Scene3dBridge {
         // Each output frame is an independent render; `taa_frames > 1` still
         // accumulates Halton subframes inside this call.
         self.history.reset();
-        let bvh = self.bvh.as_ref().ok_or_else(|| "BVH unavailable".to_string())?;
-        let env = self.env.as_ref().ok_or_else(|| "env unavailable".to_string())?;
+        let bvh = self
+            .bvh
+            .as_ref()
+            .ok_or_else(|| "BVH unavailable".to_string())?;
+        let env = self
+            .env
+            .as_ref()
+            .ok_or_else(|| "env unavailable".to_string())?;
         let t_render = std::time::Instant::now();
         let out = jolteon_cpu::render_scene_with_cache(
             &self.scene,
@@ -609,8 +644,7 @@ fn transform_pose_base(spec: &NodeTransformSpec) -> TransformPose {
 
 fn eval_transform_pose(spec: &NodeTransformSpec, time_sec: f32) -> TransformPose {
     let base = transform_pose_base(spec);
-    let mut kfs: Vec<&crate::schema::NodeTransformKeyframe> =
-        spec.keyframes.iter().collect();
+    let mut kfs: Vec<&crate::schema::NodeTransformKeyframe> = spec.keyframes.iter().collect();
     if kfs.is_empty() {
         return base;
     }
@@ -679,8 +713,7 @@ fn emissive_base(spec: &NodeEmissiveSpec) -> EmissivePose {
 
 fn eval_emissive(spec: &NodeEmissiveSpec, time_sec: f32) -> EmissivePose {
     let base = emissive_base(spec);
-    let mut kfs: Vec<&crate::schema::NodeEmissiveKeyframe> =
-        spec.keyframes.iter().collect();
+    let mut kfs: Vec<&crate::schema::NodeEmissiveKeyframe> = spec.keyframes.iter().collect();
     if kfs.is_empty() {
         return base;
     }
@@ -731,6 +764,20 @@ mod tests {
     }
 
     #[test]
+    fn gpu_backend_selection_fails_with_actionable_error() {
+        let opts = Scene3dOptions {
+            backend: Scene3dBackend::Gpu,
+            ..Default::default()
+        };
+        let err = Scene3dBridge::load(&cube_path(), opts).err().unwrap();
+        assert!(err.contains("--3d-backend cpu"));
+        #[cfg(not(feature = "gpu"))]
+        assert!(err.contains("GPU 3D backend is not enabled"));
+        #[cfg(feature = "gpu")]
+        assert!(err.contains("jolteon-gpu"));
+    }
+
+    #[test]
     fn renders_transparent_rgba_and_reuses_bvh_for_camera_only_motion() {
         let opts = Scene3dOptions {
             width: 96,
@@ -744,8 +791,14 @@ mod tests {
         let mut bridge = Scene3dBridge::load(&cube_path(), opts).unwrap();
         let a = bridge.render_at(0.0).unwrap();
         assert_eq!(a.rgba8.len(), 96 * 64 * 4);
-        assert!(a.rgba8.chunks_exact(4).any(|p| p[3] == 0), "transparent background expected");
-        assert!(a.rgba8.chunks_exact(4).any(|p| p[3] > 0), "opaque cube expected");
+        assert!(
+            a.rgba8.chunks_exact(4).any(|p| p[3] == 0),
+            "transparent background expected"
+        );
+        assert!(
+            a.rgba8.chunks_exact(4).any(|p| p[3] > 0),
+            "opaque cube expected"
+        );
         assert_eq!(a.audit.nan_count, 0);
         assert!(a.summary.contains("strict="));
         assert_eq!(bridge.bvh_rebuilds, 1);
@@ -845,10 +898,8 @@ mod tests {
             }]
         });
         let scene: crate::schema::Scene = serde_json::from_value(scene_json).unwrap();
-        let cache = std::env::temp_dir().join(format!(
-            "rustren_scene3d_cache_{}",
-            std::process::id()
-        ));
+        let cache =
+            std::env::temp_dir().join(format!("rustren_scene3d_cache_{}", std::process::id()));
         let _ = fs::remove_dir_all(&cache);
         let assets = crate::assets::AssetStore::load_for_scene_with_base(&scene, &cache, None)
             .expect("AssetStore must resolve scene3d source");
@@ -858,12 +909,19 @@ mod tests {
         let frame = crate::renderer::render_frame_at_time(&scene, &assets, 0.0).unwrap();
         assert_eq!(frame.len(), 160 * 120 * 4);
         let corner = &frame[0..4];
-        assert_eq!(corner, &[0x11, 0x22, 0x33, 255], "transparent 3D pixels must keep 2D background visible");
+        assert_eq!(
+            corner,
+            &[0x11, 0x22, 0x33, 255],
+            "transparent 3D pixels must keep 2D background visible"
+        );
         let differing = frame
             .chunks_exact(4)
             .filter(|p| *p != [0x11, 0x22, 0x33, 255])
             .count();
-        assert!(differing > 100, "3D cube should be composited over background, got {differing} pixels");
+        assert!(
+            differing > 100,
+            "3D cube should be composited over background, got {differing} pixels"
+        );
         let _ = fs::remove_dir_all(&cache);
     }
 
@@ -882,21 +940,30 @@ mod tests {
         assert_eq!(audits.len(), 1);
         let a = &audits[0];
         assert_eq!(a.path, "layers[0]");
-        assert_eq!((a.width, a.height), (280, 200), "audit reports logical layer dimensions");
+        assert_eq!(
+            (a.width, a.height),
+            (280, 200),
+            "audit reports logical layer dimensions"
+        );
         assert_eq!((a.probe_width, a.probe_height), (280, 200));
         assert!(a.nan_count == 0);
         assert!(a.summary.contains("strict="));
-        assert!(a.clip_border_px <= 8, "hero should be framed inside safe border");
-        assert!(!a.failures.iter().any(|f| f.contains("NaN") || f.contains("nan")));
+        assert!(
+            a.clip_border_px <= 8,
+            "hero should be framed inside safe border"
+        );
+        assert!(
+            !a.failures
+                .iter()
+                .any(|f| f.contains("NaN") || f.contains("nan"))
+        );
     }
 
     #[test]
     fn evaluates_gltf_trs_animation_and_rebuilds_bvh_when_node_moves() {
         let glb = build_animated_triangle_glb();
-        let tmp = std::env::temp_dir().join(format!(
-            "rustren_scene3d_anim_{}.glb",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("rustren_scene3d_anim_{}.glb", std::process::id()));
         fs::write(&tmp, &glb).unwrap();
 
         let anim = GltfAnimator::from_path(&tmp).unwrap();
@@ -932,10 +999,8 @@ mod tests {
     #[test]
     fn animates_node_transforms_visibility_and_emissive_without_rebuilding_bvh() {
         let glb = build_animated_triangle_glb();
-        let tmp = std::env::temp_dir().join(format!(
-            "rustren_scene3d_nodes_{}.glb",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("rustren_scene3d_nodes_{}.glb", std::process::id()));
         fs::write(&tmp, &glb).unwrap();
         let opts = Scene3dOptions {
             width: 96,
@@ -964,8 +1029,14 @@ mod tests {
                 node: "tri".into(),
                 visible: true,
                 keyframes: vec![
-                    crate::schema::NodeVisibleKeyframe { time: 0.0, visible: false },
-                    crate::schema::NodeVisibleKeyframe { time: 0.1, visible: true },
+                    crate::schema::NodeVisibleKeyframe {
+                        time: 0.0,
+                        visible: false,
+                    },
+                    crate::schema::NodeVisibleKeyframe {
+                        time: 0.1,
+                        visible: true,
+                    },
                 ],
             }],
             node_emissive: vec![crate::schema::NodeEmissiveSpec {
@@ -990,12 +1061,26 @@ mod tests {
         let mut bridge = Scene3dBridge::load(&tmp, opts).unwrap();
         let hidden = bridge.render_at(0.0).unwrap();
         assert_eq!(bridge.bvh_rebuilds, 1);
-        assert!(hidden.rgba8.chunks_exact(4).all(|p| p[3] == 0), "node_visible=false should hide mesh");
+        assert!(
+            hidden.rgba8.chunks_exact(4).all(|p| p[3] == 0),
+            "node_visible=false should hide mesh"
+        );
         let visible = bridge.render_at(0.1).unwrap();
-        assert_eq!(bridge.bvh_rebuilds, 1, "node animation must reuse BVH topology via refit");
-        assert!(visible.rgba8.chunks_exact(4).any(|p| p[3] > 0), "node becomes visible");
+        assert_eq!(
+            bridge.bvh_rebuilds, 1,
+            "node animation must reuse BVH topology via refit"
+        );
+        assert!(
+            visible.rgba8.chunks_exact(4).any(|p| p[3] > 0),
+            "node becomes visible"
+        );
         assert_ne!(hidden.rgba8, visible.rgba8);
-        let emissive_mat = bridge.scene.materials.iter().find(|m| m.name.contains("_emissive_tri")).unwrap();
+        let emissive_mat = bridge
+            .scene
+            .materials
+            .iter()
+            .find(|m| m.name.contains("_emissive_tri"))
+            .unwrap();
         assert!(emissive_mat.pbr.emission_luminance > 1.0);
         assert!(emissive_mat.pbr.emission_color[0] > emissive_mat.pbr.emission_color[2]);
         let _ = fs::remove_file(&tmp);
@@ -1020,16 +1105,34 @@ mod tests {
             ..Default::default()
         };
         let mut bridge = Scene3dBridge::load(&cube_path(), opts).unwrap();
-        let cyc = bridge.scene.materials.iter().find(|m| m.name == "cyclorama").unwrap();
+        let cyc = bridge
+            .scene
+            .materials
+            .iter()
+            .find(|m| m.name == "cyclorama")
+            .unwrap();
         assert_eq!(cyc.pbr.base_color, [0.1, 0.2, 0.3]);
         assert!((cyc.pbr.specular_roughness - 0.9).abs() < 1e-6);
         assert_eq!(cyc.pbr.base_metalness, 0.0);
         assert_eq!(bridge.scene.lights.len(), 2);
-        let key = bridge.scene.lights.iter().max_by(|a, b| a.power.total_cmp(&b.power)).unwrap();
+        let key = bridge
+            .scene
+            .lights
+            .iter()
+            .max_by(|a, b| a.power.total_cmp(&b.power))
+            .unwrap();
         assert!(key.power > 0.0);
         let _ = bridge.render_at(0.0).unwrap();
         let rebuilds = bridge.bvh_rebuilds;
-        bridge.set_camera(15.0, 25.0, 0.8, 36.0, Some(3.5), Some([1.0, 2.0, 3.0]), true);
+        bridge.set_camera(
+            15.0,
+            25.0,
+            0.8,
+            36.0,
+            Some(3.5),
+            Some([1.0, 2.0, 3.0]),
+            true,
+        );
         assert!((bridge.scene.camera.fov_y_deg - 36.0).abs() < 1e-6);
         assert_eq!(bridge.scene.camera.target, Vec3::new(1.0, 2.0, 3.0));
         assert!((bridge.scene.camera.pos - bridge.scene.camera.target).len() - 3.5 < 1e-4);

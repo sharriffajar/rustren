@@ -205,7 +205,9 @@ fn clear_render_caches_inner() {
         .unwrap_or_else(|e| e.into_inner())
         .clear();
     THREAD_RGBA_POOL.with(|cell| cell.borrow_mut().clear());
-    THREAD_FONT_SYS.with(|cell| { *cell.borrow_mut() = None; });
+    THREAD_FONT_SYS.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
     GLOBAL_FRAME_POOL
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -219,12 +221,13 @@ fn clear_render_caches_inner() {
 static ACTIVE_RENDER_SESSIONS: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
-pub static RENDER_CACHE_SESSION_TEST_LOCK: std::sync::Mutex<()> =
-    std::sync::Mutex::new(());
+pub static RENDER_CACHE_SESSION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn clear_render_caches_for_session() {
     #[cfg(test)]
-    let _guard = CACHE_OBSERVATION_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let _guard = CACHE_OBSERVATION_LOCK
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
     clear_render_caches_inner();
     super::clear_extra_render_caches();
 }
@@ -274,13 +277,17 @@ pub fn clear_render_caches() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     #[cfg(test)]
-    let _guard = CACHE_OBSERVATION_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let _guard = CACHE_OBSERVATION_LOCK
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
     clear_render_caches_inner();
 }
 
 pub fn reset_cache_stats() {
     #[cfg(test)]
-    let _guard = CACHE_OBSERVATION_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let _guard = CACHE_OBSERVATION_LOCK
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
     SVG_CACHE_HITS.store(0, Ordering::Relaxed);
     SVG_CACHE_MISSES.store(0, Ordering::Relaxed);
     BLUR_CACHE_HITS.store(0, Ordering::Relaxed);
@@ -370,6 +377,7 @@ where
         Some((sig, fs, sc)) if sig == font_sig => (sig, fs, sc),
         _ => {
             let mut fs = FontSystem::new();
+            text::load_android_system_font_fallback(&mut fs);
             const BUNDLED_ALLO_FONTS: &[&[u8]] = &[
                 include_bytes!("../../assets/fonts/allo/Allo-Thin.otf"),
                 include_bytes!("../../assets/fonts/allo/Allo-ThinOblique.otf"),

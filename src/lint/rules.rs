@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 type WarningGroups = BTreeMap<&'static str, Vec<(String, String)>>;
 
 fn push_group(groups: &mut WarningGroups, code: &'static str, path: &str, msg: String) {
-    groups.entry(code).or_default().push((path.to_string(), msg));
+    groups
+        .entry(code)
+        .or_default()
+        .push((path.to_string(), msg));
 }
 
 /// Collect grouped, profile-aware lint warnings for a scene (plain text).
@@ -23,7 +26,11 @@ pub fn collect_lint_warnings(scene: &Scene) -> Vec<String> {
 pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
     let is_portrait = scene.canvas.height > scene.canvas.width;
     let min_font_px = if is_portrait { 26.0 } else { 14.0 };
-    let profile_label = if is_portrait { "9:16" } else { "landscape/square" };
+    let profile_label = if is_portrait {
+        "9:16"
+    } else {
+        "landscape/square"
+    };
 
     let ctx = LintCtx {
         canvas_w: scene.canvas.width as f32,
@@ -56,19 +63,43 @@ pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
                 out.push(LintWarning::new(category, path, msg, fix_for(category)));
             }
         } else {
-            let preview: String = items[..2].iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>().join("; ");
+            let preview: String = items[..2]
+                .iter()
+                .map(|(_, m)| m.as_str())
+                .collect::<Vec<_>>()
+                .join("; ");
             let n = items.len();
             let summary = match category {
-                "font_size" => format!("{n} layers have font_size < {min_font_px}px ({profile_label} profile; e.g.: {preview})"),
-                "end_sec" => format!("{n} layers have end_sec > canvas.duration_secs (e.g.: {preview})"),
-                "missing_max_width" => format!("{n} text layers inside a container are missing max_width (e.g.: {preview})"),
-                "out_of_canvas" => format!("{n} layers are outside the canvas bounds (e.g.: {preview})"),
-                "POSITION_KEYFRAME_AT_ORIGIN" => format!("{n} layers animate `x`/`y` toward the canvas origin while their static position is elsewhere (e.g.: {preview})"),
-                "FLEX_CHILD_XY_IGNORED" => format!("{n} relative container children specify static x/y (or cx/cy) ignored by flex layout (e.g.: {preview})"),
-                "AUDIO_MISSING_TRIM_END" => format!("{n} audio tracks are missing trim_end_sec (e.g.: {preview})"),
-                "TEXT_ANCHOR_VS_ALIGN" => format!("{n} centered-anchor text layers with max_width use text_align=\"left\" (e.g.: {preview})"),
-                "TEXT_ALIGN_NEEDS_MAX_WIDTH" => format!("{n} root text layers use text_align without max_width or matching anchor (e.g.: {preview})"),
-                "SVG_MISSING_VIEWBOX" => format!("{n} inline <svg> layers declare width/height without a viewBox attribute (e.g.: {preview})"),
+                "font_size" => format!(
+                    "{n} layers have font_size < {min_font_px}px ({profile_label} profile; e.g.: {preview})"
+                ),
+                "end_sec" => {
+                    format!("{n} layers have end_sec > canvas.duration_secs (e.g.: {preview})")
+                }
+                "missing_max_width" => format!(
+                    "{n} text layers inside a container are missing max_width (e.g.: {preview})"
+                ),
+                "out_of_canvas" => {
+                    format!("{n} layers are outside the canvas bounds (e.g.: {preview})")
+                }
+                "POSITION_KEYFRAME_AT_ORIGIN" => format!(
+                    "{n} layers animate `x`/`y` toward the canvas origin while their static position is elsewhere (e.g.: {preview})"
+                ),
+                "FLEX_CHILD_XY_IGNORED" => format!(
+                    "{n} relative container children specify static x/y (or cx/cy) ignored by flex layout (e.g.: {preview})"
+                ),
+                "AUDIO_MISSING_TRIM_END" => {
+                    format!("{n} audio tracks are missing trim_end_sec (e.g.: {preview})")
+                }
+                "TEXT_ANCHOR_VS_ALIGN" => format!(
+                    "{n} centered-anchor text layers with max_width use text_align=\"left\" (e.g.: {preview})"
+                ),
+                "TEXT_ALIGN_NEEDS_MAX_WIDTH" => format!(
+                    "{n} root text layers use text_align without max_width or matching anchor (e.g.: {preview})"
+                ),
+                "SVG_MISSING_VIEWBOX" => format!(
+                    "{n} inline <svg> layers declare width/height without a viewBox attribute (e.g.: {preview})"
+                ),
                 _ => format!("{n} {category} warnings (e.g.: {preview})"),
             };
             out.push(LintWarning {
@@ -97,11 +128,15 @@ fn collect_25d_preflight_qa(scene: &Scene, out: &mut Vec<LintWarning>) {
             if layer.space != LayerSpace::World || layer.depth_slot != Some(DepthSlot::Backdrop) {
                 continue;
             }
-            let Some((lx, ly, lw, lh)) = static_layer_bounds(layer) else { continue };
+            let Some((lx, ly, lw, lh)) = static_layer_bounds(layer) else {
+                continue;
+            };
             let layer_z = layer.effective_depth_z();
             for sample_t in [0.0, dur * 0.5, dur] {
                 let cam = world.eval_at(sample_t, dur);
-                let tf = crate::renderer::camera25d::compute_plane_camera_transform(cam, layer_z, cw, ch);
+                let tf = crate::renderer::camera25d::compute_plane_camera_transform(
+                    cam, layer_z, cw, ch,
+                );
                 let (x0, y0) = (lx * tf.sx + tf.tx, ly * tf.sy + tf.ty);
                 let (x1, y1) = ((lx + lw) * tf.sx + tf.tx, (ly + lh) * tf.sy + tf.ty);
                 if x0 > 1.0 || y0 > 1.0 || x1 < cw - 1.0 || y1 < ch - 1.0 {
@@ -194,13 +229,27 @@ fn fix_for(code: &str) -> Option<String> {
         "end_sec" => "lower end_sec to <= canvas.duration_secs",
         "missing_max_width" => "add max_width to the text layer",
         "out_of_canvas" => "move or resize the layer so it intersects the canvas",
-        "static_monolithic_svg" => "split into modular Container/Include rigs with pivot_x/pivot_y or use a curated Lottie layer with progress/color_overrides",
-        "POSITION_KEYFRAME_AT_ORIGIN" => "position keyframes are absolute: for an offset of d px, animate base+d -> base instead of d -> 0",
-        "FLEX_CHILD_XY_IGNORED" => "set position=\"absolute\" on the child to honor static x/y (or cx/cy), or remove static coordinates and use flex alignment/gap/padding",
-        "AUDIO_MISSING_TRIM_END" => "set trim_end_sec <= canvas.duration_secs (or trim-end in HTML) on each audio track",
-        "TEXT_ANCHOR_VS_ALIGN" => "add text_align=\"center\" (or text-align=\"center\" in HTML) to center-align wrapped text lines",
-        "TEXT_ALIGN_NEEDS_MAX_WIDTH" => "add max_width to give text_align a layout box, or set a matching anchor (e.g. anchor=\"center\" or \"top_right\")",
-        "SVG_MISSING_VIEWBOX" => "add viewBox=\"0 0 W H\" (exact camelCase) on the <svg> opening tag so width/height scaling works",
+        "static_monolithic_svg" => {
+            "split into modular Container/Include rigs with pivot_x/pivot_y or use a curated Lottie layer with progress/color_overrides"
+        }
+        "POSITION_KEYFRAME_AT_ORIGIN" => {
+            "position keyframes are absolute: for an offset of d px, animate base+d -> base instead of d -> 0"
+        }
+        "FLEX_CHILD_XY_IGNORED" => {
+            "set position=\"absolute\" on the child to honor static x/y (or cx/cy), or remove static coordinates and use flex alignment/gap/padding"
+        }
+        "AUDIO_MISSING_TRIM_END" => {
+            "set trim_end_sec <= canvas.duration_secs (or trim-end in HTML) on each audio track"
+        }
+        "TEXT_ANCHOR_VS_ALIGN" => {
+            "add text_align=\"center\" (or text-align=\"center\" in HTML) to center-align wrapped text lines"
+        }
+        "TEXT_ALIGN_NEEDS_MAX_WIDTH" => {
+            "add max_width to give text_align a layout box, or set a matching anchor (e.g. anchor=\"center\" or \"top_right\")"
+        }
+        "SVG_MISSING_VIEWBOX" => {
+            "add viewBox=\"0 0 W H\" (exact camelCase) on the <svg> opening tag so width/height scaling works"
+        }
         _ => return None,
     };
     Some(s.to_string())
@@ -229,7 +278,10 @@ fn lint_layers(
                 groups,
                 "end_sec",
                 &path,
-                format!("{path} end_sec ({end}) > canvas.duration_secs ({})", ctx.duration_secs),
+                format!(
+                    "{path} end_sec ({end}) > canvas.duration_secs ({})",
+                    ctx.duration_secs
+                ),
             );
         }
 
@@ -254,22 +306,34 @@ fn lint_layers(
                     groups,
                     "FLEX_CHILD_XY_IGNORED",
                     &path,
-                    format!("{path} is a relative child inside a container with static coordinates ({sx:.0}, {sy:.0}), which flex layout ignores"),
+                    format!(
+                        "{path} is a relative child inside a container with static coordinates ({sx:.0}, {sy:.0}), which flex layout ignores"
+                    ),
                 );
             }
         }
 
         match &layer.kind {
-            LayerKind::Text { font_size, max_width, text_align, .. } => {
+            LayerKind::Text {
+                font_size,
+                max_width,
+                text_align,
+                ..
+            } => {
                 if max_width.is_some()
-                    && matches!(layer.anchor, AnchorSpec::Center | AnchorSpec::TopCenter | AnchorSpec::BottomCenter)
+                    && matches!(
+                        layer.anchor,
+                        AnchorSpec::Center | AnchorSpec::TopCenter | AnchorSpec::BottomCenter
+                    )
                     && *text_align == TextAlignSpec::Left
                 {
                     push_group(
                         groups,
                         "TEXT_ANCHOR_VS_ALIGN",
                         &path,
-                        format!("{path} text has centered anchor with max_width but text_align=\"left\"; text lines will stay left-aligned inside the box"),
+                        format!(
+                            "{path} text has centered anchor with max_width but text_align=\"left\"; text lines will stay left-aligned inside the box"
+                        ),
                     );
                 }
                 let align_without_box = !in_container
@@ -281,7 +345,9 @@ fn lint_layers(
                         ),
                         TextAlignSpec::Right | TextAlignSpec::End => !matches!(
                             layer.anchor,
-                            AnchorSpec::TopRight | AnchorSpec::CenterRight | AnchorSpec::BottomRight
+                            AnchorSpec::TopRight
+                                | AnchorSpec::CenterRight
+                                | AnchorSpec::BottomRight
                         ),
                         TextAlignSpec::Left | TextAlignSpec::Start => false,
                     };
@@ -290,7 +356,9 @@ fn lint_layers(
                         groups,
                         "TEXT_ALIGN_NEEDS_MAX_WIDTH",
                         &path,
-                        format!("{path} text uses text_align without max_width or matching anchor; without a box width it renders left-aligned starting at x"),
+                        format!(
+                            "{path} text uses text_align without max_width or matching anchor; without a box width it renders left-aligned starting at x"
+                        ),
                     );
                 }
                 if *font_size < ctx.min_font_px {
@@ -313,13 +381,17 @@ fn lint_layers(
             LayerKind::Container { children, .. } => {
                 lint_layers(children, ctx, true, &format!("{path}.children"), groups);
             }
-            LayerKind::Svg { src, width, height, .. } => {
+            LayerKind::Svg {
+                src, width, height, ..
+            } => {
                 if (width.is_some() || height.is_some()) && inline_svg_missing_viewbox(src) {
                     push_group(
                         groups,
                         "SVG_MISSING_VIEWBOX",
                         &path,
-                        format!("{path} inline <svg> declares width/height without a case-sensitive viewBox=\"...\" attribute; SVG will render 1:1 instead of scaling"),
+                        format!(
+                            "{path} inline <svg> declares width/height without a case-sensitive viewBox=\"...\" attribute; SVG will render 1:1 instead of scaling"
+                        ),
                     );
                 }
                 let trimmed = src.trim_start();
@@ -352,7 +424,10 @@ fn lint_layers(
 
 fn has_xy_animation(layer: &Layer) -> bool {
     layer.animations.iter().any(|a| {
-        matches!(a.property, AnimProperty::X | AnimProperty::Y | AnimProperty::Cx | AnimProperty::Cy)
+        matches!(
+            a.property,
+            AnimProperty::X | AnimProperty::Y | AnimProperty::Cx | AnimProperty::Cy
+        )
     })
 }
 
@@ -417,16 +492,23 @@ fn check_position_origin_keyframes(
 fn inline_svg_missing_viewbox(src: &str) -> bool {
     let mut s = src.trim_start();
     if s.len() >= 5 && s[..5].eq_ignore_ascii_case("<?xml") {
-        let Some(end_prolog) = s.find("?>") else { return false };
+        let Some(end_prolog) = s.find("?>") else {
+            return false;
+        };
         s = s[end_prolog + 2..].trim_start();
     }
     if s.len() < 4
         || !s[..4].eq_ignore_ascii_case("<svg")
-        || !matches!(s.as_bytes().get(4), Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/'))
+        || !matches!(
+            s.as_bytes().get(4),
+            Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')
+        )
     {
         return false;
     }
-    let Some(tag_end) = s.find('>') else { return false };
+    let Some(tag_end) = s.find('>') else {
+        return false;
+    };
     let open_tag = &s[..=tag_end];
     !open_tag
         .match_indices("viewBox=")
@@ -435,15 +517,76 @@ fn inline_svg_missing_viewbox(src: &str) -> bool {
 
 fn static_layer_bounds(layer: &Layer) -> Option<(f32, f32, f32, f32)> {
     match &layer.kind {
-        LayerKind::Rect { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
-        LayerKind::Scene3d { x, y, width, height, .. }
-        | LayerKind::Vector2d { x, y, width, height, .. } => Some((*x, *y, *width, *height)),
-        LayerKind::Svg { x, y, width: Some(w), height: Some(h), .. }
-        | LayerKind::Image { x, y, width: Some(w), height: Some(h), .. }
-        | LayerKind::Video { x, y, width: Some(w), height: Some(h), .. }
-        | LayerKind::Lottie { x, y, width: Some(w), height: Some(h), .. }
-        | LayerKind::Container { x, y, width: Some(w), height: Some(h), .. } => Some((*x, *y, *w, *h)),
-        LayerKind::Text { x, y, font_size, max_width: Some(w), .. } => Some((*x, *y, *w, *font_size * 1.2)),
+        LayerKind::Rect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => Some((*x, *y, *width, *height)),
+        LayerKind::Scene3d {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | LayerKind::Vector2d {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | LayerKind::Web {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => Some((*x, *y, *width, *height)),
+        LayerKind::Svg {
+            x,
+            y,
+            width: Some(w),
+            height: Some(h),
+            ..
+        }
+        | LayerKind::Image {
+            x,
+            y,
+            width: Some(w),
+            height: Some(h),
+            ..
+        }
+        | LayerKind::Video {
+            x,
+            y,
+            width: Some(w),
+            height: Some(h),
+            ..
+        }
+        | LayerKind::Lottie {
+            x,
+            y,
+            width: Some(w),
+            height: Some(h),
+            ..
+        }
+        | LayerKind::Container {
+            x,
+            y,
+            width: Some(w),
+            height: Some(h),
+            ..
+        } => Some((*x, *y, *w, *h)),
+        LayerKind::Text {
+            x,
+            y,
+            font_size,
+            max_width: Some(w),
+            ..
+        } => Some((*x, *y, *w, *font_size * 1.2)),
         _ => None,
     }
 }

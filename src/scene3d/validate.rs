@@ -111,6 +111,7 @@ fn walk_layers(
                     width: probe_w,
                     height: probe_h,
                     transparent: *transparent,
+                    backend: crate::scene3d::active_backend(),
                     engine: jolteon_ir::RenderEngineKind::Fast,
                     spp: (*spp).clamp(1, 4),
                     taa_frames: 1,

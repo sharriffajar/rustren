@@ -126,7 +126,7 @@ fn find_layer_by_path<'a>(scene: &'a Scene, path: &str) -> Option<&'a Layer> {
 fn is_container_backdrop(layer: &LayerLayoutInfo, container_w: f32, container_h: f32) -> bool {
     matches!(
         layer.layer_type.as_str(),
-        "rect" | "vector2d" | "scene3d"
+        "rect" | "vector2d" | "scene3d" | "web"
     ) && layer.w >= container_w * 0.8
         && layer.h >= container_h * 0.8
 }
@@ -136,7 +136,7 @@ fn is_container_backdrop(layer: &LayerLayoutInfo, container_w: f32, container_h:
 fn is_full_canvas_backdrop(layer: &LayerLayoutInfo, canvas_w: f32, canvas_h: f32) -> bool {
     matches!(
         layer.layer_type.as_str(),
-        "video" | "rect" | "image" | "vector2d" | "scene3d"
+        "video" | "rect" | "image" | "vector2d" | "scene3d" | "web"
     ) && layer.w >= canvas_w * 0.90
         && layer.h >= canvas_h * 0.90
 }
@@ -144,7 +144,7 @@ fn is_full_canvas_backdrop(layer: &LayerLayoutInfo, canvas_w: f32, canvas_h: f32
 /// Raster/vector-art layers are commonly used as card/canvas artboards with native
 /// text overlaid on top; bbox overlap against them is not actionable as a sibling collision.
 fn is_raster_art_layer(layer: &LayerLayoutInfo) -> bool {
-    matches!(layer.layer_type.as_str(), "vector2d" | "scene3d")
+    matches!(layer.layer_type.as_str(), "vector2d" | "scene3d" | "web")
 }
 
 /// A text layer cleanly contained inside a sibling Rect pill/card is a valid
@@ -766,6 +766,38 @@ fn inspect_layer_layout(
                 path: path.to_string(),
                 name: layer.name.clone(),
                 layer_type: "scene3d".to_string(),
+                x: rx,
+                y: ry,
+                w,
+                h,
+                opacity: op,
+                in_canvas: boxes_intersect_canvas(rx, ry, w, h),
+                clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
+                text_measured: None,
+                children: Vec::new(),
+            }
+        }
+        LayerKind::Web {
+            x,
+            y,
+            width,
+            height,
+            opacity,
+            scale,
+            ..
+        } => {
+            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, local_t);
+            let base_w = layout_override.map(|b| b.w).unwrap_or(*width);
+            let base_h = layout_override.map(|b| b.h).unwrap_or(*height);
+            let s = eval_property(&layer.animations, AnimProperty::Scale, local_t, *scale);
+            let w = eval_property(&layer.animations, AnimProperty::Width, local_t, base_w) * s;
+            let h = eval_property(&layer.animations, AnimProperty::Height, local_t, base_h) * s;
+            let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
+                * parent_opacity;
+            LayerLayoutInfo {
+                path: path.to_string(),
+                name: layer.name.clone(),
+                layer_type: "web".to_string(),
                 x: rx,
                 y: ry,
                 w,

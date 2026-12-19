@@ -372,6 +372,13 @@ class Vector2dLayer(TypedDict, total=False):
     strict: bool
     vars: dict[str, str]
 
+class WebLayer(TypedDict, total=False):
+    """WebLayer. Required: width, height."""
+    type: Literal["web"]
+    width: float
+    height: float
+    src: str
+
 class IncludeLayer(TypedDict, total=False):
     """Reusable component. Required: src."""
     type: Literal["include"]
@@ -380,7 +387,7 @@ class IncludeLayer(TypedDict, total=False):
     variables: dict[str, str]
     animations: list[Animation]
 
-Layer = Union[ContainerLayer, RectLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, LottieLayer, Scene3dLayer, CaptionLayer, Vector2dLayer, IncludeLayer]
+Layer = Union[ContainerLayer, RectLayer, TextLayer, SvgLayer, ImageLayer, VideoLayer, LottieLayer, Scene3dLayer, CaptionLayer, Vector2dLayer, WebLayer, IncludeLayer]
 
 class Canvas(TypedDict, total=False):
     """Required: width, height, fps, duration_secs."""

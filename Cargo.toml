@@ -29,6 +29,7 @@ resolver = "2"
 default = ["server"]
 server = ["dep:axum", "dep:subtle", "dep:tokio", "dep:uuid"]
 pro = ["server"]
+gpu = []
 
 [dependencies]
 anyhow = "1.0"

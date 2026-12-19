@@ -127,6 +127,7 @@ fn collect_local_refs_from_layer(layer: &Layer, out: &mut BTreeSet<String>) {
         | LayerKind::Video { src, .. }
         | LayerKind::Scene3d { src, .. }
         | LayerKind::Vector2d { src, .. }
+        | LayerKind::Web { src, .. }
         | LayerKind::Lottie { src, .. } => {
             if !src.is_empty() && !src.starts_with("http://") && !src.starts_with("https://") {
                 out.insert(src.clone());

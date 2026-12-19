@@ -34,6 +34,7 @@ const LAYER_TYPES: &[&str] = &[
     "container",
     "scene3d",
     "vector2d",
+    "web",
 ];
 
 const FFMPEG_PRESETS: &[&str] = &[
@@ -141,11 +142,7 @@ fn hash_asset_path_meta(hasher: &mut DefaultHasher, base_dir: Option<&Path>, src
     }
 }
 
-fn hash_layer_assets(
-    hasher: &mut DefaultHasher,
-    base_dir: Option<&Path>,
-    layers: &[Layer],
-) {
+fn hash_layer_assets(hasher: &mut DefaultHasher, base_dir: Option<&Path>, layers: &[Layer]) {
     for l in layers {
         if let Some(uv) = &l.uv_warp
             && let Some(mask) = &uv.mask_src
@@ -170,7 +167,18 @@ fn hash_layer_assets(
                 "scene3d".hash(hasher);
                 hash_asset_path_meta(hasher, base_dir, src);
             }
-            LayerKind::Vector2d { src, script, vars, transparent, strict, .. } => {
+            LayerKind::Web { src, .. } => {
+                "web".hash(hasher);
+                hash_asset_path_meta(hasher, base_dir, src);
+            }
+            LayerKind::Vector2d {
+                src,
+                script,
+                vars,
+                transparent,
+                strict,
+                ..
+            } => {
                 "vector2d".hash(hasher);
                 hash_asset_path_meta(hasher, base_dir, src);
                 script.hash(hasher);
@@ -247,8 +255,10 @@ fn load_cached_assets(
 
 fn tool_def_schema(name: &str, description: &str, mut schema: Value) -> Value {
     if let Some(obj) = schema.as_object_mut() {
-        obj.entry("type".to_string()).or_insert_with(|| json!("object"));
-        obj.entry("additionalProperties".to_string()).or_insert_with(|| json!(false));
+        obj.entry("type".to_string())
+            .or_insert_with(|| json!("object"));
+        obj.entry("additionalProperties".to_string())
+            .or_insert_with(|| json!(false));
     }
     json!({ "name": name, "description": description, "inputSchema": schema })
 }
@@ -524,17 +534,28 @@ fn text_content(text: impl Into<String>) -> Value {
 
 fn write_scene_atomically(scene_path: &Path, pretty: &str) -> Result<()> {
     let parent = scene_path.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = scene_path.file_name().and_then(|n| n.to_str()).unwrap_or("scene.json");
+    let file_name = scene_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("scene.json");
     let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".{file_name}.rustren-tmp-{}-{seq}", std::process::id()));
-    let body = if pretty.ends_with('\n') { pretty.to_string() } else { format!("{pretty}\n") };
+    let tmp = parent.join(format!(
+        ".{file_name}.rustren-tmp-{}-{seq}",
+        std::process::id()
+    ));
+    let body = if pretty.ends_with('\n') {
+        pretty.to_string()
+    } else {
+        format!("{pretty}\n")
+    };
     if let Err(e) = std::fs::write(&tmp, body.as_bytes()) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e).with_context(|| format!("Failed to write temp scene: {}", tmp.display()));
     }
     if let Err(e) = std::fs::rename(&tmp, scene_path) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e).with_context(|| format!("Failed to replace scene: {}", scene_path.display()));
+        return Err(e)
+            .with_context(|| format!("Failed to replace scene: {}", scene_path.display()));
     }
     Ok(())
 }
@@ -575,8 +596,8 @@ fn call_scene_action(scene_path: &Path, action_val: Value) -> Result<Value> {
         .with_context(|| format!("Failed to read scene: {}", scene_path.display()))?;
     let root: Value = serde_json::from_str(&raw)
         .with_context(|| format!("Scene file is not valid JSON: {}", scene_path.display()))?;
-    let req: ActionRequest = serde_json::from_value(action_val)
-        .context("Invalid MCP action arguments")?;
+    let req: ActionRequest =
+        serde_json::from_value(action_val).context("Invalid MCP action arguments")?;
 
     // Transactional execution: candidate is cloned & fully validated (unknown fields + schema +
     // canvas bounds + capabilities) inside `apply_action_to_json` BEFORE any disk write.
@@ -614,7 +635,10 @@ fn arg_bool(args: &Value, key: &str) -> Option<bool> {
     args.get(key).and_then(|v| v.as_bool())
 }
 
-fn load_scene_with_format(scene_path: &Path, composition: Option<&str>) -> Result<(Scene, &'static str)> {
+fn load_scene_with_format(
+    scene_path: &Path,
+    composition: Option<&str>,
+) -> Result<(Scene, &'static str)> {
     if crate::cli::is_json_input(scene_path) {
         let raw = std::fs::read_to_string(scene_path)
             .with_context(|| format!("Failed to read scene: {}", scene_path.display()))?;
@@ -664,7 +688,10 @@ fn saved_multi_snapshot_paths(output: &Path, times: &[f32]) -> Vec<PathBuf> {
             .map(|ts| output.join(format!("frame_{ts:.2}s.png")))
             .collect()
     } else {
-        let stem = output.file_stem().and_then(|s| s.to_str()).unwrap_or("snapshot");
+        let stem = output
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("snapshot");
         let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("png");
         let parent = output.parent().unwrap_or_else(|| Path::new("."));
         times
@@ -679,7 +706,12 @@ fn snapshot_scene_tool(scene_path: &Path, args: &Value) -> Result<Value> {
     let times: Vec<f32> = args
         .get("times")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_f64())
+                .map(|v| v as f32)
+                .collect()
+        })
         .unwrap_or_else(|| vec![arg_f32(args, "t").unwrap_or(0.0)]);
     if times.is_empty() {
         bail!("snapshot_scene: provide `t` or a non-empty `times` array");
@@ -801,7 +833,14 @@ fn diff_scenes_tool(scene_path: &Path, args: &Value) -> Result<Value> {
         .ok_or_else(|| anyhow::anyhow!("diff_scenes: missing `other_path`"))?;
     let t = arg_f32(args, "t").unwrap_or(0.0);
     let threshold = arg_f32(args, "threshold").unwrap_or(0.01);
-    let report = crate::run_diff(scene_path, Path::new(other), t, threshold, None, Path::new(".rustren_cache"))?;
+    let report = crate::run_diff(
+        scene_path,
+        Path::new(other),
+        t,
+        threshold,
+        None,
+        Path::new(".rustren_cache"),
+    )?;
     Ok(text_content(
         json!({
             "ok": report.mae as f32 <= threshold,
@@ -870,8 +909,7 @@ fn render_preview_tool(scene_path: &Path, args: &Value) -> Result<Value> {
 
 fn render_video_tool(scene_path: &Path, args: &Value) -> Result<Value> {
     let output = PathBuf::from(
-        arg_str(args, "output")
-            .ok_or_else(|| anyhow::anyhow!("render_video: missing `output`"))?,
+        arg_str(args, "output").ok_or_else(|| anyhow::anyhow!("render_video: missing `output`"))?,
     );
     let crf = args
         .get("crf")
@@ -883,8 +921,18 @@ fn render_video_tool(scene_path: &Path, args: &Value) -> Result<Value> {
         bail!("render_video: unsupported preset `{preset}`");
     }
     let (scene, _) = load_scene_with_format(scene_path, arg_str(args, "composition"))?;
-    crate::render_scene_to_file_with_base(&scene, &output, Path::new(".rustren_cache"), scene_path.parent(), crf, preset, false)?;
-    Ok(text_content(json!({ "ok": true, "output": output, "crf": crf, "preset": preset }).to_string()))
+    crate::render_scene_to_file_with_base(
+        &scene,
+        &output,
+        Path::new(".rustren_cache"),
+        scene_path.parent(),
+        crf,
+        preset,
+        false,
+    )?;
+    Ok(text_content(
+        json!({ "ok": true, "output": output, "crf": crf, "preset": preset }).to_string(),
+    ))
 }
 
 pub fn handle_mcp_request(req: &Value, scene_path: &Path) -> Option<Value> {
@@ -915,10 +963,14 @@ pub fn handle_mcp_request(req: &Value, scene_path: &Path) -> Option<Value> {
                     arg_f32(&args, "sensitivity").unwrap_or(1.5),
                 )
                 .map(|b| text_content(serde_json::to_string_pretty(&b).unwrap_or_default())),
-                "qa_video" => crate::qa::run_qa_silent(Path::new(arg_str(&args, "video_path").unwrap_or("")))
-                    .map(|r| text_content(serde_json::to_string_pretty(&r).unwrap_or_default())),
-                "check_update" => crate::update::check_update_status(arg_bool(&args, "live").unwrap_or(false))
-                    .map(|r| text_content(serde_json::to_string_pretty(&r).unwrap_or_default())),
+                "qa_video" => {
+                    crate::qa::run_qa_silent(Path::new(arg_str(&args, "video_path").unwrap_or("")))
+                        .map(|r| text_content(serde_json::to_string_pretty(&r).unwrap_or_default()))
+                }
+                "check_update" => {
+                    crate::update::check_update_status(arg_bool(&args, "live").unwrap_or(false))
+                        .map(|r| text_content(serde_json::to_string_pretty(&r).unwrap_or_default()))
+                }
                 other => {
                     if let Some(obj) = args.as_object_mut() {
                         obj.insert("action".to_string(), Value::String(other.to_string()));
@@ -932,7 +984,9 @@ pub fn handle_mcp_request(req: &Value, scene_path: &Path) -> Option<Value> {
 
     Some(match result {
         Ok(res) => json!({ "jsonrpc": "2.0", "id": id, "result": res }),
-        Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": format!("{e:#}") } }),
+        Err(e) => {
+            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": format!("{e:#}") } })
+        }
     })
 }
 
@@ -964,10 +1018,18 @@ mod tests {
     #[test]
     fn test_mcp_initialize_and_tools_list() {
         let dummy = Path::new("nonexistent.json");
-        let init_resp = handle_mcp_request(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }), dummy).unwrap();
+        let init_resp = handle_mcp_request(
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }),
+            dummy,
+        )
+        .unwrap();
         assert_eq!(init_resp["result"]["serverInfo"]["name"], "rustren-mcp");
 
-        let list_resp = handle_mcp_request(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), dummy).unwrap();
+        let list_resp = handle_mcp_request(
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            dummy,
+        )
+        .unwrap();
         let tools = list_resp["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 19);
         for name in [
@@ -1015,14 +1077,25 @@ mod tests {
             "https://github.com/sharriffajar/rustren/releases/tag/v0.7.1".to_string(),
         );
         let init = build_initialize_result(Some(&notice));
-        assert_eq!(init["serverInfo"]["update_available"]["latest_version"], "0.7.1");
+        assert_eq!(
+            init["serverInfo"]["update_available"]["latest_version"],
+            "0.7.1"
+        );
         let instr = init["instructions"].as_str().unwrap();
         assert!(instr.contains("v0.7.1") && instr.contains("rustren update"));
 
         let mut payload = json!({ "valid": true });
         attach_update_notice(&mut payload, Some(&notice));
-        assert_eq!(payload["update_available"]["upgrade_command"], "rustren update");
-        assert!(payload["update_available"]["message"].as_str().unwrap().contains("v0.7.1"));
+        assert_eq!(
+            payload["update_available"]["upgrade_command"],
+            "rustren update"
+        );
+        assert!(
+            payload["update_available"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("v0.7.1")
+        );
     }
 
     #[test]
@@ -1033,15 +1106,25 @@ mod tests {
         let layer = json!({ "type": "rect", "x": 10.0, "y": 10.0, "width": 100.0, "height": 50.0, "color": "#FF0000" });
         let resp = call(&path, "add_layer", json!({ "layer": layer }));
         assert!(resp.get("error").is_none(), "{resp}");
-        assert!(resp["result"]["content"][0]["text"].as_str().unwrap().contains("persisted to"));
+        assert!(
+            resp["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("persisted to")
+        );
 
-        let on_disk: Scene = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let on_disk: Scene =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(on_disk.layers.len(), 1);
-        assert!(matches!(on_disk.layers[0].kind, crate::schema::LayerKind::Rect { .. }));
+        assert!(matches!(
+            on_disk.layers[0].kind,
+            crate::schema::LayerKind::Rect { .. }
+        ));
 
         let resp = call(&path, "remove_layer", json!({ "index": 0 }));
         assert!(resp.get("error").is_none(), "{resp}");
-        let on_disk: Scene = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let on_disk: Scene =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(on_disk.layers.is_empty());
         let _ = std::fs::remove_file(&path);
     }
@@ -1062,7 +1145,10 @@ mod tests {
             "add_layer",
             json!({ "layer": { "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, "colour": "#FF0000" } }),
         );
-        assert!(bad_add.get("error").is_some(), "expected unknown-field rejection: {bad_add}");
+        assert!(
+            bad_add.get("error").is_some(),
+            "expected unknown-field rejection: {bad_add}"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), initial);
 
         // 2. Unknown field in add_animation MUST error & leave file byte-identical!
@@ -1071,7 +1157,10 @@ mod tests {
             "add_animation",
             json!({ "index": 0, "animation": { "property": "opacity", "from": 0.0, "to": 1.0, "start_sec": 0.0, "end_sec": 1.0, "bogus_ease": true } }),
         );
-        assert!(bad_anim.get("error").is_some(), "expected animation unknown-field rejection: {bad_anim}");
+        assert!(
+            bad_anim.get("error").is_some(),
+            "expected animation unknown-field rejection: {bad_anim}"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), initial);
 
         // 3. Multi-op patch_scene where op[0] mutates canvas and op[1] introduces invalid field MUST leave file byte-identical!
@@ -1085,7 +1174,10 @@ mod tests {
                 ]
             }),
         );
-        assert!(bad_patch.get("error").is_some(), "expected patch_scene validation rollback: {bad_patch}");
+        assert!(
+            bad_patch.get("error").is_some(),
+            "expected patch_scene validation rollback: {bad_patch}"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), initial);
 
         // 4. Zero canvas width in update_canvas MUST error & leave file byte-identical!
@@ -1113,7 +1205,11 @@ mod tests {
         .unwrap();
 
         // Single frame snapshot: returns [text, image] with exact base64 of saved PNG!
-        let resp = call(&path, "snapshot_scene", json!({ "t": 0.0, "output": png_out }));
+        let resp = call(
+            &path,
+            "snapshot_scene",
+            json!({ "t": 0.0, "output": png_out }),
+        );
         assert!(resp.get("error").is_none(), "{resp}");
         let content = resp["result"]["content"].as_array().unwrap();
         assert_eq!(content.len(), 2, "expected [text, image] content blocks");
@@ -1124,7 +1220,10 @@ mod tests {
         assert_eq!(content[1]["mimeType"], "image/png");
         let disk_bytes = std::fs::read(&png_out).unwrap();
         assert!(disk_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-        assert_eq!(content[1]["data"].as_str().unwrap(), encode_base64(&disk_bytes));
+        assert_eq!(
+            content[1]["data"].as_str().unwrap(),
+            encode_base64(&disk_bytes)
+        );
 
         // Contact sheet snapshot: returns [text, image]
         let sheet_resp = call(
@@ -1156,13 +1255,15 @@ mod tests {
 
         let resp = call(&path, "validate_scene", json!({}));
         assert!(resp.get("error").is_none(), "{resp}");
-        let payload: Value = serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let payload: Value =
+            serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(payload["valid"], true);
         assert_eq!(payload["root_layers"], 0);
 
         let resp = call(&path, "inspect_layout", json!({ "t": 0.0 }));
         assert!(resp.get("error").is_none(), "{resp}");
-        let payload: Value = serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let payload: Value =
+            serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert!(payload["layout"].is_array(), "{payload}");
         let _ = std::fs::remove_file(&path);
     }
@@ -1196,10 +1297,18 @@ mod tests {
         )
         .unwrap();
         let animation = json!({ "property": "opacity", "from": 0.0, "to": 1.0, "start_sec": 0.0, "end_sec": 1.0 });
-        let resp = call(&path, "add_animation", json!({ "index": 0, "animation": animation }));
+        let resp = call(
+            &path,
+            "add_animation",
+            json!({ "index": 0, "animation": animation }),
+        );
         assert!(resp.get("error").is_none(), "{resp}");
-        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(on_disk["layers"][0]["animations"].as_array().unwrap().len(), 1);
+        let on_disk: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            on_disk["layers"][0]["animations"].as_array().unwrap().len(),
+            1
+        );
         let _ = std::fs::remove_file(&path);
     }
 

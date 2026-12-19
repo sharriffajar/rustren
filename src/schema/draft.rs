@@ -9,11 +9,21 @@ impl Scene {
                 self.profiles.keys().collect::<Vec<_>>()
             );
         };
-        if let Some(w) = p.width { self.canvas.width = w; }
-        if let Some(h) = p.height { self.canvas.height = h; }
-        if let Some(fps) = p.fps { self.canvas.fps = fps; }
-        if let Some(d) = p.duration_secs { self.canvas.duration_secs = d; }
-        if let Some(bg) = &p.background { self.canvas.background = bg.clone(); }
+        if let Some(w) = p.width {
+            self.canvas.width = w;
+        }
+        if let Some(h) = p.height {
+            self.canvas.height = h;
+        }
+        if let Some(fps) = p.fps {
+            self.canvas.fps = fps;
+        }
+        if let Some(d) = p.duration_secs {
+            self.canvas.duration_secs = d;
+        }
+        if let Some(bg) = &p.background {
+            self.canvas.background = bg.clone();
+        }
         Ok(())
     }
 
@@ -35,7 +45,10 @@ impl Scene {
 
         let scale = max_short_side as f32 / short_side as f32;
         let nearest_even = |v: f32| -> u32 { (((v / 2.0).round() as u32) * 2).max(64) };
-        let (out_w, out_h) = (nearest_even(w as f32 * scale), nearest_even(h as f32 * scale));
+        let (out_w, out_h) = (
+            nearest_even(w as f32 * scale),
+            nearest_even(h as f32 * scale),
+        );
         self.canvas.width = out_w;
         self.canvas.height = out_h;
 
@@ -162,13 +175,37 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
     scale_animations_spatial(&mut layer.animations, s);
 
     match &mut layer.kind {
-        LayerKind::Rect { x, y, width, height, radius, border_width, stroke_dashoffset, .. } => {
-            for v in [x, y, width, height, radius, border_width] { *v *= s; }
+        LayerKind::Rect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+            border_width,
+            stroke_dashoffset,
+            ..
+        } => {
+            for v in [x, y, width, height, radius, border_width] {
+                *v *= s;
+            }
             scale_opt(stroke_dashoffset, s);
         }
-        LayerKind::Text { x, y, font_size, line_height, letter_spacing, max_width, outline, spans, text_animator, .. } => {
+        LayerKind::Text {
+            x,
+            y,
+            font_size,
+            line_height,
+            letter_spacing,
+            max_width,
+            outline,
+            spans,
+            text_animator,
+            ..
+        } => {
             let orig_font_size = *font_size;
-            for v in [x, y, font_size, letter_spacing] { *v *= s; }
+            for v in [x, y, font_size, letter_spacing] {
+                *v *= s;
+            }
             if let Some(lh) = line_height.as_mut()
                 && *lh > 5.0
             {
@@ -180,15 +217,33 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
                 };
             }
             scale_opt(max_width, s);
-            if let Some(ol) = outline { ol.width *= s; }
-            for sp in spans { scale_opt(&mut sp.font_size, s); }
+            if let Some(ol) = outline {
+                ol.width *= s;
+            }
+            for sp in spans {
+                scale_opt(&mut sp.font_size, s);
+            }
             if let Some(ta) = text_animator {
                 ta.x_offset *= s;
                 ta.y_offset *= s;
             }
         }
-        LayerKind::Image { x, y, width, height, scale, .. }
-        | LayerKind::Video { x, y, width, height, scale, .. } => {
+        LayerKind::Image {
+            x,
+            y,
+            width,
+            height,
+            scale,
+            ..
+        }
+        | LayerKind::Video {
+            x,
+            y,
+            width,
+            height,
+            scale,
+            ..
+        } => {
             *x *= s;
             *y *= s;
             if width.is_none() && height.is_none() {
@@ -198,7 +253,15 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
                 scale_opt(height, s);
             }
         }
-        LayerKind::Svg { x, y, width, height, stroke_dashoffset, stroke_dasharray, .. } => {
+        LayerKind::Svg {
+            x,
+            y,
+            width,
+            height,
+            stroke_dashoffset,
+            stroke_dasharray,
+            ..
+        } => {
             *x *= s;
             *y *= s;
             if width.is_none() && height.is_none() {
@@ -210,10 +273,18 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
             }
             scale_opt(stroke_dashoffset, s);
             if let Some(da) = stroke_dasharray {
-                for v in da { *v *= s; }
+                for v in da {
+                    *v *= s;
+                }
             }
         }
-        LayerKind::Lottie { x, y, width, height, .. } => {
+        LayerKind::Lottie {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
             *x *= s;
             *y *= s;
             if width.is_none() && height.is_none() {
@@ -225,25 +296,87 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
                 scale_opt(height, s);
             }
         }
-        LayerKind::Caption { x, y, font_size, padding, radius, outline, max_width, .. } => {
-            for v in [x, y, font_size, padding, radius] { *v *= s; }
-            if let Some(o) = outline { o.width *= s; }
+        LayerKind::Caption {
+            x,
+            y,
+            font_size,
+            padding,
+            radius,
+            outline,
+            max_width,
+            ..
+        } => {
+            for v in [x, y, font_size, padding, radius] {
+                *v *= s;
+            }
+            if let Some(o) = outline {
+                o.width *= s;
+            }
             scale_opt(max_width, s);
         }
-        LayerKind::Container { x, y, width, height, layout, border_width, radius, clip_feather, children, .. } => {
-            for v in [x, y, border_width, radius, clip_feather, &mut layout.gap, &mut layout.padding] { *v *= s; }
+        LayerKind::Container {
+            x,
+            y,
+            width,
+            height,
+            layout,
+            border_width,
+            radius,
+            clip_feather,
+            children,
+            ..
+        } => {
+            for v in [
+                x,
+                y,
+                border_width,
+                radius,
+                clip_feather,
+                &mut layout.gap,
+                &mut layout.padding,
+            ] {
+                *v *= s;
+            }
             for o in [
-                width, height, &mut layout.row_gap, &mut layout.column_gap,
-                &mut layout.padding_top, &mut layout.padding_right,
-                &mut layout.padding_bottom, &mut layout.padding_left,
+                width,
+                height,
+                &mut layout.row_gap,
+                &mut layout.column_gap,
+                &mut layout.padding_top,
+                &mut layout.padding_right,
+                &mut layout.padding_bottom,
+                &mut layout.padding_left,
             ] {
                 scale_opt(o, s);
             }
-            for child in children { scale_layer_spatial(child, s); }
+            for child in children {
+                scale_layer_spatial(child, s);
+            }
         }
-        LayerKind::Scene3d { x, y, width, height, .. }
-        | LayerKind::Vector2d { x, y, width, height, .. } => {
-            for v in [x, y, width, height] { *v *= s; }
+        LayerKind::Scene3d {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | LayerKind::Vector2d {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | LayerKind::Web {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            for v in [x, y, width, height] {
+                *v *= s;
+            }
         }
     }
 }
@@ -261,16 +394,26 @@ mod draft_preview_tests {
 
     #[test]
     fn test_apply_draft_preview_forces_scene3d_draft_quality() {
-        let mut sc: Scene = serde_json::from_str(r#"{
+        let mut sc: Scene = serde_json::from_str(
+            r#"{
             "canvas": { "width": 1920, "height": 1080, "fps": 24, "duration_secs": 1.0 },
             "layers": [{
                 "type": "scene3d", "width": 1920, "height": 1080, "src": "model.glb",
                 "spp": 4, "taa_frames": 4, "csm_cascades": 3, "rt_render_scale": 1.0, "strict": true
             }]
-        }"#).unwrap();
+        }"#,
+        )
+        .unwrap();
         sc.apply_draft_preview(480, 12);
         match &sc.layers[0].kind {
-            LayerKind::Scene3d { spp, taa_frames, csm_cascades, rt_render_scale, strict, .. } => {
+            LayerKind::Scene3d {
+                spp,
+                taa_frames,
+                csm_cascades,
+                rt_render_scale,
+                strict,
+                ..
+            } => {
                 assert_eq!(*spp, 1);
                 assert_eq!(*taa_frames, 1);
                 assert_eq!(*csm_cascades, Some(1));
@@ -283,16 +426,26 @@ mod draft_preview_tests {
 
     #[test]
     fn test_apply_draft_preview_marks_vector2d_half_raster_draft() {
-        let mut sc: Scene = serde_json::from_str(r##"{
+        let mut sc: Scene = serde_json::from_str(
+            r##"{
             "canvas": { "width": 1920, "height": 1080, "fps": 24, "duration_secs": 1.0 },
             "layers": [{
                 "type": "vector2d", "x": 100, "y": 50, "width": 800, "height": 400,
                 "script": "artboard(w=800,h=400); r = rect(100,50,at=(10,10)) | fill('#fff');"
             }]
-        }"##).unwrap();
+        }"##,
+        )
+        .unwrap();
         sc.apply_draft_preview(480, 12);
         match &sc.layers[0].kind {
-            LayerKind::Vector2d { x, y, width, height, draft, .. } => {
+            LayerKind::Vector2d {
+                x,
+                y,
+                width,
+                height,
+                draft,
+                ..
+            } => {
                 assert!(*draft);
                 assert!(*width < 400.0 && *height < 200.0 && *x > 0.0 && *y > 0.0);
                 assert!((*width / 800.0 - *height / 400.0).abs() < 1e-4);

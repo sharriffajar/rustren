@@ -75,9 +75,8 @@ use crate::renderer::{
     parse_hex_color, render_frame, render_frame_at_time, render_frame_with_base,
 };
 use crate::schema::{
-    AnchorSpec, AnimProperty, AnimValue, Animation, CameraPreset, Easing,
-    Keyframe, LayerKind, RepeatMode, RepeatSpec, Scene, SpringConfig,
-    WorldCameraSpec,
+    AnchorSpec, AnimProperty, AnimValue, Animation, CameraPreset, Easing, Keyframe, LayerKind,
+    RepeatMode, RepeatSpec, Scene, SpringConfig, WorldCameraSpec,
 };
 use crate::security::{ServiceLimits, validate_remote_url, validate_scene_for_service};
 use crate::structdiff::compare as structdiff_compare;
@@ -151,7 +150,19 @@ impl SeededRng {
 
     fn unicode_str(&mut self, max_tokens: usize) -> String {
         const TOKENS: &[&str] = &[
-            "a", "Z", "0", " ", "Halo", "世界", "مرحبا", "café", "🔥", "€", "—", "Ω", "Rust",
+            "a",
+            "Z",
+            "0",
+            " ",
+            "Halo",
+            "世界",
+            "مرحبا",
+            "café",
+            "🔥",
+            "€",
+            "—",
+            "Ω",
+            "Rust",
             "123",
         ];
         let len = self.range_usize(0, max_tokens + 1);
@@ -188,6 +199,8 @@ fn empty_assets() -> AssetStore {
         captions: HashMap::new(),
         scene3d_paths: std::collections::HashMap::new(),
         vector2d_scripts: std::collections::HashMap::new(),
+        web_paths: std::collections::HashMap::new(),
+        scene_fps: 30,
     }
 }
 
@@ -590,7 +603,8 @@ fn prop_lint_position_origin_flex_exemption_and_monolithic_svg() {
             .any(|w| w.code == "static_monolithic_svg");
         let expected_mono = !animated && (shapes >= 40 || svg.len() > 8192);
         assert_eq!(
-            has_mono, expected_mono,
+            has_mono,
+            expected_mono,
             "seed={SEED:#x} trial={trial}: shapes={shapes} animated={animated} bytes={}",
             svg.len()
         );
@@ -626,12 +640,12 @@ fn prop_draft_preview_scaling_pivot_and_grain_invariants() {
         (1080, 1920, 480, 12),
         (3840, 2160, 360, 15),
         (1921, 1081, 480, 24),
-        (4000, 80, 64, 12),   // extreme 50:1 aspect ratio
-        (80, 4000, 64, 12),   // extreme 1:50 aspect ratio
-        (0, 1080, 480, 12),   // zero width edge case
-        (1080, 0, 480, 12),   // zero height edge case
-        (640, 360, 0, 0),     // zero max_short_side & zero max_fps
-        (100, 100, 480, 12),  // already smaller than draft
+        (4000, 80, 64, 12),  // extreme 50:1 aspect ratio
+        (80, 4000, 64, 12),  // extreme 1:50 aspect ratio
+        (0, 1080, 480, 12),  // zero width edge case
+        (1080, 0, 480, 12),  // zero height edge case
+        (640, 360, 0, 0),    // zero max_short_side & zero max_fps
+        (100, 100, 480, 12), // already smaller than draft
     ];
 
     for trial in 0..250 {
@@ -693,7 +707,10 @@ fn prop_draft_preview_scaling_pivot_and_grain_invariants() {
 
         // 2. Grain MUST be stripped recursively (root, children, matte_layer) even when not resized.
         let c = &scene.layers[0];
-        assert_eq!(c.grain, 0.0, "seed={SEED:#x} trial={trial}: root grain not stripped");
+        assert_eq!(
+            c.grain, 0.0,
+            "seed={SEED:#x} trial={trial}: root grain not stripped"
+        );
         assert_eq!(
             c.matte_layer.as_ref().unwrap().grain,
             0.0,
@@ -717,8 +734,16 @@ fn prop_draft_preview_scaling_pivot_and_grain_invariants() {
         // 4. When scaled down: dimensions are even, >= 64, and spatial fields scale by eff_scale.
         let short = w.min(h);
         if short > max_short && max_short > 0 {
-            assert_eq!(scene.canvas.width % 2, 0, "seed={SEED:#x} trial={trial}: odd width");
-            assert_eq!(scene.canvas.height % 2, 0, "seed={SEED:#x} trial={trial}: odd height");
+            assert_eq!(
+                scene.canvas.width % 2,
+                0,
+                "seed={SEED:#x} trial={trial}: odd width"
+            );
+            assert_eq!(
+                scene.canvas.height % 2,
+                0,
+                "seed={SEED:#x} trial={trial}: odd height"
+            );
             assert!(scene.canvas.width >= 64 && scene.canvas.height >= 64);
             let eff_scale = ((scene.canvas.width as f32 / w as f32)
                 + (scene.canvas.height as f32 / h as f32))
@@ -1030,9 +1055,15 @@ fn prop_animation_eval_property_clamping_repeat_yoyo() {
         let anims = [anim.clone()];
 
         // Unmatched property returns default verbatim.
-        assert_eq!(eval_property(&anims, AnimProperty::Y, start + 0.5, 42.5), 42.5);
+        assert_eq!(
+            eval_property(&anims, AnimProperty::Y, start + 0.5, 42.5),
+            42.5
+        );
         // Before start clamps to `from`; after end clamps to `to`.
-        assert_eq!(eval_property(&anims, AnimProperty::X, start - 1.0, 0.0), from);
+        assert_eq!(
+            eval_property(&anims, AnimProperty::X, start - 1.0, 0.0),
+            from
+        );
         assert_eq!(eval_property(&anims, AnimProperty::X, start, 0.0), from);
         if dur > 0.0 {
             assert_eq!(eval_property(&anims, AnimProperty::X, end + 1.0, 0.0), to);
@@ -1050,9 +1081,15 @@ fn prop_animation_eval_property_clamping_repeat_yoyo() {
                 "seed={SEED:#x} trial={trial}: out of bounds v={v} not in [{lo}, {hi}]"
             );
             if to >= from {
-                assert!(v + 1e-3 >= prev, "seed={SEED:#x} trial={trial}: non-monotonic {v} < {prev}");
+                assert!(
+                    v + 1e-3 >= prev,
+                    "seed={SEED:#x} trial={trial}: non-monotonic {v} < {prev}"
+                );
             } else {
-                assert!(v - 1e-3 <= prev, "seed={SEED:#x} trial={trial}: non-monotonic {v} > {prev}");
+                assert!(
+                    v - 1e-3 <= prev,
+                    "seed={SEED:#x} trial={trial}: non-monotonic {v} > {prev}"
+                );
             }
             prev = v;
         }
@@ -1104,9 +1141,24 @@ fn prop_animation_eval_property_clamping_repeat_yoyo() {
             start_sec: 0.0,
             end_sec: 0.0,
             keyframes: vec![
-                Keyframe { time: t0, value: v0.into(), easing: Easing::Linear, bezier: None },
-                Keyframe { time: t1, value: v1.into(), easing, bezier: None },
-                Keyframe { time: t2, value: v2.into(), easing, bezier: None },
+                Keyframe {
+                    time: t0,
+                    value: v0.into(),
+                    easing: Easing::Linear,
+                    bezier: None,
+                },
+                Keyframe {
+                    time: t1,
+                    value: v1.into(),
+                    easing,
+                    bezier: None,
+                },
+                Keyframe {
+                    time: t2,
+                    value: v2.into(),
+                    easing,
+                    bezier: None,
+                },
             ],
             easing: Easing::Linear,
             bezier: None,
@@ -1114,9 +1166,24 @@ fn prop_animation_eval_property_clamping_repeat_yoyo() {
             repeat: None,
             yoyo: false,
         };
-        assert_eq!(eval_property(std::slice::from_ref(&kf_anim), AnimProperty::Scale, t0 - 1.0, 1.0), v0);
-        assert!((eval_property(std::slice::from_ref(&kf_anim), AnimProperty::Scale, t1, 1.0) - v1).abs() < 1e-4);
-        assert_eq!(eval_property(&[kf_anim], AnimProperty::Scale, t2 + 1.0, 1.0), v2);
+        assert_eq!(
+            eval_property(
+                std::slice::from_ref(&kf_anim),
+                AnimProperty::Scale,
+                t0 - 1.0,
+                1.0
+            ),
+            v0
+        );
+        assert!(
+            (eval_property(std::slice::from_ref(&kf_anim), AnimProperty::Scale, t1, 1.0) - v1)
+                .abs()
+                < 1e-4
+        );
+        assert_eq!(
+            eval_property(&[kf_anim], AnimProperty::Scale, t2 + 1.0, 1.0),
+            v2
+        );
     }
 }
 
@@ -1142,10 +1209,16 @@ fn prop_spring_physics_and_cubic_bezier_stability() {
         let crit_c = 2.0 * (stiffness.max(1e-3) * mass.max(1e-3)).sqrt();
         // Exercise all three regimes: underdamped, critically damped, overdamped, and zero damping.
         let damping = match trial % 4 {
-            0 => crit_c * rng.range_f32(0.1, 0.9),  // underdamped
-            1 => crit_c,                            // critically damped
-            2 => crit_c * rng.range_f32(1.1, 3.0),  // overdamped
-            _ => if trial % 8 == 3 { 0.0 } else { -10.0 },
+            0 => crit_c * rng.range_f32(0.1, 0.9), // underdamped
+            1 => crit_c,                           // critically damped
+            2 => crit_c * rng.range_f32(1.1, 3.0), // overdamped
+            _ => {
+                if trial % 8 == 3 {
+                    0.0
+                } else {
+                    -10.0
+                }
+            }
         };
         let cfg = SpringConfig {
             stiffness,
@@ -1155,7 +1228,10 @@ fn prop_spring_physics_and_cubic_bezier_stability() {
 
         // At t <= 0 or NaN, spring starts at 0.0.
         let y0 = eval_spring_physics(0.0, cfg);
-        assert!(y0.is_finite() && y0.abs() < 1e-4, "seed={SEED:#x} trial={trial}: y(0)={y0}");
+        assert!(
+            y0.is_finite() && y0.abs() < 1e-4,
+            "seed={SEED:#x} trial={trial}: y(0)={y0}"
+        );
         let y_neg = eval_spring_physics(-5.0, cfg);
         assert!((y_neg - y0).abs() < 1e-6);
         let y_nan = eval_spring_physics(f32::NAN, cfg);
@@ -1193,9 +1269,18 @@ fn prop_spring_physics_and_cubic_bezier_stability() {
         let b0 = eval_cubic_bezier(0.0, p);
         let b1 = eval_cubic_bezier(1.0, p);
         let bt = eval_cubic_bezier(rng.range_f32(-0.5, 1.5), p);
-        assert!(b0.is_finite() && b0.abs() < 1e-3, "seed={SEED:#x} trial={trial} p={p:?} b0={b0}");
-        assert!(b1.is_finite() && (b1 - 1.0).abs() < 1e-3, "seed={SEED:#x} trial={trial} p={p:?} b1={b1}");
-        assert!(bt.is_finite(), "seed={SEED:#x} trial={trial} p={p:?} bt={bt}");
+        assert!(
+            b0.is_finite() && b0.abs() < 1e-3,
+            "seed={SEED:#x} trial={trial} p={p:?} b0={b0}"
+        );
+        assert!(
+            b1.is_finite() && (b1 - 1.0).abs() < 1e-3,
+            "seed={SEED:#x} trial={trial} p={p:?} b1={b1}"
+        );
+        assert!(
+            bt.is_finite(),
+            "seed={SEED:#x} trial={trial} p={p:?} bt={bt}"
+        );
 
         // Linear diagonal control points [a, a, b, b] must approximate identity f(t) = t.
         let d1 = rng.range_f32(0.05, 0.95);
@@ -1240,7 +1325,8 @@ fn prop_math_expression_and_hex_color_parsing() {
         let lp = eval_math_expression("lerp(10, 20, clamp(t, 0, 1))", t, val).unwrap();
         assert!(lp.is_finite() && (10.0..=20.0).contains(&lp));
 
-        let trig = eval_math_expression("sin(t * PI) * cos(t) + abs(min(val, 10))", t, val).unwrap();
+        let trig =
+            eval_math_expression("sin(t * PI) * cos(t) + abs(min(val, 10))", t, val).unwrap();
         assert!(trig.is_finite());
     }
     assert!(eval_math_expression("clamp(1, 2)", 0.0, 0.0).is_err());
@@ -1274,8 +1360,16 @@ fn prop_math_expression_and_hex_color_parsing() {
         assert!((c_short.alpha() - c_long.alpha()).abs() < 1e-5);
 
         // eval_color_property interpolating between 3-digit and 8-digit hex always yields parseable hex.
-        let c_from = if rng.next_bool() { short.clone() } else { rng.hex8() };
-        let c_to = if rng.next_bool() { rng.hex3() } else { rng.hex6() };
+        let c_from = if rng.next_bool() {
+            short.clone()
+        } else {
+            rng.hex8()
+        };
+        let c_to = if rng.next_bool() {
+            rng.hex3()
+        } else {
+            rng.hex6()
+        };
         let col_anim = Animation {
             property: AnimProperty::Color,
             var_key: None,
@@ -1291,8 +1385,13 @@ fn prop_math_expression_and_hex_color_parsing() {
             repeat: None,
             yoyo: false,
         };
-        let mid = eval_color_property(&[col_anim], AnimProperty::Color, rng.range_f32(0.01, 0.99), None)
-            .expect("color interpolation must return Some");
+        let mid = eval_color_property(
+            &[col_anim],
+            AnimProperty::Color,
+            rng.range_f32(0.01, 0.99),
+            None,
+        )
+        .expect("color interpolation must return Some");
         assert!(
             parse_rgba_u8(&mid).is_some() && parse_hex_color(&mid, 1.0).is_ok(),
             "seed={SEED:#x} trial={trial}: interpolated color `{mid}` not parseable"
@@ -1305,7 +1404,18 @@ fn prop_math_expression_and_hex_color_parsing() {
     }
 
     // Explicitly check adversarial 3-, 6-, 8-byte UTF-8 inputs on parse_rgba_u8 & parse_hex_color.
-    for tricky in ["€", "#€", "€€", "#€€", "🎉🎉", "#🎉🎉", "éa", "#éa", "", "#"] {
+    for tricky in [
+        "€",
+        "#€",
+        "€€",
+        "#€€",
+        "🎉🎉",
+        "#🎉🎉",
+        "éa",
+        "#éa",
+        "",
+        "#",
+    ] {
         assert!(parse_rgba_u8(tricky).is_none());
         assert!(parse_hex_color(tricky, 1.0).is_err());
     }
@@ -1425,8 +1535,16 @@ fn prop_anchor_pivot_skew_transform_and_text_animator() {
     for trial in 0..35 {
         let mode = if trial % 2 == 0 { "char" } else { "word" };
         let content = sample_texts[trial % sample_texts.len()];
-        let dur = if trial % 7 == 0 { 0.0 } else { rng.range_f32(0.05, 0.5) };
-        let stagger = if trial % 6 == 0 { 0.0 } else { rng.range_f32(0.01, 0.08) };
+        let dur = if trial % 7 == 0 {
+            0.0
+        } else {
+            rng.range_f32(0.05, 0.5)
+        };
+        let stagger = if trial % 6 == 0 {
+            0.0
+        } else {
+            rng.range_f32(0.01, 0.08)
+        };
         let t = rng.range_f32(0.0, 1.0);
         let scene: Scene = serde_json::from_value(json!({
             "canvas": { "width": 120, "height": 80, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
@@ -1509,7 +1627,7 @@ fn prop_ssrf_ip_blocking_comprehensive() {
             3 => format!("{scheme}://192.168.{b}.{c}/x"),        // 192.168.0.0/16
             4 => format!("{scheme}://169.254.{b}.{c}/x"),        // 169.254.0.0/16 link-local
             5 => format!("{scheme}://100.{}.{b}.{c}/x", rng.range_u8(64, 127)), // 100.64.0.0/10 CGNAT
-            6 => format!("{scheme}://0.{a}.{b}.{c}/x"),          // 0.0.0.0/8 unspecified
+            6 => format!("{scheme}://0.{a}.{b}.{c}/x"), // 0.0.0.0/8 unspecified
             7 => format!("{scheme}://{}.{a}.{b}.{c}/x", rng.range_u8(224, 239)), // 224.0.0.0/4 multicast
             8 => {
                 // IPv6 ULA fc00::/7 or link-local fe80::/10 or multicast ff00::/8
@@ -1569,9 +1687,12 @@ fn prop_service_limits_fx_depth_and_count_hardening() {
             3 => json!({"width": 1920, "height": 1920, "fps": 30, "duration_secs": 5.0}), // > 1920*1080 pixels
             4 => json!({"width": 1280, "height": 720, "fps": 0, "duration_secs": 5.0}),
             5 => json!({"width": 1280, "height": 720, "fps": 61, "duration_secs": 5.0}),
-            _ => json!({"width": 1280, "height": 720, "fps": 30, "duration_secs": if rng.next_bool() { 0.0 } else { 60.5 }}),
+            _ => {
+                json!({"width": 1280, "height": 720, "fps": 30, "duration_secs": if rng.next_bool() { 0.0 } else { 60.5 }})
+            }
         };
-        let sc: Scene = serde_json::from_value(json!({"canvas": bad_canvas, "layers": []})).unwrap();
+        let sc: Scene =
+            serde_json::from_value(json!({"canvas": bad_canvas, "layers": []})).unwrap();
         assert!(
             validate_scene_for_service(&sc, &limits).is_err(),
             "seed={SEED:#x} trial={trial}: invalid canvas accepted"
@@ -1579,12 +1700,16 @@ fn prop_service_limits_fx_depth_and_count_hardening() {
 
         // 2. FX limits: blur > 200, wave_warp |amp| > 500, echo.count > 24.
         let bad_fx_layer = match trial % 3 {
-            0 => json!({ "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, "color": "#FFFFFF", "blur": rng.range_f32(200.1, 2000.0) }),
+            0 => {
+                json!({ "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, "color": "#FFFFFF", "blur": rng.range_f32(200.1, 2000.0) })
+            }
             1 => {
                 let sign = if rng.next_bool() { 1.0 } else { -1.0 };
                 json!({ "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, "color": "#FFFFFF", "wave_warp": { "amplitude": sign * rng.range_f32(500.1, 5000.0), "wavelength": 50.0 } })
             }
-            _ => json!({ "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, "color": "#FFFFFF", "echo": { "count": rng.range_u32(25, 200) } }),
+            _ => {
+                json!({ "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, "color": "#FFFFFF", "echo": { "count": rng.range_u32(25, 200) } })
+            }
         };
         let fx_sc: Scene = serde_json::from_value(json!({
             "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 2.0 },
@@ -1603,7 +1728,9 @@ fn prop_service_limits_fx_depth_and_count_hardening() {
             1 => json!({ "type": "video", "src": local_path }),
             2 => json!({ "type": "lottie", "src": local_path }),
             3 => json!({ "type": "caption", "src": local_path }),
-            4 => json!({ "type": "rect", "width": 10, "height": 10, "color": "#FFFFFF", "uv_warp": { "mask_src": local_path } }),
+            4 => {
+                json!({ "type": "rect", "width": 10, "height": 10, "color": "#FFFFFF", "uv_warp": { "mask_src": local_path } })
+            }
             _ => json!({
                 "type": "rect",
                 "width": 10, "height": 10,
@@ -1623,7 +1750,8 @@ fn prop_service_limits_fx_depth_and_count_hardening() {
     }
 
     // 4. Nesting depth > 16 and total layer count > 512 must be rejected.
-    let mut deep = json!({ "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, "color": "#FFFFFF" });
+    let mut deep =
+        json!({ "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, "color": "#FFFFFF" });
     for _ in 0..17 {
         deep = json!({ "type": "container", "width": 50, "height": 50, "children": [deep] });
     }
@@ -1692,7 +1820,9 @@ fn prop_srt_vtt_caption_parsing_and_half_open_boundaries() {
                 format!("{m:02}:{s:02}.{frac:03}")
             };
 
-            let text = format!("Cue {idx} {}", rng.unicode_str(2).trim()).trim().to_string();
+            let text = format!("Cue {idx} {}", rng.unicode_str(2).trim())
+                .trim()
+                .to_string();
             let s_str = fmt_hms(start_ms, sep);
             let e_str = fmt_hms(end_ms, sep);
             if rng.next_bool() {
@@ -1718,12 +1848,26 @@ fn prop_srt_vtt_caption_parsing_and_half_open_boundaries() {
 
         let srt_cues = parse_srt(&srt);
         let vtt_cues = parse_vtt(&vtt);
-        assert_eq!(srt_cues.len(), n_cues, "seed={SEED:#x} trial={trial}: SRT count mismatch");
-        assert_eq!(vtt_cues.len(), n_cues, "seed={SEED:#x} trial={trial}: VTT count mismatch");
+        assert_eq!(
+            srt_cues.len(),
+            n_cues,
+            "seed={SEED:#x} trial={trial}: SRT count mismatch"
+        );
+        assert_eq!(
+            vtt_cues.len(),
+            n_cues,
+            "seed={SEED:#x} trial={trial}: VTT count mismatch"
+        );
 
         for (i, ((es, ee, et), cue)) in expected_spans.iter().zip(&srt_cues).enumerate() {
-            assert!((cue.start_sec - es).abs() < 2e-3, "seed={SEED:#x} trial={trial} cue={i}");
-            assert!((cue.end_sec - ee).abs() < 2e-3, "seed={SEED:#x} trial={trial} cue={i}");
+            assert!(
+                (cue.start_sec - es).abs() < 2e-3,
+                "seed={SEED:#x} trial={trial} cue={i}"
+            );
+            assert!(
+                (cue.end_sec - ee).abs() < 2e-3,
+                "seed={SEED:#x} trial={trial} cue={i}"
+            );
             assert_eq!(&cue.text, et);
             assert!(cue.end_sec > cue.start_sec && !cue.text.is_empty());
 
@@ -1738,7 +1882,10 @@ fn prop_srt_vtt_caption_parsing_and_half_open_boundaries() {
         for win in srt_cues.windows(2) {
             if (win[0].end_sec - win[1].start_sec).abs() < 1e-6 {
                 let hit = active_cue_at(&srt_cues, win[1].start_sec).unwrap();
-                assert_eq!(hit.text, win[1].text, "seed={SEED:#x} trial={trial}: half-open boundary bug");
+                assert_eq!(
+                    hit.text, win[1].text,
+                    "seed={SEED:#x} trial={trial}: half-open boundary bug"
+                );
             }
         }
         // Past last cue end and NaN/negative must return None.
@@ -1832,7 +1979,12 @@ fn prop_layout_diagnostics_overlap_overflow_and_clipping() {
             !diags.iter().any(|d| d.path == "layers[1]"),
             "seed={SEED:#x} trial={trial}: invisible layer (op={inv_op}) emitted diagnostic"
         );
-        assert!(diags.iter().any(|d| d.kind == LayoutDiagnosticKind::ContainerOverflow && d.path == "layers[2].children[0]"));
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.kind == LayoutDiagnosticKind::ContainerOverflow
+                    && d.path == "layers[2].children[0]")
+        );
     }
 }
 
@@ -2021,9 +2173,21 @@ fn prop_structdiff_reflexive_symmetric_bigint_and_depth_cap() {
         // Symmetry: added <-> removed swap counts; changed count invariant.
         let ab = structdiff_compare(&a, &b);
         let ba = structdiff_compare(&b, &a);
-        assert_eq!(ab.added.len(), ba.removed.len(), "seed={SEED:#x} trial={trial}");
-        assert_eq!(ab.removed.len(), ba.added.len(), "seed={SEED:#x} trial={trial}");
-        assert_eq!(ab.changed.len(), ba.changed.len(), "seed={SEED:#x} trial={trial}");
+        assert_eq!(
+            ab.added.len(),
+            ba.removed.len(),
+            "seed={SEED:#x} trial={trial}"
+        );
+        assert_eq!(
+            ab.removed.len(),
+            ba.added.len(),
+            "seed={SEED:#x} trial={trial}"
+        );
+        assert_eq!(
+            ab.changed.len(),
+            ba.changed.len(),
+            "seed={SEED:#x} trial={trial}"
+        );
         assert_eq!(ab.total(), ba.total());
 
         // Exact > 2^53 integer comparison (d4c0851): distinct 64-bit ints NEVER collapse as equal!
@@ -2126,8 +2290,14 @@ fn prop_render_determinism_static_prefix_and_cache_key_isolation() {
         let b_a = render_frame_at_time(&mk_fx_scene(2.0, 3.0, "x"), &assets, 0.0).unwrap();
         let b_b = render_frame_at_time(&mk_fx_scene(10.0, 3.0, "x"), &assets, 0.0).unwrap();
         let b_c = render_frame_at_time(&mk_fx_scene(2.0, 6.0, "stretch_x"), &assets, 0.0).unwrap();
-        assert_ne!(b_a, b_b, "seed={SEED:#x} trial={trial}: shadow offset cache collision");
-        assert_ne!(b_a, b_c, "seed={SEED:#x} trial={trial}: wave_warp cache collision");
+        assert_ne!(
+            b_a, b_b,
+            "seed={SEED:#x} trial={trial}: shadow offset cache collision"
+        );
+        assert_ne!(
+            b_a, b_c,
+            "seed={SEED:#x} trial={trial}: wave_warp cache collision"
+        );
     }
 
     // 3. GrainMode::Film holds a static plate across frames (10c48c3); GrainMode::Fine varies per frame.
@@ -2166,7 +2336,15 @@ fn prop_json_auto_fix_idempotence_and_preservation() {
     let mut rng = SeededRng::new(SEED);
 
     let units = ["px", "deg", "s", "%"];
-    let named = ["white", "black", "red", "blue", "cyan", "transparent", "orange"];
+    let named = [
+        "white",
+        "black",
+        "red",
+        "blue",
+        "cyan",
+        "transparent",
+        "orange",
+    ];
     let bad_pos = ["center", "middle", "top", "bottom", "left", "right"];
 
     for trial in 0..250 {
@@ -2195,7 +2373,10 @@ fn prop_json_auto_fix_idempotence_and_preservation() {
 
         let (fixed1, applied1) = fix_json_str(&dirty)
             .unwrap_or_else(|| panic!("seed={SEED:#x} trial={trial}: valid JSON returned None"));
-        assert!(!applied1.is_empty(), "seed={SEED:#x} trial={trial}: expected fixes");
+        assert!(
+            !applied1.is_empty(),
+            "seed={SEED:#x} trial={trial}: expected fixes"
+        );
 
         // Strict idempotence on pass 2.
         let (fixed2, applied2) = fix_json_str(&fixed1).unwrap();
@@ -2240,9 +2421,16 @@ fn prop_qa_parsers_and_audio_dsp_invariants() {
     // 1. vCPU partition invariants across 0..=256 cores.
     for cpus in 0..=256usize {
         let (rayon_t, ffmpeg_t) = compute_vcpu_partition(cpus);
-        assert!(rayon_t >= 1 && ffmpeg_t >= 1, "cpus={cpus} -> ({rayon_t}, {ffmpeg_t})");
+        assert!(
+            rayon_t >= 1 && ffmpeg_t >= 1,
+            "cpus={cpus} -> ({rayon_t}, {ffmpeg_t})"
+        );
         if cpus >= 2 {
-            assert_eq!(rayon_t + ffmpeg_t, cpus, "cpus={cpus} partition sum mismatch");
+            assert_eq!(
+                rayon_t + ffmpeg_t,
+                cpus,
+                "cpus={cpus} partition sum mismatch"
+            );
         }
     }
 
@@ -2388,7 +2576,11 @@ fn prop_camera25d_transform_and_semver_order() {
             preset: *rng.choose(&presets),
             animations: Vec::new(),
         };
-        let dur = if trial % 10 == 0 { 0.0 } else { rng.range_f32(0.1, 30.0) };
+        let dur = if trial % 10 == 0 {
+            0.0
+        } else {
+            rng.range_f32(0.1, 30.0)
+        };
         let t = rng.range_f32(-1.0, 35.0);
         let cam = spec.eval_at(t, dur);
         assert!(cam.dof_strength >= 0.0 && cam.motion_blur >= 0.0);
@@ -2423,7 +2615,10 @@ fn prop_camera25d_transform_and_semver_order() {
         let b = mk_v(&mut rng);
         let c = mk_v(&mut rng);
 
-        assert!(!is_newer(&a, &a), "seed={SEED:#x} trial={trial}: irreflexivity failed for {a}");
+        assert!(
+            !is_newer(&a, &a),
+            "seed={SEED:#x} trial={trial}: irreflexivity failed for {a}"
+        );
         if is_newer(&a, &b) {
             assert!(!is_newer(&b, &a), "asymmetry failed for {a} vs {b}");
         }
@@ -2448,7 +2643,14 @@ fn prop_manifest_segment_cache_key_determinism_and_sensitivity() {
     const SEED: u64 = 0xD4C0_8510_001B;
     let mut rng = SeededRng::new(SEED);
 
-    let presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"];
+    let presets = [
+        "ultrafast",
+        "superfast",
+        "veryfast",
+        "faster",
+        "fast",
+        "medium",
+    ];
     for trial in 0..200 {
         let w = rng.range_u32(64, 1920);
         let h = rng.range_u32(64, 1080);
@@ -2472,21 +2674,65 @@ fn prop_manifest_segment_cache_key_determinism_and_sensitivity() {
         .unwrap();
         let raw = format!("raw-scene-bytes-{trial}-{}", rng.next_u64());
 
-        let k1 = compute_segment_cache_key(&scene, Some(raw.as_bytes()), None, comp, crf, preset, draft).unwrap();
-        let k2 = compute_segment_cache_key(&scene, Some(raw.as_bytes()), None, comp, crf, preset, draft).unwrap();
+        let k1 =
+            compute_segment_cache_key(&scene, Some(raw.as_bytes()), None, comp, crf, preset, draft)
+                .unwrap();
+        let k2 =
+            compute_segment_cache_key(&scene, Some(raw.as_bytes()), None, comp, crf, preset, draft)
+                .unwrap();
         // Determinism + SHA-256 hex length (64 lowercase hex chars).
-        assert_eq!(k1, k2, "seed={SEED:#x} trial={trial}: non-deterministic cache key");
+        assert_eq!(
+            k1, k2,
+            "seed={SEED:#x} trial={trial}: non-deterministic cache key"
+        );
         assert_eq!(k1.len(), 64);
         assert!(k1.bytes().all(|b| b.is_ascii_hexdigit()));
 
         // Sensitivity: flipping draft, crf, composition, or raw bytes MUST change the key.
-        let k_draft = compute_segment_cache_key(&scene, Some(raw.as_bytes()), None, comp, crf, preset, !draft).unwrap();
-        let k_crf = compute_segment_cache_key(&scene, Some(raw.as_bytes()), None, comp, crf.wrapping_add(1), preset, draft).unwrap();
-        let k_raw = compute_segment_cache_key(&scene, Some(b"different-bytes"), None, comp, crf, preset, draft).unwrap();
-        let k_no_raw = compute_segment_cache_key(&scene, None, None, comp, crf, preset, draft).unwrap();
-        assert_ne!(k1, k_draft, "seed={SEED:#x} trial={trial}: draft flag ignored by cache key");
-        assert_ne!(k1, k_crf, "seed={SEED:#x} trial={trial}: crf ignored by cache key");
-        assert_ne!(k1, k_raw, "seed={SEED:#x} trial={trial}: raw bytes ignored by cache key");
+        let k_draft = compute_segment_cache_key(
+            &scene,
+            Some(raw.as_bytes()),
+            None,
+            comp,
+            crf,
+            preset,
+            !draft,
+        )
+        .unwrap();
+        let k_crf = compute_segment_cache_key(
+            &scene,
+            Some(raw.as_bytes()),
+            None,
+            comp,
+            crf.wrapping_add(1),
+            preset,
+            draft,
+        )
+        .unwrap();
+        let k_raw = compute_segment_cache_key(
+            &scene,
+            Some(b"different-bytes"),
+            None,
+            comp,
+            crf,
+            preset,
+            draft,
+        )
+        .unwrap();
+        let k_no_raw =
+            compute_segment_cache_key(&scene, None, None, comp, crf, preset, draft).unwrap();
+        assert_ne!(
+            k1, k_draft,
+            "seed={SEED:#x} trial={trial}: draft flag ignored by cache key"
+        );
+        assert_ne!(
+            k1, k_crf,
+            "seed={SEED:#x} trial={trial}: crf ignored by cache key"
+        );
+        assert_ne!(
+            k1, k_raw,
+            "seed={SEED:#x} trial={trial}: raw bytes ignored by cache key"
+        );
         assert_eq!(k_no_raw.len(), 64);
     }
 }
@@ -2573,7 +2819,10 @@ fn prop_fixed_swarm_counterexamples_regression() {
     } = &draft_lh_scene.layers[0].kind
     {
         let lh = line_height.expect("line_height preserved");
-        assert!(*font_size < 25.0 && lh < 35.0, "expected scaled line_height < 35.0, got {lh}");
+        assert!(
+            *font_size < 25.0 && lh < 35.0,
+            "expected scaled line_height < 35.0, got {lh}"
+        );
     }
 
     // BUG 6 FIXED: `eval_anim_step` uses f64 cycle math without u32 saturation.
@@ -2585,7 +2834,10 @@ fn prop_fixed_swarm_counterexamples_regression() {
     });
     anim_no_yoyo.repeat = Some(RepeatSpec::Mode(RepeatMode::Infinite));
     let v_fixed = eval_property(&[anim_no_yoyo], AnimProperty::X, 1000.0, -1.0);
-    assert!(v_fixed.is_finite() && v_fixed < 0.01, "expected spring at t<=EPSILON near 0, got {v_fixed}");
+    assert!(
+        v_fixed.is_finite() && v_fixed < 0.01,
+        "expected spring at t<=EPSILON near 0, got {v_fixed}"
+    );
 
     // BUG 7 FIXED: `validate_remote_url` blocks WHATWG ?/#/\\ authority tricks and IPv6 IPv4-embedded bypasses.
     for blocked in [
@@ -2663,13 +2915,15 @@ fn prop_lottie_drop_prevents_ptr_aba_cache_corruption() {
     .unwrap();
     for _ in 0..16 {
         let mut a1 = empty_assets();
-        a1.lotties.insert("a.json".into(), mk_solid_lottie([1.0, 0.0, 0.0]));
+        a1.lotties
+            .insert("a.json".into(), mk_solid_lottie([1.0, 0.0, 0.0]));
         let b1 = render_frame_at_time(&sc_l, &a1, 0.0).unwrap();
         assert_eq!(px_at(&b1, 64, 32, 32), [255, 0, 0, 255]);
         drop(a1);
 
         let mut a2 = empty_assets();
-        a2.lotties.insert("a.json".into(), mk_solid_lottie([0.0, 1.0, 0.0]));
+        a2.lotties
+            .insert("a.json".into(), mk_solid_lottie([0.0, 1.0, 0.0]));
         let b2 = render_frame_at_time(&sc_l, &a2, 0.0).unwrap();
         assert_eq!(
             px_at(&b2, 64, 32, 32),
@@ -2724,7 +2978,10 @@ fn prop_vp9_alpha_webm_composites_transparently_over_background() {
         ])
         .status()
         .expect("ffmpeg must be installed");
-    assert!(status.success(), "ffmpeg failed to encode VP9 yuva420p test clip");
+    assert!(
+        status.success(),
+        "ffmpeg failed to encode VP9 yuva420p test clip"
+    );
 
     let scene: Scene = serde_json::from_value(json!({
         "canvas": { "width": 32, "height": 32, "fps": 10, "duration_secs": 0.2, "background": "#0000FF" },
@@ -2737,13 +2994,22 @@ fn prop_vp9_alpha_webm_composites_transparently_over_background() {
     .unwrap();
     let assets = AssetStore::load_for_scene(&scene, &dir).unwrap();
     let video = assets.videos.get(webm_path.to_str().unwrap()).unwrap();
-    assert!(video.has_alpha, "VP9 WebM alpha_mode=1 must set VideoAsset.has_alpha = true");
+    assert!(
+        video.has_alpha,
+        "VP9 WebM alpha_mode=1 must set VideoAsset.has_alpha = true"
+    );
 
     let buf = render_frame_at_time(&scene, &assets, 0.0).unwrap();
     let left = px_at(&buf, 32, 6, 16);
     let right = px_at(&buf, 32, 26, 16);
-    assert!(left[0] > 200 && left[2] < 40, "left half must stay opaque red, got {left:?}");
-    assert!(right[2] > 220 && right[0] < 30, "right half must reveal #0000FF background (not black), got {right:?}");
+    assert!(
+        left[0] > 200 && left[2] < 40,
+        "left half must stay opaque red, got {left:?}"
+    );
+    assert!(
+        right[2] > 220 && right[0] < 30,
+        "right half must reveal #0000FF background (not black), got {right:?}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3003,7 +3269,8 @@ fn prop_unsorted_animations_and_text_animator_pivot_transform() {
                 (v_sorted - v_shuf).abs() < 1e-4,
                 "seed={SEED:#x} trial={trial} sample={sample} t={t}: unsorted eval_property diverged ({v_shuf} vs {v_sorted})"
             );
-            let c_sorted = eval_color_property(&sorted_col, AnimProperty::Color, t, Some("#112233"));
+            let c_sorted =
+                eval_color_property(&sorted_col, AnimProperty::Color, t, Some("#112233"));
             let c_shuf = eval_color_property(&col_anims, AnimProperty::Color, t, Some("#112233"));
             assert_eq!(
                 c_sorted, c_shuf,
@@ -3050,7 +3317,6 @@ fn prop_unsorted_animations_and_text_animator_pivot_transform() {
 
 #[test]
 fn prop_utf8_safe_hex_warp_nan_and_self_closing_svg_lint() {
-
     let assets = empty_assets();
 
     // 1. Non-ASCII hex color on relight + shorthand #FFF must never panic.
@@ -3078,7 +3344,10 @@ fn prop_utf8_safe_hex_warp_nan_and_self_closing_svg_lint() {
             render_frame_at_time(&scene, &a, 0.0).unwrap();
         }
     });
-    assert!(res.is_ok(), "relight hex color parser panicked on non-ASCII or shorthand hex");
+    assert!(
+        res.is_ok(),
+        "relight hex color parser panicked on non-ASCII or shorthand hex"
+    );
 
     // 2. wave_warp with NaN / 0 / negative amplitude/wavelength never panics.
     let mut scene_w: Scene = serde_json::from_value(json!({
@@ -3096,8 +3365,6 @@ fn prop_utf8_safe_hex_warp_nan_and_self_closing_svg_lint() {
         ww.wavelength = f32::NAN;
     }
     assert!(render_frame_at_time(&scene_w, &assets, 0.5).is_ok());
-
-
 }
 
 #[test]
@@ -3162,16 +3429,17 @@ fn prop_text_align_needs_max_width_exhaustive_180_matrix() {
                         && match align_enum {
                             crate::schema::TextAlignSpec::Center => !matches!(
                                 anchor_enum,
-                                AnchorSpec::TopCenter | AnchorSpec::Center | AnchorSpec::BottomCenter
+                                AnchorSpec::TopCenter
+                                    | AnchorSpec::Center
+                                    | AnchorSpec::BottomCenter
                             ),
-                            crate::schema::TextAlignSpec::Right | crate::schema::TextAlignSpec::End => {
-                                !matches!(
-                                    anchor_enum,
-                                    AnchorSpec::TopRight
-                                        | AnchorSpec::CenterRight
-                                        | AnchorSpec::BottomRight
-                                )
-                            }
+                            crate::schema::TextAlignSpec::Right
+                            | crate::schema::TextAlignSpec::End => !matches!(
+                                anchor_enum,
+                                AnchorSpec::TopRight
+                                    | AnchorSpec::CenterRight
+                                    | AnchorSpec::BottomRight
+                            ),
                             crate::schema::TextAlignSpec::Left
                             | crate::schema::TextAlignSpec::Start => false,
                         };
@@ -3273,8 +3541,16 @@ fn decode_base64_for_test(s: &str) -> Vec<u8> {
     for chunk in bytes.chunks_exact(4) {
         let a = val(chunk[0]) as u32;
         let b = val(chunk[1]) as u32;
-        let c = if chunk[2] == b'=' { 0 } else { val(chunk[2]) as u32 };
-        let d = if chunk[3] == b'=' { 0 } else { val(chunk[3]) as u32 };
+        let c = if chunk[2] == b'=' {
+            0
+        } else {
+            val(chunk[2]) as u32
+        };
+        let d = if chunk[3] == b'=' {
+            0
+        } else {
+            val(chunk[3]) as u32
+        };
         let n = (a << 18) | (b << 12) | (c << 6) | d;
         out.push(((n >> 16) & 0xFF) as u8);
         if chunk[2] != b'=' {
@@ -3304,7 +3580,11 @@ fn prop_mcp_base64_rfc4648_roundtrip_and_padding() {
     assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
 
     for trial in 0..200 {
-        let len = if trial < 16 { trial } else { rng.range_usize(1, 512) };
+        let len = if trial < 16 {
+            trial
+        } else {
+            rng.range_usize(1, 512)
+        };
         let mut raw = Vec::with_capacity(len);
         for _ in 0..len {
             raw.push(rng.range_u8(0, 255));
@@ -3312,7 +3592,10 @@ fn prop_mcp_base64_rfc4648_roundtrip_and_padding() {
         let encoded = encode_base64(&raw);
         assert_eq!(encoded.len(), len.div_ceil(3) * 4);
         let decoded = decode_base64_for_test(&encoded);
-        assert_eq!(decoded, raw, "seed={SEED:#x} trial={trial} len={len}: base64 roundtrip mismatch");
+        assert_eq!(
+            decoded, raw,
+            "seed={SEED:#x} trial={trial} len={len}: base64 roundtrip mismatch"
+        );
     }
 }
 
@@ -3357,9 +3640,15 @@ fn prop_mcp_transactional_rollback_120_adversarial_mutations() {
                 "add_layer",
                 json!({ "layer": { "type": "rect", "x": 0, "y": 0, "width": 10, "height": 10, bogus_field: 1 } }),
             ),
-            1 => ("add_layer", json!({ "layer": { "type": "nonexistent_kind", "x": 0, "y": 0 } })),
+            1 => (
+                "add_layer",
+                json!({ "layer": { "type": "nonexistent_kind", "x": 0, "y": 0 } }),
+            ),
             2 => ("remove_layer", json!({ "index": rng.range_u32(1, 50) })),
-            3 => ("update_layer", json!({ "name": "hero", "patch": { bogus_field: "bad" } })),
+            3 => (
+                "update_layer",
+                json!({ "name": "hero", "patch": { bogus_field: "bad" } }),
+            ),
             4 => (
                 "add_animation",
                 json!({ "index": 0, "animation": { "property": "opacity", "from": 0.0, "to": 1.0, "start_sec": 0.0, "end_sec": 1.0, bogus_field: 7 } }),
@@ -3430,7 +3719,10 @@ fn prop_mcp_transactional_rollback_120_adversarial_mutations() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.contains(".rustren-tmp"))
         .collect();
-    assert!(leftovers.is_empty(), "leftover temp files found: {leftovers:?}");
+    assert!(
+        leftovers.is_empty(),
+        "leftover temp files found: {leftovers:?}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3457,31 +3749,44 @@ fn prop_mcp_strict_schema_and_layer_type_parity() {
     for tool in arr {
         let name = tool["name"].as_str().unwrap();
         let input_schema = &tool["inputSchema"];
-        assert_eq!(input_schema["type"], "object", "tool {name} inputSchema must be object");
+        assert_eq!(
+            input_schema["type"], "object",
+            "tool {name} inputSchema must be object"
+        );
         assert_eq!(
             input_schema["additionalProperties"], false,
             "tool {name} must forbid unknown top-level arguments"
         );
         if matches!(
             name,
-            "get_layer_details" | "remove_layer" | "update_layer" | "add_animation" | "update_animation"
+            "get_layer_details"
+                | "remove_layer"
+                | "update_layer"
+                | "add_animation"
+                | "update_animation"
         ) {
             assert!(
-                input_schema.get("anyOf").and_then(|v| v.as_array()).is_some(),
+                input_schema
+                    .get("anyOf")
+                    .and_then(|v| v.as_array())
+                    .is_some(),
                 "tool {name} must declare anyOf(index, name)"
             );
         }
         if name == "add_layer" {
-            let mcp_types: HashSet<&str> = input_schema["properties"]["layer"]["properties"]["type"]["enum"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap())
-                .collect();
+            let mcp_types: HashSet<&str> =
+                input_schema["properties"]["layer"]["properties"]["type"]["enum"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_str().unwrap())
+                    .collect();
             assert!(
                 expected_layer_types.is_subset(&mcp_types),
                 "MCP add_layer enum missing schema layer types: {:?}",
-                expected_layer_types.difference(&mcp_types).collect::<Vec<_>>()
+                expected_layer_types
+                    .difference(&mcp_types)
+                    .collect::<Vec<_>>()
             );
         }
     }
@@ -3506,16 +3811,38 @@ fn prop_json_patch_rfc6902_randomized_roundtrip_renders_cleanly() {
         let color = rng.hex6();
         let nx = rng.range_u32(0, 80);
         let ops = vec![
-            JsonPatchOp::Test { path: "/layers/0/name".into(), value: json!("a") },
-            JsonPatchOp::Replace { path: "/layers/0/x".into(), value: json!(nx) },
-            JsonPatchOp::Replace { path: "/layers/0/color".into(), value: json!(color) },
-            JsonPatchOp::Copy { from: "/layers/0".into(), path: "/layers/-".into() },
-            JsonPatchOp::Replace { path: "/layers/1/name".into(), value: json!(format!("copy_{trial}")) },
-            JsonPatchOp::Move { from: "/layers/1".into(), path: "/layers/0".into() },
-            JsonPatchOp::Remove { path: "/layers/0".into() },
+            JsonPatchOp::Test {
+                path: "/layers/0/name".into(),
+                value: json!("a"),
+            },
+            JsonPatchOp::Replace {
+                path: "/layers/0/x".into(),
+                value: json!(nx),
+            },
+            JsonPatchOp::Replace {
+                path: "/layers/0/color".into(),
+                value: json!(color),
+            },
+            JsonPatchOp::Copy {
+                from: "/layers/0".into(),
+                path: "/layers/-".into(),
+            },
+            JsonPatchOp::Replace {
+                path: "/layers/1/name".into(),
+                value: json!(format!("copy_{trial}")),
+            },
+            JsonPatchOp::Move {
+                from: "/layers/1".into(),
+                path: "/layers/0".into(),
+            },
+            JsonPatchOp::Remove {
+                path: "/layers/0".into(),
+            },
         ];
         let outcome = apply_action_to_json(&root, ActionRequest::PatchScene { operations: ops })
-            .unwrap_or_else(|e| panic!("seed={SEED:#x} trial={trial}: valid RFC 6902 patch failed: {e:#}"));
+            .unwrap_or_else(|e| {
+                panic!("seed={SEED:#x} trial={trial}: valid RFC 6902 patch failed: {e:#}")
+            });
         assert!(outcome.mutated);
         assert_eq!(outcome.scene.layers.len(), 1);
         let buf = render_frame_at_time(&outcome.scene, &assets, 0.0).unwrap();

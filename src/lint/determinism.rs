@@ -68,6 +68,7 @@ fn collect_layer_determinism(
             LayerKind::Image { src, .. }
             | LayerKind::Video { src, .. }
             | LayerKind::Svg { src, .. }
+            | LayerKind::Web { src, .. }
                 if is_remote(src) =>
             {
                 out.push(LintWarning::new(
@@ -113,10 +114,24 @@ fn check_asset_exists(
 pub fn check_local_assets(scene: &Scene, base_dir: Option<&Path>) -> Vec<LintWarning> {
     let mut out = Vec::new();
     for (i, font) in scene.fonts.iter().enumerate() {
-        check_asset_exists(font, format!("fonts[{i}]"), "font file", "src", base_dir, &mut out);
+        check_asset_exists(
+            font,
+            format!("fonts[{i}]"),
+            "font file",
+            "src",
+            base_dir,
+            &mut out,
+        );
     }
     for (i, audio) in scene.audio.iter().enumerate() {
-        check_asset_exists(&audio.src, format!("audio[{i}]"), "audio file", "src", base_dir, &mut out);
+        check_asset_exists(
+            &audio.src,
+            format!("audio[{i}]"),
+            "audio file",
+            "src",
+            base_dir,
+            &mut out,
+        );
     }
     check_layer_assets(&scene.layers, "layers", base_dir, &mut out);
     out
@@ -137,7 +152,12 @@ fn check_layer_assets(
             LayerKind::Lottie { src, .. } => Some((src.as_str(), "lottie")),
             LayerKind::Caption { src: Some(src), .. } => Some((src.as_str(), "caption")),
             LayerKind::Scene3d { src, .. } => Some((src.as_str(), "3D scene")),
-            LayerKind::Vector2d { src, .. } if !src.trim().is_empty() => Some((src.as_str(), "2D vector")),
+            LayerKind::Vector2d { src, .. } if !src.trim().is_empty() => {
+                Some((src.as_str(), "2D vector"))
+            }
+            LayerKind::Web { src, .. } if !src.trim().is_empty() => {
+                Some((src.as_str(), "web HTML"))
+            }
             LayerKind::Container { children, .. } => {
                 check_layer_assets(children, &format!("{path}.children"), base_dir, out);
                 None

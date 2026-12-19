@@ -42,7 +42,8 @@ pub(super) fn is_layer_fully_static(layer: &Layer, scene_duration: f32) -> bool 
     match &layer.kind {
         LayerKind::Video { .. }
         | LayerKind::Lottie { .. }
-        | LayerKind::Caption { .. } => false,
+        | LayerKind::Caption { .. }
+        | LayerKind::Web { .. } => false,
         LayerKind::Text {
             text_animator: Some(_),
             ..
@@ -206,7 +207,8 @@ fn hash_active_layer_state(layer: &Layer, time_sec: f32, parent_dur: f32, h: &mu
     match &layer.kind {
         LayerKind::Video { .. }
         | LayerKind::Lottie { .. }
-        | LayerKind::Caption { .. } => {
+        | LayerKind::Caption { .. }
+        | LayerKind::Web { .. } => {
             return false;
         }
         LayerKind::Text {
@@ -363,4 +365,3 @@ mod tests {
         assert!(compute_frame_temporal_signature(&scene, f32::NAN, 0).is_none());
     }
 }
-

@@ -2,6 +2,7 @@ mod animator;
 mod dynamic;
 mod raster;
 mod shaping;
+mod system_fonts;
 
 use anyhow::Result;
 use cosmic_text::{FontSystem, SwashCache};
@@ -18,6 +19,7 @@ pub(super) use shaping::{
     clear_text_measure_cache, is_rtl_content, measure_text_size, measure_text_size_and_lines,
     resolve_text_box_width,
 };
+pub(super) use system_fonts::load_android_system_font_fallback;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_text_layer(

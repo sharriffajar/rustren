@@ -73,7 +73,10 @@ pub fn build_safe_http_agent(connect_timeout: Duration, total_timeout: Duration)
 /// link-local, or otherwise non-routable IP addresses (SSRF protection).
 pub fn validate_remote_url(raw_url: &str) -> Result<()> {
     let trimmed = raw_url.trim();
-    if trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b'\\') {
+    if trimmed
+        .bytes()
+        .any(|b| b <= 0x20 || b == 0x7f || b == b'\\')
+    {
         bail!("Invalid characters in URL: {raw_url}");
     }
     let (is_https, rest) = if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://") {
@@ -281,7 +284,10 @@ pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Resu
         );
     }
     if scene.fonts.len() > MAX_FONTS {
-        bail!("Font list ({}) exceeds maximum allowed ({MAX_FONTS})", scene.fonts.len());
+        bail!(
+            "Font list ({}) exceeds maximum allowed ({MAX_FONTS})",
+            scene.fonts.len()
+        );
     }
     if scene.audio.len() > MAX_AUDIO_TRACKS {
         bail!(
@@ -406,7 +412,10 @@ fn validate_layers_assets(
                 if let Some(ol) = outline
                     && (!ol.width.is_finite() || ol.width < 0.0 || ol.width > 64.0)
                 {
-                    bail!("Text outline.width ({}) must be within 0.0..=64.0", ol.width);
+                    bail!(
+                        "Text outline.width ({}) must be within 0.0..=64.0",
+                        ol.width
+                    );
                 }
                 if let Some(crate::schema::DynamicTextSpec::Counter { decimals, .. }) = dynamic
                     && *decimals > 12
@@ -429,6 +438,11 @@ fn validate_layers_assets(
                 }
                 if !script.trim().is_empty() && script.len() > MAX_INLINE_SVG_BYTES * 16 {
                     bail!("Inline vector2d script size exceeds maximum allowed");
+                }
+            }
+            LayerKind::Web { src, .. } => {
+                if !src.trim().is_empty() {
+                    validate_asset_ref(src, allow_local_paths, false)?;
                 }
             }
             LayerKind::Container { children, .. } => {

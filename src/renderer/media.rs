@@ -18,8 +18,10 @@ use super::temporal::hash_bytes_fnv1a;
 use crate::animation::{eval_property, eval_var_property};
 use crate::assets::AssetStore;
 use crate::scene3d::{Scene3dOptions, cache as scene3d_cache};
+use crate::schema::{
+    AnimProperty, BlendModeSpec, FitSpec, Layer, LayerKind, TrackMatteMode, parse_hex_linear,
+};
 use crate::vector2d::{bridge as vector2d_bridge, cache as vector2d_cache};
-use crate::schema::{AnimProperty, BlendModeSpec, FitSpec, Layer, LayerKind, TrackMatteMode, parse_hex_linear};
 
 /// Rasterized SVG cropped to its tight non-zero alpha bounding box (plus a 1px
 /// transparent safety border on cropped edges so bilinear edge clamping matches
@@ -141,8 +143,9 @@ impl CachedSvgRaster {
     }
 }
 
-static GLOBAL_SVG_RASTER_CACHE: LazyLock<RwLock<HashMap<(u64, usize, u32, u32), Arc<CachedSvgRaster>>>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+static GLOBAL_SVG_RASTER_CACHE: LazyLock<
+    RwLock<HashMap<(u64, usize, u32, u32), Arc<CachedSvgRaster>>>,
+> = LazyLock::new(|| RwLock::new(HashMap::new()));
 
 pub(super) fn clear_svg_raster_cache() {
     GLOBAL_SVG_RASTER_CACHE
@@ -237,10 +240,25 @@ pub(super) fn layer_overwrites_full_canvas_opaquely(
             let (rx, ry) = resolve_xy(layer, None, *x, *y, time_sec);
             let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
             let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity);
-            let rot = eval_property(&layer.animations, AnimProperty::Rotation, time_sec, *rotation);
+            let rot = eval_property(
+                &layer.animations,
+                AnimProperty::Rotation,
+                time_sec,
+                *rotation,
+            );
             let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
-            let sx = eval_property(&layer.animations, AnimProperty::ScaleX, time_sec, layer.scale_x) * s;
-            let sy = eval_property(&layer.animations, AnimProperty::ScaleY, time_sec, layer.scale_y) * s;
+            let sx = eval_property(
+                &layer.animations,
+                AnimProperty::ScaleX,
+                time_sec,
+                layer.scale_x,
+            ) * s;
+            let sy = eval_property(
+                &layer.animations,
+                AnimProperty::ScaleY,
+                time_sec,
+                layer.scale_y,
+            ) * s;
             if rx.abs() >= 1e-3
                 || ry.abs() >= 1e-3
                 || op < 1.0 - 1e-4
@@ -274,8 +292,8 @@ pub(super) fn layer_overwrites_full_canvas_opaquely(
                 return false;
             }
             video_like_overwrites_full_canvas(
-                layer, *x, *y, *width, *height, src, *opacity, *rotation, *scale, time_sec,
-                assets, canvas_w, canvas_h,
+                layer, *x, *y, *width, *height, src, *opacity, *rotation, *scale, time_sec, assets,
+                canvas_w, canvas_h,
             )
         }
         _ => false,
@@ -319,10 +337,25 @@ fn video_like_overwrites_full_canvas(
     let (rx, ry) = resolve_xy(layer, None, x, y, time_sec);
     let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
     let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, opacity);
-    let rot = eval_property(&layer.animations, AnimProperty::Rotation, time_sec, rotation);
+    let rot = eval_property(
+        &layer.animations,
+        AnimProperty::Rotation,
+        time_sec,
+        rotation,
+    );
     let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, scale);
-    let sx = eval_property(&layer.animations, AnimProperty::ScaleX, time_sec, layer.scale_x) * s;
-    let sy = eval_property(&layer.animations, AnimProperty::ScaleY, time_sec, layer.scale_y) * s;
+    let sx = eval_property(
+        &layer.animations,
+        AnimProperty::ScaleX,
+        time_sec,
+        layer.scale_x,
+    ) * s;
+    let sy = eval_property(
+        &layer.animations,
+        AnimProperty::ScaleY,
+        time_sec,
+        layer.scale_y,
+    ) * s;
     rx.abs() < 1e-3
         && ry.abs() < 1e-3
         && (w - canvas_w as f32).abs() < 1e-3
@@ -1073,9 +1106,8 @@ pub(super) fn render_svg_layer(
             THREAD_SVG_CACHE.with(|cell| -> Result<()> {
                 let mut cache = cell.borrow_mut();
                 if let std::collections::hash_map::Entry::Vacant(e) = cache.entry(svg_key) {
-                    let parsed =
-                        resvg::usvg::Tree::from_data(svg_bytes, &safe_usvg_options())
-                            .context("Failed to parse SVG")?;
+                    let parsed = resvg::usvg::Tree::from_data(svg_bytes, &safe_usvg_options())
+                        .context("Failed to parse SVG")?;
                     e.insert(parsed);
                 }
                 let tree = cache.get(&svg_key).unwrap();
@@ -1349,12 +1381,9 @@ pub(super) fn render_svg_layer(
                                             RefCell::new((Resizer::new(), Vec::new()));
                                     }
 
-                                    if let Ok(src_img) = ImageRef::new(
-                                        tw,
-                                        th,
-                                        cached.pixmap.data(),
-                                        PixelType::U8x4,
-                                    ) {
+                                    if let Ok(src_img) =
+                                        ImageRef::new(tw, th, cached.pixmap.data(), PixelType::U8x4)
+                                    {
                                         let opts = ResizeOptions::new()
                                             .resize_alg(ResizeAlg::Convolution(
                                                 FilterType::Bilinear,
@@ -1578,6 +1607,7 @@ pub(super) fn render_scene3d_layer(
                 width: region_w,
                 height: region_h,
                 transparent: *transparent,
+                backend: crate::scene3d::active_backend(),
                 engine: engine_kind,
                 spp: *spp,
                 taa_frames: *taa_frames,
@@ -1614,36 +1644,85 @@ pub(super) fn render_scene3d_layer(
             };
             let t_load = std::time::Instant::now();
             let key = scene3d_cache::Scene3dCacheKey::new(&path, env, &opts);
-            let entry = scene3d_cache::load_or_get(key, &path, opts)
-                .map_err(anyhow::Error::msg)?;
+            let entry = scene3d_cache::load_or_get(key, &path, opts).map_err(anyhow::Error::msg)?;
             let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
             let mut bridge = entry.lock().unwrap_or_else(|e| e.into_inner());
             // Animate the 3D camera with first-class camera_* channels plus the legacy
             // layer rotate_y (azimuth) / rotate_x (elevation) orbit channels; BVH/IBL stay cached.
-            let orbit_y = eval_property(&layer.animations, AnimProperty::RotateY, time_sec, layer.rotate_y);
-            let orbit_x = eval_property(&layer.animations, AnimProperty::RotateX, time_sec, layer.rotate_x);
-            let eff_az = eval_property(&layer.animations, AnimProperty::CameraAz, time_sec, *camera_az) + orbit_y;
-            let eff_el = (eval_property(&layer.animations, AnimProperty::CameraEl, time_sec, *camera_el) + orbit_x)
+            let orbit_y = eval_property(
+                &layer.animations,
+                AnimProperty::RotateY,
+                time_sec,
+                layer.rotate_y,
+            );
+            let orbit_x = eval_property(
+                &layer.animations,
+                AnimProperty::RotateX,
+                time_sec,
+                layer.rotate_x,
+            );
+            let eff_az = eval_property(
+                &layer.animations,
+                AnimProperty::CameraAz,
+                time_sec,
+                *camera_az,
+            ) + orbit_y;
+            let eff_el = (eval_property(
+                &layer.animations,
+                AnimProperty::CameraEl,
+                time_sec,
+                *camera_el,
+            ) + orbit_x)
                 .clamp(-85.0, 85.0);
-            let eff_fov = eval_property(&layer.animations, AnimProperty::CameraFov, time_sec, *camera_fov);
+            let eff_fov = eval_property(
+                &layer.animations,
+                AnimProperty::CameraFov,
+                time_sec,
+                *camera_fov,
+            );
             let has_dist = camera_dist.is_some()
-                || layer.animations.iter().any(|a| a.property == AnimProperty::CameraDist);
+                || layer
+                    .animations
+                    .iter()
+                    .any(|a| a.property == AnimProperty::CameraDist);
             let eff_dist = has_dist.then(|| {
-                eval_property(&layer.animations, AnimProperty::CameraDist, time_sec, camera_dist.unwrap_or(0.0))
+                eval_property(
+                    &layer.animations,
+                    AnimProperty::CameraDist,
+                    time_sec,
+                    camera_dist.unwrap_or(0.0),
+                )
             });
             let has_target = camera_target.is_some()
                 || layer.animations.iter().any(|a| {
                     matches!(
                         a.property,
-                        AnimProperty::CameraTargetX | AnimProperty::CameraTargetY | AnimProperty::CameraTargetZ
+                        AnimProperty::CameraTargetX
+                            | AnimProperty::CameraTargetY
+                            | AnimProperty::CameraTargetZ
                     )
                 });
             let target_base = camera_target.unwrap_or([0.0; 3]);
             let eff_target = has_target.then(|| {
                 [
-                    eval_property(&layer.animations, AnimProperty::CameraTargetX, time_sec, target_base[0]),
-                    eval_property(&layer.animations, AnimProperty::CameraTargetY, time_sec, target_base[1]),
-                    eval_property(&layer.animations, AnimProperty::CameraTargetZ, time_sec, target_base[2]),
+                    eval_property(
+                        &layer.animations,
+                        AnimProperty::CameraTargetX,
+                        time_sec,
+                        target_base[0],
+                    ),
+                    eval_property(
+                        &layer.animations,
+                        AnimProperty::CameraTargetY,
+                        time_sec,
+                        target_base[1],
+                    ),
+                    eval_property(
+                        &layer.animations,
+                        AnimProperty::CameraTargetZ,
+                        time_sec,
+                        target_base[2],
+                    ),
                 ]
             });
             bridge.set_camera(
@@ -1682,14 +1761,7 @@ pub(super) fn render_scene3d_layer(
                 opacity: op,
                 ..Default::default()
             };
-            pixmap.draw_pixmap(
-                x0,
-                y0,
-                source.as_ref(),
-                &paint,
-                Transform::identity(),
-                None,
-            );
+            pixmap.draw_pixmap(x0, y0, source.as_ref(), &paint, Transform::identity(), None);
             let composite_ms = t_composite.elapsed().as_secs_f64() * 1000.0;
             crate::scene3d::profile::record_frame(
                 load_ms + frame.timings.bvh_or_load_ms,
@@ -1703,6 +1775,87 @@ pub(super) fn render_scene3d_layer(
     }
 }
 
+pub(super) fn render_web_layer(
+    layer: &Layer,
+    time_sec: f32,
+    assets: &AssetStore,
+    pixmap: &mut Pixmap,
+    layout_override: Option<LayoutBox>,
+    parent_opacity: f32,
+    _parent_transform: Transform,
+) -> Result<()> {
+    match &layer.kind {
+        LayerKind::Web {
+            x,
+            y,
+            width,
+            height,
+            src,
+            opacity,
+            scale,
+        } => {
+            let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
+            let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
+                .clamp(0.0, 1.0)
+                * parent_opacity;
+            let s = eval_property(&layer.animations, AnimProperty::Scale, time_sec, *scale);
+            let w = *width * s;
+            let h = *height * s;
+            if op <= 0.0 || w <= 0.0 || h <= 0.0 {
+                return Ok(());
+            }
+            if src.trim().is_empty() {
+                return Err(anyhow!("Web layer requires a non-empty HTML 'src' path"));
+            }
+            let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
+            let x0 = rx as i32;
+            let y0 = ry as i32;
+            let region_w = ((rx + w) as i32 - x0).max(1) as u32;
+            let region_h = ((ry + h) as i32 - y0).max(1) as u32;
+            let path = assets
+                .web_paths
+                .get(src)
+                .cloned()
+                .ok_or_else(|| anyhow!("Web layer HTML asset not preloaded: {src}"))?;
+            let fps = assets.scene_fps.max(1);
+            let frame_index = (time_sec.max(0.0) * fps as f32).round() as i64;
+            let frame = crate::cef::render_frame(&path, frame_index, region_w, region_h, fps)
+                .map_err(|error| anyhow!("{error}"))?;
+            if frame.width != region_w
+                || frame.height != region_h
+                || frame.rgba8.len() != (region_w as usize) * (region_h as usize) * 4
+            {
+                return Err(anyhow!(
+                    "cef-rs-renderer returned {}x{} for requested {}x{}",
+                    frame.width,
+                    frame.height,
+                    region_w,
+                    region_h
+                ));
+            }
+            let mut rgba = frame.rgba8;
+            for px in rgba.chunks_exact_mut(4) {
+                let a = px[3] as u32;
+                px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
+                px[1] = ((px[1] as u32 * a + 127) / 255) as u8;
+                px[2] = ((px[2] as u32 * a + 127) / 255) as u8;
+            }
+            let Some(size) = IntSize::from_wh(region_w, region_h) else {
+                return Ok(());
+            };
+            let Some(source) = Pixmap::from_vec(rgba, size) else {
+                return Ok(());
+            };
+            let paint = PixmapPaint {
+                opacity: op,
+                ..Default::default()
+            };
+            pixmap.draw_pixmap(x0, y0, source.as_ref(), &paint, Transform::identity(), None);
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
+}
 
 pub(super) fn render_vector2d_layer(
     layer: &Layer,
@@ -1765,7 +1918,8 @@ pub(super) fn render_vector2d_layer(
                     && let Some(key) = &anim.var_key
                 {
                     let base = env_vars.get(key).copied().unwrap_or(0.0);
-                    let val = eval_var_property(&layer.animations, key, time_sec, base as f32) as f64;
+                    let val =
+                        eval_var_property(&layer.animations, key, time_sec, base as f32) as f64;
                     env_vars.insert(key.clone(), val);
                 }
             }
@@ -1792,7 +1946,8 @@ pub(super) fn render_vector2d_layer(
                 strict: *strict,
                 vars: env_vars,
             };
-            let frame = vector2d_cache::render_cached(&source, &opts).map_err(anyhow::Error::msg)?;
+            let frame =
+                vector2d_cache::render_cached(&source, &opts).map_err(anyhow::Error::msg)?;
             if frame.width != raster_w || frame.height != raster_h {
                 return Err(anyhow!(
                     "Vector2d renderer returned {}x{} for raster {}x{}",

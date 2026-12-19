@@ -30,7 +30,6 @@ def_fns! {
     fn default_scene3d_studio_preset() -> String = "dark_studio".to_string();
 }
 
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct Layer {
     #[serde(default)]
@@ -153,6 +152,7 @@ impl Layer {
             LayerKind::Container { .. } => "container",
             LayerKind::Scene3d { .. } => "scene3d",
             LayerKind::Vector2d { .. } => "vector2d",
+            LayerKind::Web { .. } => "web",
         }
     }
 
@@ -167,7 +167,9 @@ impl Layer {
             | LayerKind::Caption { x, y, .. }
             | LayerKind::Lottie { x, y, .. }
             | LayerKind::Container { x, y, .. } => (*x, *y),
-            LayerKind::Scene3d { x, y, .. } | LayerKind::Vector2d { x, y, .. } => (*x, *y),
+            LayerKind::Scene3d { x, y, .. }
+            | LayerKind::Vector2d { x, y, .. }
+            | LayerKind::Web { x, y, .. } => (*x, *y),
         }
     }
 
@@ -185,7 +187,9 @@ impl Layer {
                 *x += dx;
                 *y += dy;
             }
-            LayerKind::Scene3d { x, y, .. } | LayerKind::Vector2d { x, y, .. } => {
+            LayerKind::Scene3d { x, y, .. }
+            | LayerKind::Vector2d { x, y, .. }
+            | LayerKind::Web { x, y, .. } => {
                 *x += dx;
                 *y += dy;
             }
@@ -202,7 +206,9 @@ impl Layer {
             | LayerKind::Lottie { scale, .. }
             | LayerKind::Caption { scale, .. }
             | LayerKind::Container { scale, .. } => *scale *= factor,
-            LayerKind::Scene3d { scale, .. } | LayerKind::Vector2d { scale, .. } => *scale *= factor,
+            LayerKind::Scene3d { scale, .. }
+            | LayerKind::Vector2d { scale, .. }
+            | LayerKind::Web { scale, .. } => *scale *= factor,
             _ => {}
         }
     }
@@ -725,6 +731,21 @@ pub enum LayerKind {
         #[serde(skip)]
         draft: bool,
     },
+    #[serde(alias = "cef")]
+    Web {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        width: f32,
+        height: f32,
+        #[serde(default)]
+        src: String,
+        #[serde(default = "default_one")]
+        opacity: f32,
+        #[serde(default = "default_one")]
+        scale: f32,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -785,4 +806,3 @@ pub enum AlignSpec {
     SpaceAround,
     Stretch,
 }
-
