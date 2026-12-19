@@ -250,6 +250,9 @@ fn fix_for(code: &str) -> Option<String> {
         "SVG_MISSING_VIEWBOX" => {
             "add viewBox=\"0 0 W H\" (exact camelCase) on the <svg> opening tag so width/height scaling works"
         }
+        "WEB_ODD_DIMENSIONS" => {
+            "set web layer width/height to even pixel dimensions (cef-rs-renderer requires even dimensions for yuv420p); rustren rounds up and crops edge pixels as a safe fallback"
+        }
         _ => return None,
     };
     Some(s.to_string())
@@ -376,6 +379,23 @@ fn lint_layers(
                         &path,
                         format!("{path} text inside container missing max_width"),
                     );
+                }
+            }
+            LayerKind::Web { width, height, .. } => {
+                if width.is_finite() && height.is_finite() && *width > 0.0 && *height > 0.0 {
+                    let w = width.round() as u32;
+                    let h = height.round() as u32;
+                    if !w.is_multiple_of(2) || !h.is_multiple_of(2) {
+                        let (even_w, even_h) = crate::cef::even_sidecar_dimensions(w, h);
+                        push_group(
+                            groups,
+                            "WEB_ODD_DIMENSIONS",
+                            &path,
+                            format!(
+                                "{path} web layer dimensions {w}x{h} include odd width/height; cef-rs-renderer requires even dimensions for yuv420p (rustren will request {even_w}x{even_h} and crop the extra edge during compositing)"
+                            ),
+                        );
+                    }
                 }
             }
             LayerKind::Container { children, .. } => {

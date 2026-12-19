@@ -324,8 +324,11 @@ cef-rs-renderer render-frame --url <file-url> --frame <n> --width <w> --height <
 ```
 `--cef-dir` is forwarded when `RUSTREN_CEF_DIR` or `CEF_PATH` is set. If the
 sidecar binary is missing, rendering returns an actionable installation hint.
-Scenes without `web` layers spawn no sidecar and have zero extra
-dependency/overhead.
+`cef-rs-renderer` requires even dimensions for `yuv420p`; odd `web` dimensions
+emit a `WEB_ODD_DIMENSIONS` validation warning and rustren safely rounds up to
+the nearest even size before requesting the frame, then crops back to the
+logical layer size during compositing. Scenes without `web` layers spawn no
+sidecar and have zero extra dependency/overhead.
 
 ## MCP Server for AI Agents (`rustren mcp`)
 `rustren mcp scene.json` speaks JSON-RPC 2.0 over stdio, so an agent can close the

@@ -83,6 +83,10 @@ pub fn compute_vcpu_partition(total_cpus: usize) -> (usize, usize) {
     }
 }
 
+/// Tiny black source for active hardware encoder probes. 256x256 avoids
+/// NVENC minimum-dimension failures on some NVIDIA GPUs.
+const HW_PROBE_COLOR_SOURCE: &str = "color=c=black:s=256x256:d=0.04";
+
 /// Probe whether an FFmpeg hardware video encoder actually works on this host
 /// by encoding a single tiny black frame to null.
 fn probe_hw_encoder(encoder: &str) -> bool {
@@ -94,7 +98,7 @@ fn probe_hw_encoder(encoder: &str) -> bool {
             "-f",
             "lavfi",
             "-i",
-            "color=c=black:s=64x64:d=0.04",
+            HW_PROBE_COLOR_SOURCE,
             "-frames:v",
             "1",
             "-c:v",
@@ -126,7 +130,7 @@ fn probe_hw_encoder_vaapi() -> bool {
             "-f",
             "lavfi",
             "-i",
-            "color=c=black:s=64x64:d=0.04",
+            HW_PROBE_COLOR_SOURCE,
             "-vf",
             "format=nv12,hwupload",
             "-frames:v",
@@ -953,6 +957,11 @@ mod tests {
         assert_eq!(beats.len(), 2);
         assert!((beats[0] - 0.5).abs() < 0.06);
         assert!((beats[1] - 1.2).abs() < 0.06);
+    }
+
+    #[test]
+    fn test_hw_probe_source_uses_256x256_dimensions() {
+        assert_eq!(HW_PROBE_COLOR_SOURCE, "color=c=black:s=256x256:d=0.04");
     }
 
     #[test]

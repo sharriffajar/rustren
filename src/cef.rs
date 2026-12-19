@@ -185,6 +185,39 @@ fn file_url(path: &Path) -> String {
     }
 }
 
+/// Round dimensions up to the minimum even size accepted by cef-rs-renderer
+/// (yuv420p requires even width and height). Zero/invalid sizes are rejected by
+/// callers before this helper.
+pub(crate) fn even_sidecar_dimensions(width: u32, height: u32) -> (u32, u32) {
+    fn even_side(n: u32) -> u32 {
+        let n = n.max(2);
+        if n.is_multiple_of(2) {
+            n
+        } else {
+            n.saturating_add(1)
+        }
+    }
+    (even_side(width), even_side(height))
+}
+
+/// Crop a sidecar frame rounded up to even dimensions back to the logical
+/// layer dimensions (drops the last column/row).
+fn crop_rgba_to_logical(rgba8: Vec<u8>, src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
+    if src_w == dst_w && src_h == dst_h {
+        return rgba8;
+    }
+    let src_stride = src_w as usize * 4;
+    let dst_stride = dst_w as usize * 4;
+    let mut out = vec![0u8; dst_stride * dst_h as usize];
+    for y in 0..dst_h as usize {
+        let src_start = y * src_stride;
+        let dst_start = y * dst_stride;
+        out[dst_start..dst_start + dst_stride]
+            .copy_from_slice(&rgba8[src_start..src_start + dst_stride]);
+    }
+    out
+}
+
 fn build_render_frame_args(
     input: &Path,
     frame_index: i64,
@@ -310,11 +343,12 @@ where
 
     let result = (|| -> Result<CefFrame, CefSidecarError> {
         let allow_root = input.parent();
+        let (sidecar_w, sidecar_h) = even_sidecar_dimensions(width, height);
         let args = build_render_frame_args(
             input,
             frame_index,
-            width,
-            height,
+            sidecar_w,
+            sidecar_h,
             fps,
             &output_path,
             allow_root,
@@ -370,22 +404,25 @@ where
                 detail: format!("cannot decode PNG output: {error}"),
             })?
             .to_rgba8();
-        if img.width() != width || img.height() != height {
+        if img.width() != sidecar_w || img.height() != sidecar_h {
             return Err(CefSidecarError::InvalidOutput {
                 binary: binary.clone(),
                 detail: format!(
-                    "frame is {}x{}, expected {}x{}",
+                    "frame is {}x{}, expected {}x{} (logical {}x{} rounded up to even for yuv420p)",
                     img.width(),
                     img.height(),
+                    sidecar_w,
+                    sidecar_h,
                     width,
                     height
                 ),
             });
         }
+        let rgba8 = crop_rgba_to_logical(img.into_raw(), sidecar_w, sidecar_h, width, height);
         Ok(CefFrame {
             width,
             height,
-            rgba8: img.into_raw(),
+            rgba8,
         })
     })();
 
@@ -495,6 +532,80 @@ mod tests {
         assert!(text.iter().any(|a| a == "--overwrite"));
         assert!(text.iter().any(|a| a == "--json"));
         assert!(!text.iter().any(|a| a == "--transparent"));
+    }
+
+    #[test]
+    fn odd_web_dimensions_round_up_for_sidecar_and_crop_to_logical() {
+        assert_eq!(even_sidecar_dimensions(1120, 475), (1120, 476));
+        assert_eq!(even_sidecar_dimensions(475, 1), (476, 2));
+
+        let args = build_render_frame_args(
+            Path::new("/tmp/card.html"),
+            0,
+            1120,
+            476,
+            30,
+            Path::new("/tmp/frame.png"),
+            Some(Path::new("/tmp")),
+            None,
+        );
+        let text: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(text.windows(2).any(|w| w == ["--width", "1120"]));
+        assert!(text.windows(2).any(|w| w == ["--height", "476"]));
+
+        let src_w = 4u32;
+        let src_h = 3u32;
+        let mut src = vec![0u8; (src_w * src_h * 4) as usize];
+        for y in 0..src_h {
+            for x in 0..src_w {
+                let i = ((y * src_w + x) * 4) as usize;
+                src[i] = x as u8;
+                src[i + 1] = y as u8;
+                src[i + 2] = 7;
+                src[i + 3] = 255;
+            }
+        }
+        let cropped = crop_rgba_to_logical(src, src_w, src_h, 3, 2);
+        assert_eq!(cropped.len(), 3 * 2 * 4);
+        assert_eq!(&cropped[0..4], &[0, 0, 7, 255]);
+        let last = ((3 + 2) * 4) as usize;
+        assert_eq!(&cropped[last..last + 4], &[2, 1, 7, 255]);
+    }
+
+    #[test]
+    fn web_layer_odd_dimensions_emit_validate_warning() {
+        let odd_scene: crate::schema::Scene = serde_json::from_value(serde_json::json!({
+            "schema_version": "1.2",
+            "canvas": { "width": 1120, "height": 475, "fps": 30, "duration_secs": 1.0 },
+            "layers": [{ "type": "web", "width": 1120, "height": 475, "src": "card.html" }]
+        }))
+        .unwrap();
+        let warnings = crate::lint::collect_lint_warnings_structured(&odd_scene);
+        let warning = warnings
+            .iter()
+            .find(|w| w.code == "WEB_ODD_DIMENSIONS")
+            .expect("odd web layer must emit WEB_ODD_DIMENSIONS");
+        assert!(warning.message.contains("1120x475"));
+        assert!(warning.message.contains("1120x476"));
+        assert!(
+            warning
+                .fix
+                .as_deref()
+                .unwrap_or_default()
+                .contains("even pixel")
+        );
+
+        let even_scene: crate::schema::Scene = serde_json::from_value(serde_json::json!({
+            "schema_version": "1.2",
+            "canvas": { "width": 1120, "height": 476, "fps": 30, "duration_secs": 1.0 },
+            "layers": [{ "type": "web", "width": 1120, "height": 476, "src": "card.html" }]
+        }))
+        .unwrap();
+        let even_warnings = crate::lint::collect_lint_warnings_structured(&even_scene);
+        assert!(!even_warnings.iter().any(|w| w.code == "WEB_ODD_DIMENSIONS"));
     }
 
     #[test]
