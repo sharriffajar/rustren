@@ -1,0 +1,153 @@
+
+# Full 19-part 4-Stroke Single-Cylinder Car Engine (Rest pose = TDC, exact pivots for rustren node_transforms)
+
+baseplate = box(0.60, 0.42, 0.024) | move(0, 0, 0.012) | mat("base", color=(0.11, 0.13, 0.17), metallic=0.35, roughness=0.58)
+
+_b_hole_r = cyl(0.035, 0.12, segs=32, axis=y) | move(0, 0.145, 0.22)
+bearing_rear = (
+    box(0.16, 0.044, 0.21) | move(0, 0.145, 0.115)
+    | add(cyl(0.080, 0.044, segs=32, axis=y) | move(0, 0.145, 0.22))
+    | cut(_b_hole_r)
+) | mat("bearing", color=(0.20, 0.24, 0.30), metallic=0.72, roughness=0.38)
+
+_b_hole_f = cyl(0.035, 0.12, segs=32, axis=y) | move(0, -0.145, 0.22)
+bearing_front = (
+    box(0.16, 0.036, 0.175) | move(0, -0.145, 0.098)
+    | cut(_b_hole_f)
+) | mat("bearing", color=(0.20, 0.24, 0.30), metallic=0.72, roughness=0.38)
+
+# Crankshaft (pivot at crankshaft center (0, 0, Z_CRANK))
+_cm_rear = cyl(0.031, 0.17, segs=32, axis=y) | move(0, 0.14, 0)
+_cm_front = cyl(0.031, 0.15, segs=32, axis=y) | move(0, -0.13, 0)
+_web_p = (
+    box(0.084, 0.026, 0.13) | move(0, 0.052, 0.042)
+    | add(cyl(0.092, 0.026, segs=32, axis=y) | move(0, 0.052, -0.022))
+    | add(cyl(0.042, 0.026, segs=32, axis=y) | move(0, 0.052, 0.095))
+)
+_web_n = (
+    box(0.084, 0.026, 0.13) | move(0, -0.052, 0.042)
+    | add(cyl(0.092, 0.026, segs=32, axis=y) | move(0, -0.052, -0.022))
+    | add(cyl(0.042, 0.026, segs=32, axis=y) | move(0, -0.052, 0.095))
+)
+_cpin = cyl(0.025, 0.095, segs=28, axis=y) | move(0, 0, 0.095)
+crankshaft = (
+    _cm_rear | add(_cm_front) | add(_web_p) | add(_web_n) | add(_cpin)
+) | move(0, 0, 0.22) | pivot((0, 0, 0.22)) | mat("steel_crank", color=(0.76, 0.80, 0.85), metallic=0.94, roughness=0.20)
+
+flywheel = (
+    cyl(0.150, 0.026, segs=48, axis=y) | move(0, 0.195, 0.22)
+    | cut(cyl(0.032, 0.05, segs=24, axis=y) | move(0, 0.195, 0.22))
+) | pivot((0, 0, 0.22)) | mat("flywheel", color=(0.30, 0.35, 0.42), metallic=0.86, roughness=0.34)
+
+# Connecting rod (pivot at big end crankpin (0, 0, Z_CRANK + R_CRANK))
+_rod_big = cyl(0.042, 0.052, segs=32, axis=y) | cut(cyl(0.026, 0.08, segs=24, axis=y))
+_rod_small = (cyl(0.025, 0.046, segs=28, axis=y) | cut(cyl(0.015, 0.08, segs=20, axis=y))) | move(0, 0, 0.27)
+_rod_web = box(0.022, 0.024, 0.23500000000000001) | move(0, 0, 0.135)
+_rod_ff = box(0.032, 0.008, 0.21500000000000002) | move(0, -0.013, 0.135)
+_rod_fb = box(0.032, 0.008, 0.21500000000000002) | move(0, 0.013, 0.135)
+con_rod = (
+    _rod_big | add(_rod_small) | add(_rod_web) | add(_rod_ff) | add(_rod_fb)
+) | move(0, 0, 0.315) | pivot((0, 0, 0.315)) | mat("rod_steel", color=(0.60, 0.65, 0.72), metallic=0.90, roughness=0.26)
+
+# Piston + 3 compression rings + wrist pin (all share pivot (0, 0, Z_PISTON_TDC))
+piston = (
+    cyl(0.112, 0.115, segs=44) | move(0, 0, 0.585)
+    | cut(cyl(0.094, 0.07475000000000001, segs=36) | move(0, 0, 0.5562499999999999))
+) | pivot((0, 0, 0.585)) | mat("piston_alu", color=(0.86, 0.89, 0.94), metallic=0.93, roughness=0.18)
+
+_r1 = pipe(0.114, 0.107, 0.005) | move(0, 0, 0.6305)
+_r2 = pipe(0.114, 0.107, 0.005) | move(0, 0, 0.6184999999999999)
+_r3 = pipe(0.114, 0.107, 0.005) | move(0, 0, 0.6064999999999999)
+piston_rings = (_r1 | add(_r2) | add(_r3)) | pivot((0, 0, 0.585)) | mat("rings", color=(0.15, 0.17, 0.20), metallic=0.85, roughness=0.35)
+
+wrist_pin = cyl(0.014, 0.2016, segs=24, axis=y) | move(0, 0, 0.585) | pivot((0, 0, 0.585)) | mat("pin", color=(0.90, 0.93, 0.97), metallic=0.96, roughness=0.15)
+
+# Cutaway Cylinder Block with 6 cooling fins + honed steel liner (front y < 0.005 cleanly sliced)
+_cyl_h = 0.3499999999999999
+_cyl_mid = 0.515
+_cut_front = box(0.50, 0.30, 0.4699999999999999) | move(0, -0.145, 0.515)
+_bore_cut = cyl(0.116, 0.4099999999999999, segs=44) | move(0, 0, 0.515)
+_fins = [
+    (cyl(0.174, 0.011, segs=44) | move(0, 0, 0.382)),
+    (cyl(0.174, 0.011, segs=44) | move(0, 0, 0.434)),
+    (cyl(0.174, 0.011, segs=44) | move(0, 0, 0.486)),
+    (cyl(0.174, 0.011, segs=44) | move(0, 0, 0.538)),
+    (cyl(0.174, 0.011, segs=44) | move(0, 0, 0.59)),
+    (cyl(0.174, 0.011, segs=44) | move(0, 0, 0.642)),
+]
+cyl_block = (
+    (cyl(0.152, 0.3499999999999999, segs=44) | move(0, 0, 0.515))
+    | add(_fins)
+    | cut(_bore_cut)
+    | cut(_cut_front)
+) | pivot((0, 0, 0.515)) | mat("cyl_iron", color=(0.24, 0.29, 0.36), metallic=0.72, roughness=0.44)
+
+cyl_liner = (
+    pipe(0.12100000000000001, 0.116, 0.3459999999999999) | move(0, 0, 0.515)
+    | cut(_cut_front)
+) | pivot((0, 0, 0.515)) | mat("cyl_liner", color=(0.64, 0.70, 0.77), metallic=0.90, roughness=0.22)
+
+# Cylinder Head + Intake Valve + Exhaust Valve + Spark Plug
+_head_h = 0.08500000000000008
+_head_mid = 0.7324999999999999
+_head_cut_f = box(0.50, 0.30, 0.1650000000000001) | move(0, -0.145, 0.7324999999999999)
+_port_in = cyl(0.032, 0.11, segs=24, axis=x) | move(-0.12, 0.038, 0.7384999999999999)
+_port_ex = cyl(0.032, 0.11, segs=24, axis=x) | move(0.12, 0.038, 0.7384999999999999)
+
+cyl_head = (
+    cyl(0.164, 0.08500000000000008, segs=44) | move(0, 0, 0.7324999999999999)
+    | cut(_head_cut_f)
+    | cut(_port_in)
+    | cut(_port_ex)
+) | pivot((0, 0, 0.7324999999999999)) | mat("head_alu", color=(0.35, 0.40, 0.48), metallic=0.80, roughness=0.35)
+
+valve_intake = (
+    (cyl(0.033, 0.009, segs=28) | move(-0.056, 0.038, 0.6859999999999999))
+    | add(cyl(0.007, 0.128, segs=18) | move(-0.056, 0.038, 0.75))
+    | add(cyl(0.020, 0.010, segs=24) | move(-0.056, 0.038, 0.8079999999999999))
+) | pivot((-0.056, 0.038, 0.69)) | mat("val_in", color=(0.30, 0.72, 0.94), metallic=0.78, roughness=0.24)
+
+valve_exhaust = (
+    (cyl(0.033, 0.009, segs=28) | move(0.056, 0.038, 0.6859999999999999))
+    | add(cyl(0.007, 0.128, segs=18) | move(0.056, 0.038, 0.75))
+    | add(cyl(0.020, 0.010, segs=24) | move(0.056, 0.038, 0.8079999999999999))
+) | pivot((0.056, 0.038, 0.69)) | mat("val_ex", color=(0.92, 0.52, 0.25), metallic=0.78, roughness=0.24)
+
+spark_shell = (
+    (cyl(0.014, 0.048, segs=20) | move(0, 0.038, 0.712))
+    | add(cyl(0.020, 0.022, segs=6) | move(0, 0.038, 0.7779999999999999))
+) | pivot((0, 0.038, 0.69)) | mat("sp_metal", color=(0.82, 0.85, 0.90), metallic=0.92, roughness=0.20)
+
+spark_ceramic = cyl(0.013, 0.066, segs=24) | move(0, 0.038, 0.82) | pivot((0, 0.038, 0.69)) | mat("sp_cer", color=(0.95, 0.96, 0.98), metallic=0.02, roughness=0.16)
+
+spark_tip = (
+    (cyl(0.007, 0.016, segs=16) | move(0, 0.038, 0.86))
+    | add(cyl(0.005, 0.018, segs=14) | move(0, 0.038, 0.6819999999999999))
+) | pivot((0, 0.038, 0.69)) | mat("sp_brass", color=(0.88, 0.68, 0.28), metallic=0.92, roughness=0.22)
+
+# Combustion & Intake/Exhaust 3D glowing clusters (controlled via node_visible + node_transforms + node_emissive!)
+spark_core = (
+    (sphere(0.024, segs=16) | move(0.0, 0.035, 0.6679999999999999))
+    | add(sphere(0.018, segs=12) | move(-0.026, 0.032, 0.6599999999999999))
+    | add(sphere(0.018, segs=12) | move(0.026, 0.032, 0.6599999999999999))
+    | add(sphere(0.015, segs=12) | move(-0.014, 0.044, 0.6449999999999999))
+    | add(sphere(0.015, segs=12) | move(0.016, 0.044, 0.6449999999999999))
+) | pivot((0, 0.035, 0.6649999999999999)) | mat("sp_core", color=(1.0, 0.65, 0.15), metallic=0.0, roughness=0.25)
+
+intake_mist = (
+    (sphere(0.011, segs=10) | move(-0.055, 0.036, 0.665))
+    | add(sphere(0.012, segs=10) | move(-0.025, 0.040, 0.650))
+    | add(sphere(0.013, segs=10) | move(-0.050, 0.042, 0.625))
+    | add(sphere(0.012, segs=10) | move(0.018, 0.038, 0.630))
+    | add(sphere(0.011, segs=10) | move(-0.015, 0.044, 0.605))
+    | add(sphere(0.012, segs=10) | move(0.046, 0.038, 0.610))
+    | add(sphere(0.011, segs=10) | move(0.005, 0.040, 0.660))
+) | pivot((0, 0.040, 0.635)) | mat("in_mist", color=(0.25, 0.80, 1.0), metallic=0.0, roughness=0.30)
+
+exhaust_plume = (
+    (sphere(0.012, segs=10) | move(0.056, 0.038, 0.665))
+    | add(sphere(0.013, segs=10) | move(0.105, 0.038, 0.732))
+    | add(sphere(0.014, segs=10) | move(0.165, 0.038, 0.736))
+    | add(sphere(0.016, segs=10) | move(0.225, 0.038, 0.742))
+    | add(sphere(0.018, segs=10) | move(0.285, 0.038, 0.750))
+) | pivot((0.14, 0.038, 0.735)) | mat("ex_plume", color=(0.82, 0.48, 0.25), metallic=0.0, roughness=0.75)

@@ -38,81 +38,58 @@ rustren update                  # self-update prebuilt binary + 3D runtime + ski
 
 `rustren` compiles declarative **JSON** scenes into MP4 videos or PNG frame snapshots without spawning a headless browser, DOM, or Chromium engine. Pre-encode raster frames are deterministic and inspectable at every stage. See [SCHEMA.md](SCHEMA.md) for the full scene reference and [SKILL.md](SKILL.md) for the AI agent playbook.
 
-## Teaser — Rustren Showreel (60s, 30fps, 16 Scenes)
-**100% Rust, no browser. `JSON in → MP4 out.`**
+## Teaser — Rustren Showreel (31.8s, 24fps, 7 Acts — 2D + Jolteon 3D + Clipen 2D)
+**100% Rust, no browser, no GPU required. `JSON in → MP4 out.`**
 
-- **Source JSON:** [examples/showreel.json](examples/showreel.json) (`93` root layers, `16` scenes including 2.5D spatial cards, isometric bento, card flips, surface shaders, and finale)
-- **Output MP4:** [assets/showreel.mp4](assets/showreel.mp4) (`1280×720 @ 30fps`, `60.0s` / `1,800` frames, `--final` / `--crf 18 --preset medium`)
-- **Hardware & Provenance:** `8 vCPU` Intel Xeon E5-2630 v4 @ 2.20GHz, `15 GiB` RAM (CPU-only, `libx264` via `ffmpeg`, measured on `rustren v0.4.0`, Nov 2026)
+- **Source JSON:** [examples/showreel.json](examples/showreel.json) (`schema v1.2`, `72` root layers, `7` acts combining Pure-Rust 2D compositing, native CPU OpenPBR 3D via `scene3d` / Jolteon, procedural vectors via `vector2d` / Clipen, bundled Allo fonts, and stereo audio)
+- **Generator & 3D Sources:** [build_showreel.py](examples/showreel/scripts/build_showreel.py), [gyro.sculta](examples/showreel/scripts/gyro.sculta), [hero_engine.sculta](examples/showreel/scripts/hero_engine.sculta), and [examples/showreel/assets/](examples/showreel/assets)
+- **Output MP4:** [assets/showreel.mp4](assets/showreel.mp4) (`1280×720 @ 24fps`, `31.8s` / `764` frames, `3.5 MB`, `H.264` + stereo `AAC` @ `-15.5 LUFS`)
+- **Hardware & Provenance:** `8 vCPU` Intel Xeon E5-2630 v4 @ 2.20GHz, `15 GiB` RAM (CPU-only, `libx264` via `ffmpeg`, measured on `rustren v0.8.1`, Dec 2026)
 
-| Metric | Measured (`--preset medium --crf 18`) |
+| Command / Metric | Measured on `examples/showreel.json` (`v0.8.1`, CPU-only) |
 | :--- | :--- |
-| **Render Time (Wall Clock)** | `11.71s` *(or `8.09s` on `veryfast`, `6.59s` on `ultrafast`)* |
-| **Average Speed** | `153.7 fps` (`5.12×` real-time) |
-| **MP4 File Size** | `2.2 MB` |
-| **Duration / Frame** | `6.51 ms / frame` |
-| **Frame Dedup Cache Hit** | `66.7%` (`1,200 hits / 600 misses`) |
+| **`rustren validate --strict --check-assets`** | `0.37s` (`0` warnings, both `scene3d` OpenPBR layers `strict=PASS`) |
+| **`rustren layout --samples 5 --diagnose`** | `0.08s` (`0` overlap / clipping issues) |
+| **`rustren gate`** | `1.76s` (`PASS`: schema + lint + 3 frame probes + layout) |
+| **`rustren snapshot` (16-frame 4×4 sheet, incl. 7 CPU 3D frames)** | `6.57s` (`2640×1520` PNG, no FFmpeg) |
+| **`rustren render --draft` (`854×480 @ 12fps`, 382 frames)** | `66.46s` (full 2D + CPU OpenPBR 3D + Clipen 2D + AAC audio) |
+| **Final MP4 (`1280×720 @ 24fps`, 764 frames)** | `3.5 MB` (`-15.5 LUFS`, `-1.7 dBTP`, `0` black frames) |
 
 <details>
-<summary><strong>Preset Scaling Curve (<code>--crf 18</code>, 60s / 1,800 frames)</strong></summary>
+<summary><strong>7-Act Showreel Breakdown (<code>examples/showreel.json</code>)</strong></summary>
 
-<p align="center">
-  <strong>Render time by preset</strong> (seconds, lower = faster)
-</p>
-
-```mermaid
-xychart-beta
-    title "Render Time by Preset (seconds) — 60s 720p30 @ CRF 18"
-    x-axis [ultrafast, superfast, veryfast, faster, fast, medium]
-    y-axis "Render time (s)" 0 --> 13
-    line [6.59, 6.79, 8.09, 9.59, 10.27, 11.71]
-```
-
-<p align="center">
-  <strong>MP4 file size by preset</strong> (MB, lower = smaller)
-</p>
-
-```mermaid
-xychart-beta
-    title "MP4 File Size by Preset (MB) — 60s 720p30 @ CRF 18"
-    x-axis [ultrafast, superfast, veryfast, faster, fast, medium]
-    y-axis "File size (MB)" 0 --> 9
-    line [7.8, 3.4, 1.9, 2.0, 2.1, 2.2]
-```
-
-> Measured on `examples/showreel.json`, one run per preset, so differences of a few percent are within run-to-run noise. Read the two charts together: `veryfast` is the best trade-off here — it renders faster than `faster`/`fast`/`medium` **and** produces the smallest file (`1.9 MB`), while `ultrafast`/`superfast` render slightly faster but at a much larger file size.
-
-| Preset | Render Time | Average Speed | MP4 File Size |
-| :--- | :--- | :--- | :--- |
-| `ultrafast` | `6.59s` | `273.1 fps` (`9.10×`) | `7.8 MB` |
-| `superfast` | `6.79s` | `265.1 fps` (`8.84×`) | `3.4 MB` |
-| `veryfast` | `8.09s` | `222.5 fps` (`7.42×`) | `1.9 MB` |
-| `faster` | `9.59s` | `187.7 fps` (`6.26×`) | `2.0 MB` |
-| `fast` *(default)* | `10.27s` | `175.3 fps` (`5.84×`) | `2.1 MB` |
-| `medium` *(`--final`)* | `11.71s` | `153.7 fps` (`5.12×`) | `2.2 MB` |
+| Act | Time | Highlights |
+| :--- | :--- | :--- |
+| **Act 1 — Hook** | `0.00s – 4.20s` | Hard-cut kinetic typography (`ZERO BROWSER.` → `ONE 26 MB BINARY.`) over animated Clipen orbital rings |
+| **Act 2 — Benchmark & Footprint** | `4.20s – 10.60s` | Linear-scale runtime comparison (`1,840 MB` Chromium stack vs `26 MB` single binary) + staggered KPI cards |
+| **Act 3 — Jolteon 3D Gyroscope** | `10.60s – 15.20s` | Native CPU OpenPBR `scene3d` (`showreel_gyro.glb`), 360° cyclorama, CSM shadows, AgX tonemapping, 3-axis animated gimbals & pulsing emissive core |
+| **Act 4 — 3D Engine + Clipen HUD** | `15.20s – 21.20s` | Single-GLB 4-stroke combustion engine cutaway (`hero_engine.glb`) synced 1:1 with live Clipen cylinder-pressure telemetry across Intake, Compress, Power, and Exhaust |
+| **Act 5 — Clipen 2D Procedural** | `21.20s – 24.40s` | Math-driven harmonic waveforms, orbiting radar sweep, and 12-band spectrum driven by `vars.phase` |
+| **Act 6 — Zero-Disk Pipeline** | `24.40s – 28.40s` | Staggered 2.5D perspective pipeline cards (`JSON v1.2` → `Jolteon 3D` → `Clipen 2D` → `FFmpeg Pipe`) |
+| **Act 7 — Finale** | `28.40s – 31.80s` | Spring-animated logo with unclipped Clipen orbital halos and repository callout |
 
 </details>
 
-[Watch 60s showreel video](https://github.com/user-attachments/assets/7089ed1a-c188-4d1b-9f3a-ac08d2ca9e64)
+https://github.com/user-attachments/assets/b87f7d5c-b97f-4f40-a8fa-d2210433dc68
 
-> Full 60s `1280×720 @ 30fps` MP4: [assets/showreel.mp4](assets/showreel.mp4)
+> Full 31.8s `1280×720 @ 24fps` MP4 (with synchronized stereo audio): [assets/showreel.mp4](assets/showreel.mp4)
 
 ## Zero-Encode Preview (`snapshot` & `layout`) — AI One-Shot Loop
-Unlike traditional video pipelines that force you to encode a full MP4 just to check alignment, `rustren` lets AI agents and developers inspect any timestamp in milliseconds:
+Unlike traditional video pipelines that force you to encode a full MP4 just to check alignment, `rustren` lets AI agents and developers inspect any timestamp in seconds:
 
 ![Rustren contact sheet preview](assets/showreel_sheet.png)
 
 ```bash
-# Render 16 keyframes across the 60s showreel into one 4x4 contact sheet (~0.95s, no FFmpeg)
-rustren snapshot examples/showreel.json -t 1.5,3.3,5.5,7.0,8.8,11.0,14.5,18.5,23.5,28.0,32.5,37.5,42.0,47.0,51.5,57.5 --sheet --cols 4 -o assets/showreel_sheet.png
+# Render 16 keyframes across all 7 acts (including 7 CPU OpenPBR 3D frames) into one 4x4 contact sheet (~6.6s, no FFmpeg)
+rustren snapshot examples/showreel.json -t 1.2,3.2,5.1,6.6,8.4,11.2,13.0,14.8,16.0,17.6,18.7,20.4,22.2,23.6,26.4,30.4 --sheet --cols 4 -o assets/showreel_sheet.png
 
-# Or inspect exact computed bounding boxes & measured text widths as JSON
-rustren layout examples/showreel.json -t 14.5
+# Or inspect exact computed bounding boxes & overlap diagnostics as JSON (~80ms)
+rustren layout examples/showreel.json --samples 5 --diagnose --issues-only
 
-# Watch mode: re-validate and re-render the active frame on every save (~12ms/frame)
-rustren watch examples/showreel.json -t 1.5 -o preview.png
+# Watch mode: re-validate and re-render the active frame on every save
+rustren watch examples/showreel.json -t 8.4 -o preview.png
 
-# Fast 480p / <=12fps motion preview (--draft defaults to crf=28, preset=ultrafast; ~5-12x faster)
+# Fast 480p / 12fps motion preview (--draft defaults to crf=28, preset=ultrafast, scene3d spp=1)
 rustren render examples/showreel.json -o preview.mp4 --draft
 
 # Visual regression test: compare two scenes at timestamp t and fail if MAE > threshold
@@ -140,9 +117,9 @@ rustren diff before.json after.json --structural
 - **JSON (`.json`)**: Compact declarative scene schema for AI generation and programmatic pipelines.
 
 ```bash
-# Render from JSON or declarative HTML:
+# Validate and render from declarative JSON:
+rustren validate examples/showreel.json --strict
 rustren render examples/showreel.json -o showreel.mp4
-rustren render examples/cuboid_carousel.html -o cuboid.mp4
 ```
 
 ## Key Features
@@ -388,7 +365,7 @@ even without Python.
 
 ## Examples
 Browse [examples/](examples) for full scenes you can validate or render directly, including:
-- [examples/showreel.json](examples/showreel.json) — 60-second, 16-scene v1.1 showreel (2.5D perspective, surface shaders, `dynamic` typewriter & timecode, `skew_x`, `anchor`, `stagger_secs`)
+- [examples/showreel.json](examples/showreel.json) — 31.8-second, 7-act schema `v1.2` flagship showreel combining Pure-Rust 2D compositing, native CPU OpenPBR 3D (`scene3d` / Jolteon gyroscope & 4-stroke engine), live math-driven procedural vectors (`vector2d` / Clipen), bundled Allo fonts, and stereo audio — reproducible via [examples/showreel/scripts/build_showreel.py](examples/showreel/scripts/build_showreel.py) and `.sculta` sources.
 
 ## Documentation & Testing
 - Full schema reference: [SCHEMA.md](SCHEMA.md) & [schema.json](schema.json)
