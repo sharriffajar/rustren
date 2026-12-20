@@ -3,6 +3,13 @@
 All notable changes to `rustren` are documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] - 2026-12-20
+
+### Fixed
+- **Android/Termux self-update path resolution**: `rustren update` now detects `/apex/.../linker64` or `/system/bin/linker*` returned by `current_exe()` and falls back to resolving `argv[0]` (PATH lookup/canonicalization); a target install-path writability pre-check runs before downloading and returns an actionable error including the resolved target path.
+- **`scene3d` `studio_cyclorama: true` black frame**: the cyclorama is now scaled to enclose the computed camera distance and height for portrait aspects and narrow FOVs (e.g. `camera_fov: 42`) with `rotate_y` orbits, preventing the inward-facing wall from occluding the subject.
+- **Cyclorama/transparent lint**: added `CYCLORAMA_TRANSPARENT_CONFLICT` warning when `studio_cyclorama: true` is combined with `transparent: true`.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added
