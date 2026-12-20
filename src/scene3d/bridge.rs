@@ -349,12 +349,6 @@ impl Scene3dBridge {
             bvh_rebuilds: 0,
             env_rebuilds: 0,
         };
-        if opts.studio_cyclorama {
-            bridge.add_studio_cyclorama();
-        }
-        if opts.add_studio_lights && bridge.scene.lights.is_empty() {
-            bridge.add_default_studio_lights();
-        }
         bridge.set_camera(
             opts.camera_az,
             opts.camera_el,
@@ -364,6 +358,12 @@ impl Scene3dBridge {
             opts.camera_target,
             opts.frame_scene,
         );
+        if opts.add_studio_lights && bridge.scene.lights.is_empty() {
+            bridge.add_default_studio_lights();
+        }
+        if opts.studio_cyclorama {
+            bridge.add_studio_cyclorama();
+        }
         Ok(bridge)
     }
 
@@ -374,7 +374,20 @@ impl Scene3dBridge {
         if !b.is_valid() {
             return;
         }
-        let size = (b.extent().len() * 6.0).max(8.0);
+        let extent_len = b.extent().len().max(0.01);
+        let base_size = (extent_len * 6.0).max(8.0);
+        let c = b.center();
+        // Keep the camera comfortably inside the cyclorama even for narrow
+        // portrait aspect ratios / telephoto FOVs where auto camera distance
+        // exceeds the hero-relative default radius. Otherwise the camera sits
+        // outside the inward-facing wall and renders a black occluded frame.
+        let cam = self.scene.camera.pos;
+        let radial_dist = ((cam.x - c.x).powi(2) + (cam.y - c.y).powi(2)).sqrt();
+        let cam_height = (cam.z - b.min.z).max(0.0);
+        let margin = (extent_len * 0.5).max(0.5);
+        let size_for_radius = (radial_dist + margin) * 2.0;
+        let size_for_wall = (cam_height + margin) / 0.42;
+        let size = base_size.max(size_for_radius).max(size_for_wall);
         let mesh = jolteon_cpu::fixtures::make_studio_cyclorama("studio_cyclorama", size);
         let mesh_idx = self.scene.add_mesh(mesh);
         let mat_idx = self.scene.add_material(jolteon_ir::Material::from_pbr(
@@ -387,7 +400,6 @@ impl Scene3dBridge {
                 ..Default::default()
             },
         ));
-        let c = b.center();
         let mut obj = jolteon_ir::SceneObject::new(0, "studio_cyclorama", mesh_idx);
         obj.set_transform(jolteon_ir::Mat4::from_translation(Vec3::new(
             c.x, c.y, b.min.z,
@@ -1084,6 +1096,56 @@ mod tests {
         assert!(emissive_mat.pbr.emission_luminance > 1.0);
         assert!(emissive_mat.pbr.emission_color[0] > emissive_mat.pbr.emission_color[2]);
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn studio_cyclorama_portrait_fov42_orbit_does_not_occlude_subject() {
+        let opts = Scene3dOptions {
+            width: 180,
+            height: 320,
+            transparent: true,
+            engine: RenderEngineKind::Fast,
+            spp: 2,
+            strict: false,
+            studio_cyclorama: true,
+            studio_preset: "dark_studio".into(),
+            camera_fov: 42.0,
+            camera_fill: 0.72,
+            ..Default::default()
+        };
+        let mut bridge = Scene3dBridge::load(&cube_path(), opts).unwrap();
+
+        let cyc_idx = bridge
+            .scene
+            .find_object("studio_cyclorama")
+            .expect("cyclorama object");
+        let cyc_bounds = bridge.scene.object_bounds(cyc_idx);
+        let cyc_center = cyc_bounds.center();
+        let cam = bridge.scene.camera.pos;
+        let radial = ((cam.x - cyc_center.x).powi(2) + (cam.y - cyc_center.y).powi(2)).sqrt();
+        let radius = (cyc_bounds.max.x - cyc_bounds.min.x) * 0.5;
+        assert!(
+            radial < radius,
+            "camera must be inside cyclorama: radial={radial}, radius={radius}"
+        );
+        assert!(
+            cam.z < cyc_bounds.max.z,
+            "camera must be below cyclorama wall top"
+        );
+
+        for az in [32.0, 77.0, 122.0] {
+            bridge.set_camera(az, 22.0, 0.72, 42.0, None, None, true);
+            let frame = bridge.render_at(0.0).unwrap();
+            let bright_pixels = frame
+                .rgba8
+                .chunks_exact(4)
+                .filter(|p| p[0].max(p[1]).max(p[2]) > 50)
+                .count();
+            assert!(
+                bright_pixels > 100,
+                "studio_cyclorama must not black out the subject at az={az}; bright_pixels={bright_pixels}"
+            );
+        }
     }
 
     #[test]

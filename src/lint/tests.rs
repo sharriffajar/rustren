@@ -357,6 +357,63 @@ fn test_svg_missing_viewbox_warning_and_clean() {
 }
 
 #[test]
+fn test_cyclorama_transparent_conflict_warning_and_clean() {
+    let conflicting = parse_scene(
+        r##"{
+        "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0 },
+        "layers": [{
+            "type": "scene3d", "name": "model", "width": 320, "height": 240,
+            "src": "model.glb", "studio_cyclorama": true, "transparent": true
+        }]
+    }"##,
+    );
+    let warnings = collect_lint_warnings_structured(&conflicting);
+    let warning = warnings
+        .iter()
+        .find(|w| w.code == "CYCLORAMA_TRANSPARENT_CONFLICT")
+        .expect("expected CYCLORAMA_TRANSPARENT_CONFLICT warning");
+    assert!(warning.message.contains("studio_cyclorama"));
+    assert!(warning.message.contains("transparent: true"));
+    assert!(
+        warning
+            .fix
+            .as_deref()
+            .unwrap_or_default()
+            .contains("transparent: false")
+    );
+
+    let opaque = parse_scene(
+        r##"{
+        "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0 },
+        "layers": [{
+            "type": "scene3d", "name": "model", "width": 320, "height": 240,
+            "src": "model.glb", "studio_cyclorama": true, "transparent": false
+        }]
+    }"##,
+    );
+    assert!(
+        !collect_lint_warnings_structured(&opaque)
+            .iter()
+            .any(|w| w.code == "CYCLORAMA_TRANSPARENT_CONFLICT")
+    );
+
+    let transparent_only = parse_scene(
+        r##"{
+        "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0 },
+        "layers": [{
+            "type": "scene3d", "name": "model", "width": 320, "height": 240,
+            "src": "model.glb", "studio_cyclorama": false, "transparent": true
+        }]
+    }"##,
+    );
+    assert!(
+        !collect_lint_warnings_structured(&transparent_only)
+            .iter()
+            .any(|w| w.code == "CYCLORAMA_TRANSPARENT_CONFLICT")
+    );
+}
+
+#[test]
 fn test_radial_gradient_cx_cy_r_fx_fy_passes_unknown_field_validation() {
     let raw = r##"{
         "canvas": { "width": 1280, "height": 720, "fps": 30, "duration_secs": 2.0 },

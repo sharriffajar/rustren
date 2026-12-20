@@ -253,6 +253,9 @@ fn fix_for(code: &str) -> Option<String> {
         "WEB_ODD_DIMENSIONS" => {
             "set web layer width/height to even pixel dimensions (cef-rs-renderer requires even dimensions for yuv420p); rustren rounds up and crops edge pixels as a safe fallback"
         }
+        "CYCLORAMA_TRANSPARENT_CONFLICT" => {
+            "set transparent: false to acknowledge the opaque studio cyclorama backdrop, or disable studio_cyclorama to keep alpha compositing"
+        }
         _ => return None,
     };
     Some(s.to_string())
@@ -378,6 +381,22 @@ fn lint_layers(
                         "missing_max_width",
                         &path,
                         format!("{path} text inside container missing max_width"),
+                    );
+                }
+            }
+            LayerKind::Scene3d {
+                studio_cyclorama,
+                transparent,
+                ..
+            } => {
+                if *studio_cyclorama && *transparent {
+                    push_group(
+                        groups,
+                        "CYCLORAMA_TRANSPARENT_CONFLICT",
+                        &path,
+                        format!(
+                            "{path} combines studio_cyclorama: true with transparent: true; the solid cyclorama backdrop fills the frame with opaque alpha, overriding transparent compositing"
+                        ),
                     );
                 }
             }

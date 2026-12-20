@@ -4,6 +4,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
@@ -140,9 +141,137 @@ fn write_cache(cache: &UpdateCache) {
     }
 }
 
+fn is_android_linker_path(path: &Path) -> bool {
+    if path.starts_with("/apex") {
+        return true;
+    }
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().starts_with("linker"))
+}
+
+fn canonicalize_best(path: PathBuf) -> PathBuf {
+    fs::canonicalize(&path).unwrap_or(path)
+}
+
+fn resolve_argv0_executable(argv0: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<PathBuf> {
+    let argv0 = argv0?;
+    let argv0_text = argv0.to_string_lossy();
+    if argv0_text.is_empty() {
+        return None;
+    }
+    let path = Path::new(argv0);
+    let has_separator = argv0_text.contains(std::path::MAIN_SEPARATOR)
+        || (cfg!(windows) && (argv0_text.contains('/') || argv0_text.contains('\\')));
+    if path.is_absolute() || has_separator {
+        let candidate = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir().ok()?.join(path)
+        };
+        return candidate.is_file().then(|| canonicalize_best(candidate));
+    }
+    let path_env = path_env?;
+    for dir in std::env::split_paths(path_env) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = dir.join(argv0);
+        if candidate.is_file() {
+            return Some(canonicalize_best(candidate));
+        }
+    }
+    None
+}
+
+/// Resolve the executable being updated. On Android, invoking a binary via the
+/// dynamic linker can make `current_exe()` return `/apex/.../linker64` (or
+/// `/system/bin/linker64`); detect that and fall back to `argv[0]`.
+pub(crate) fn resolve_self_exe_inner(
+    current_exe: Option<&Path>,
+    argv0: Option<&OsStr>,
+    path_env: Option<&OsStr>,
+) -> Result<PathBuf> {
+    if let Some(exe) = current_exe
+        && !is_android_linker_path(exe)
+    {
+        return Ok(canonicalize_best(exe.to_path_buf()));
+    }
+    if let Some(resolved) = resolve_argv0_executable(argv0, path_env) {
+        return Ok(resolved);
+    }
+    let current_desc = current_exe
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "<unavailable>".to_string());
+    let argv_desc = argv0
+        .map(|a| a.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "<unavailable>".to_string());
+    Err(anyhow!(
+        "Cannot locate the rustren executable: current_exe={current_desc}, argv[0]={argv_desc}. Invoke rustren via a valid path or ensure it is on PATH."
+    ))
+}
+
+pub(crate) fn resolve_self_exe() -> Result<PathBuf> {
+    let current = std::env::current_exe().ok();
+    let argv0 = std::env::args_os().next();
+    let path_env = std::env::var_os("PATH");
+    resolve_self_exe_inner(current.as_deref(), argv0.as_deref(), path_env.as_deref())
+}
+
+/// Verify the resolved install location is writable before downloading assets.
+pub(crate) fn ensure_target_writable(target_exe: &Path) -> Result<()> {
+    if let Ok(meta) = fs::metadata(target_exe)
+        && meta.permissions().readonly()
+    {
+        bail!(
+            "Cannot update rustren: target executable is read-only: {}. Move rustren to a writable location (e.g. $HOME/.local/bin) or rerun with sudo.",
+            target_exe.display()
+        );
+    }
+    let parent = target_exe.parent().ok_or_else(|| {
+        anyhow!(
+            "Cannot update rustren: resolved target has no parent directory: {}",
+            target_exe.display()
+        )
+    })?;
+    fs::create_dir_all(parent).map_err(|error| {
+        anyhow!(
+            "Cannot update rustren: install directory {} is not writable ({}). Resolved target: {}. Move rustren to a writable path (e.g. $HOME/.local/bin) or rerun with sudo.",
+            parent.display(),
+            error,
+            target_exe.display()
+        )
+    })?;
+    let probe = parent.join(format!(
+        ".rustren-write-test-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(file) => {
+            drop(file);
+            let _ = fs::remove_file(&probe);
+            Ok(())
+        }
+        Err(error) => Err(anyhow!(
+            "Cannot update rustren: install directory {} is not writable ({}). Resolved target: {}. Move rustren to a writable path (e.g. $HOME/.local/bin) or rerun with sudo.",
+            parent.display(),
+            error,
+            target_exe.display()
+        )),
+    }
+}
+
 /// Remove any leftover `rustren.exe.old` created by a previous Windows self-update.
 pub fn cleanup_old_self_binary() {
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = resolve_self_exe() {
         let mut old = exe.into_os_string();
         old.push(".old");
         let old_path = PathBuf::from(old);
@@ -597,9 +726,7 @@ pub fn check_update_status(live: bool) -> Result<UpdateReport> {
         runtime_updated: false,
         skills_updated: 0,
         release_url,
-        binary_path: std::env::current_exe()
-            .ok()
-            .map(|p| p.display().to_string()),
+        binary_path: resolve_self_exe().ok().map(|p| p.display().to_string()),
         share_dir: crate::assets::rustren_share_dir().map(|p| p.display().to_string()),
         upgrade_command: "rustren update",
     })
@@ -641,6 +768,8 @@ fn perform_update_with_paths(
             upgrade_command: "rustren update",
         });
     }
+
+    ensure_target_writable(target_exe)?;
 
     let bin_asset = rel
         .assets
@@ -762,7 +891,7 @@ pub fn run_update_command(
             "No prebuilt self-update binary is published for this OS/architecture. Upgrade with: cargo install rustren"
         ),
     };
-    let target_exe = std::env::current_exe().context("Cannot locate current rustren executable")?;
+    let target_exe = resolve_self_exe().context("Cannot locate current rustren executable")?;
     let share_dir = crate::assets::rustren_share_dir();
 
     let effective_force = force || version.is_some();
@@ -824,6 +953,85 @@ mod tests {
     use std::collections::HashMap;
     use std::io::Write;
     use std::net::TcpListener;
+
+    #[test]
+    fn resolve_self_exe_detects_android_linker_and_falls_back_to_argv0() {
+        let dir =
+            std::env::temp_dir().join(format!("rustren_self_exe_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("rustren");
+        fs::write(&bin, b"binary").unwrap();
+        let expected = fs::canonicalize(&bin).unwrap();
+
+        let apex = resolve_self_exe_inner(
+            Some(Path::new("/apex/com.android.runtime/bin/linker64")),
+            Some(OsStr::new("rustren")),
+            Some(dir.as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(apex, expected);
+
+        let system_linker = resolve_self_exe_inner(
+            Some(Path::new("/system/bin/linker64")),
+            Some(bin.as_os_str()),
+            Some(OsStr::new("")),
+        )
+        .unwrap();
+        assert_eq!(system_linker, expected);
+
+        let named_linker = dir.join("linker64");
+        fs::write(&named_linker, b"linker").unwrap();
+        let from_name = resolve_self_exe_inner(
+            Some(&named_linker),
+            Some(bin.as_os_str()),
+            Some(OsStr::new("")),
+        )
+        .unwrap();
+        assert_eq!(from_name, expected);
+
+        let normal = resolve_self_exe_inner(
+            Some(&bin),
+            Some(OsStr::new("some-other-argv0")),
+            Some(OsStr::new("")),
+        )
+        .unwrap();
+        assert_eq!(normal, expected);
+
+        let err = resolve_self_exe_inner(
+            Some(Path::new("/apex/com.android.runtime/bin/linker64")),
+            Some(OsStr::new("definitely-not-on-path-rustren")),
+            Some(dir.as_os_str()),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("linker64"));
+        assert!(
+            err.to_string()
+                .contains("Cannot locate the rustren executable")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_target_writable_checks_install_directory_and_names_target() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustren_update_writable_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("rustren");
+        ensure_target_writable(&target).unwrap();
+
+        let blocker = dir.join("not-a-directory");
+        fs::write(&blocker, b"file").unwrap();
+        let blocked_target = blocker.join("rustren");
+        let err = ensure_target_writable(&blocked_target).unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("not writable"));
+        assert!(message.contains(&blocked_target.display().to_string()));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_semver_variants() {
