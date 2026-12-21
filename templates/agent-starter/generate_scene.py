@@ -185,6 +185,11 @@ def run_check(target, scene_path, *, times=None, fix=False):
     return proc.returncode
 
 
+def contact_sheet_fps(duration_secs):
+    """FPS for a single 4x4 (16-tile) contact sheet that spans the full clip."""
+    return 16.0 / max(float(duration_secs), 0.5)
+
+
 def run_draft(target, scene_path):
     preview_dir = target / "preview"
     preview_dir.mkdir(parents=True, exist_ok=True)
@@ -204,6 +209,8 @@ def run_draft(target, scene_path):
         print("agent-starter: ffmpeg not found; skipped contact_sheet.png", file=sys.stderr)
         return 0
     sheet = preview_dir / "contact_sheet.png"
+    scene = json.loads(scene_path.read_text(encoding="utf-8"))
+    sheet_fps = contact_sheet_fps(scene["canvas"]["duration_secs"])
     sheet_proc = subprocess.run(
         [
             ffmpeg,
@@ -214,7 +221,7 @@ def run_draft(target, scene_path):
             "-i",
             str(draft_path),
             "-vf",
-            "fps=4,scale=240:-1,tile=4x4",
+            f"fps={sheet_fps:.6f},scale=240:-1,tile=4x4",
             "-frames:v",
             "1",
             str(sheet),

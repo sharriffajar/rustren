@@ -28,6 +28,15 @@ def load_sdk():
     return module
 
 
+def load_generator():
+    spec = importlib.util.spec_from_file_location("agent_starter_generator", GENERATOR)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 class LocalValidationTests(unittest.TestCase):
     def test_validate_local_detects_common_authoring_mistakes(self):
         sdk = load_sdk()
@@ -151,6 +160,13 @@ class RustrenCliTests(unittest.TestCase):
 
 
 class StarterGeneratorSmokeTests(unittest.TestCase):
+    def test_contact_sheet_fps_spans_full_duration(self):
+        mod = load_generator()
+        for duration in (6.0, 15.0):
+            fps = mod.contact_sheet_fps(duration)
+            self.assertAlmostEqual(fps, 16.0 / duration, places=9)
+            self.assertGreaterEqual(fps * duration, 16.0 - 1e-9)
+
     def test_generate_scene_check_saves_two_snapshots_and_prints_json(self):
         binary = os.environ.get("RUSTREN_BIN") or str(ROOT / "target" / "debug" / "rustren")
         if not Path(binary).is_file():
