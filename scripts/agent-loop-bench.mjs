@@ -26,8 +26,11 @@ export const KINDS = Object.freeze(['brief', 'detailed']);
 export const OPT_IN_SCENARIOS = Object.freeze(['unified']);
 export const UNIFIED_DEFAULT_BUDGET_MS = 5000;
 const ALL_SCENARIOS = Object.freeze([...KINDS, ...OPT_IN_SCENARIOS]);
-// Local debug baseline is ~50ms (brief) and ~120ms (detailed); these leave
-// ~25-40x headroom for cold starts and loaded CI runners.
+// Warm local debug baseline is ~50ms (brief) and ~120ms (detailed). Defaults
+// leave ~25-40x headroom for loaded CI runners. A true cold start (empty page
+// cache) can exceed the brief budget on the first process spawn; runBenchmark
+// issues one untimed warm-up spawn before measured runs when using the real
+// process runner.
 export const DEFAULT_BUDGETS = Object.freeze({ brief: 2000, detailed: 5000 });
 export const REPORT_SCHEMA_VERSION = '1.0';
 export const PHASE_SCHEMA_VERSION = '1.0';
@@ -633,9 +636,28 @@ export async function runBenchmark(options = {}) {
   const runsPerScenario = normalizeRuns(options.runs);
   const budgets = normalizeBudgets(options.budgets);
   const binary = options.binary ?? findRustrenBinary();
-  const runner = options.runner ?? createProcessRunner();
+  const injectedRunner = options.runner ?? null;
+  const runner = injectedRunner ?? createProcessRunner();
   const clock = options.clock ?? (() => performance.now());
   const env = buildChildEnv(options.env ?? process.env);
+
+  // One untimed warm-up spawn so the first measured run is not penalized by a
+  // cold page cache. Skipped when a fake/injected runner is supplied (tests).
+  if (injectedRunner === null && typeof runner === 'function') {
+    try {
+      await runner({
+        command: binary,
+        args: ['--version'],
+        cwd: SCRIPT_REPO_ROOT,
+        env,
+        timeoutMs: 30000,
+        kind: 'warmup',
+        step: 'warmup',
+      });
+    } catch {
+      // Warm-up is best-effort; measured runs still enforce budgets.
+    }
+  }
 
   const effectiveBudgets = { ...budgets };
   for (const kind of scenarios) {
