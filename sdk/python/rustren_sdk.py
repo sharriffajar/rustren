@@ -8,6 +8,7 @@ Zero external dependencies (Python 3.9+ stdlib only).
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -251,7 +252,94 @@ class SceneBuilder:
     def build(self) -> Dict[str, Any]:
         return self._scene
 
-    def write(self, path: str | Path) -> Path:
+    def validate_local(self) -> List[str]:
+        """Fast stdlib-only structural checks before invoking the Rust CLI.
+
+        Catches the common AI-authoring mistakes that do not need a subprocess:
+        layer `id` instead of `name`, missing layer `type`, text layers missing
+        `content`/`font_family`, flex children using explicit x/y without
+        `position: "absolute"`, and audio `trim_end_sec` past the canvas end.
+        """
+        issues: List[str] = []
+        scene = self._scene
+        canvas = scene.get("canvas") if isinstance(scene.get("canvas"), dict) else {}
+        duration_raw = canvas.get("duration_secs")
+        duration: Optional[float]
+        try:
+            duration = float(duration_raw) if duration_raw is not None else None
+        except (TypeError, ValueError):
+            duration = None
+        fonts = scene.get("fonts")
+        has_fonts = isinstance(fonts, list) and len(fonts) > 0
+
+        def check_layer(layer: Any, path: str) -> None:
+            if not isinstance(layer, dict):
+                issues.append(f"{path}: layer must be an object")
+                return
+            if "id" in layer and "name" not in layer:
+                issues.append(
+                    f"{path}: uses 'id' without 'name' (layer property is 'name')"
+                )
+            layer_type = layer.get("type")
+            if "type" not in layer or layer_type is None or layer_type == "":
+                issues.append(f"{path}: missing required 'type'")
+            if layer_type == "text":
+                if "content" not in layer or layer.get("content") is None:
+                    issues.append(f"{path}: text layer missing 'content'")
+                if has_fonts and (
+                    "font_family" not in layer or layer.get("font_family") is None
+                ):
+                    issues.append(
+                        f"{path}: text layer missing 'font_family' while root 'fonts' is non-empty"
+                    )
+            children = layer.get("children")
+            if isinstance(children, list):
+                layout = layer.get("layout")
+                direction = layout.get("direction") if isinstance(layout, dict) else None
+                for child_idx, child in enumerate(children):
+                    child_path = f"{path}.children[{child_idx}]"
+                    if (
+                        direction in ("row", "column")
+                        and isinstance(child, dict)
+                        and ("x" in child or "y" in child)
+                        and child.get("position") != "absolute"
+                    ):
+                        issues.append(
+                            f"{child_path}: uses explicit x/y inside flex container "
+                            "(layout.direction row/column) without position='absolute'"
+                        )
+                    check_layer(child, child_path)
+
+        layers = scene.get("layers")
+        if isinstance(layers, list):
+            for layer_idx, layer in enumerate(layers):
+                check_layer(layer, f"layers[{layer_idx}]")
+
+        audio = scene.get("audio")
+        if isinstance(audio, list) and duration is not None:
+            for idx, track in enumerate(audio):
+                if not isinstance(track, dict):
+                    continue
+                trim_end = track.get("trim_end_sec")
+                if (
+                    isinstance(trim_end, (int, float))
+                    and not isinstance(trim_end, bool)
+                    and trim_end > duration
+                ):
+                    issues.append(
+                        f"audio[{idx}]: trim_end_sec ({trim_end}) exceeds "
+                        f"canvas.duration_secs ({duration})"
+                    )
+        return issues
+
+    def write(self, path: str | Path, check_local: bool = False) -> Path:
+        if check_local:
+            issues = self.validate_local()
+            if issues:
+                raise ValueError(
+                    "SceneBuilder local validation failed:\n"
+                    + "\n".join(f"- {issue}" for issue in issues)
+                )
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(self._scene, indent=2) + "\n", encoding="utf-8")
@@ -371,8 +459,8 @@ def lower_third(
 class RustrenCLI:
     """Unified Python wrapper for `rustren` CLI subcommands."""
 
-    def __init__(self, binary: str = "rustren") -> None:
-        self.binary = binary
+    def __init__(self, binary: Optional[str] = None) -> None:
+        self.binary = binary if binary is not None else os.environ.get("RUSTREN_BIN", "rustren")
 
     def _run(self, args: List[str]) -> Dict[str, Any]:
         proc = subprocess.run(
@@ -387,6 +475,25 @@ class RustrenCLI:
             payload = {"stdout": proc.stdout, "stderr": proc.stderr}
         if proc.returncode != 0:
             raise RuntimeError(f"rustren failed (exit {proc.returncode}): {proc.stderr or proc.stdout}")
+        return payload
+
+    def _run_json_status(self, args: List[str]) -> Dict[str, Any]:
+        """Run a JSON-emitting command and return its payload even on non-zero exit."""
+        proc = subprocess.run(
+            [self.binary, *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        try:
+            parsed = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        except json.JSONDecodeError:
+            parsed = {"stdout": proc.stdout, "stderr": proc.stderr}
+        if isinstance(parsed, dict):
+            payload = dict(parsed)
+        else:
+            payload = {"result": parsed}
+        payload["exit_code"] = proc.returncode
         return payload
 
     def validate(self, scene_path: str | Path, *, strict_determinism: bool = False) -> Dict[str, Any]:
@@ -459,3 +566,64 @@ class RustrenCLI:
         if composition is not None:
             args += ["--composition", composition]
         return self._run(args)
+
+    def gate(
+        self,
+        scene_path: str | Path,
+        *,
+        allow_warnings: bool = True,
+        strict_determinism: bool = False,
+        frames: int = 3,
+        timestamps: Optional[Sequence[float]] = None,
+        save_snapshots: Optional[str | Path] = None,
+        fix: bool = False,
+    ) -> Dict[str, Any]:
+        args = ["gate", str(scene_path), "--error-format", "json"]
+        if allow_warnings:
+            args.append("--allow-warnings")
+        if strict_determinism:
+            args.append("--strict-determinism")
+        args += ["--frames", str(frames)]
+        if timestamps is not None:
+            if isinstance(timestamps, str):
+                t_arg = timestamps
+            else:
+                t_arg = ",".join(str(t) for t in timestamps)
+            args += ["--t", t_arg]
+        if save_snapshots is not None:
+            args += ["--save-snapshots", str(save_snapshots)]
+        if fix:
+            args.append("--fix")
+        return self._run_json_status(args)
+
+    def layout(
+        self,
+        scene_path: str | Path,
+        *,
+        timestamps: Optional[Sequence[float]] = None,
+        t: Optional[Sequence[float]] = None,
+        samples: Optional[int] = None,
+        diagnose: bool = False,
+        issues_only: bool = False,
+        composition: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        args = ["layout", str(scene_path), "--error-format", "json"]
+        times = timestamps if timestamps is not None else t
+        if times is not None:
+            t_arg = times if isinstance(times, str) else ",".join(str(v) for v in times)
+            args += ["--t", t_arg]
+        if samples is not None:
+            args += ["--samples", str(samples)]
+        if diagnose or issues_only:
+            args.append("--diagnose")
+        if issues_only:
+            args.append("--issues-only")
+        if composition is not None:
+            args += ["--composition", composition]
+        return self._run_json_status(args)
+
+    def qa(self, video_path: str | Path, *, json: bool = True) -> Dict[str, Any]:
+        args = ["qa", str(video_path)]
+        if json:
+            args.append("--json")
+        return self._run_json_status(args)

@@ -14,15 +14,19 @@ python3 out/<project>/generate_scene.py
 
 The template copies itself + bundled Allo fonts (`assets/fonts/`) into `out/<project>/` and writes `scene.json`. Never hand-edit generated JSON; edit the project's `generate_scene.py` and rerun it.
 
-## 2. Fast loop (text checks before pictures)
+## 2. Fast loop (one-command gate + snapshots)
 
 ```bash
-rustren validate out/<project>/scene.json --strict --error-format json
-rustren layout out/<project>/scene.json --samples 5 --diagnose --issues-only
+# Recommended: 1 command = gate + explicit timestamps + saved PNGs + JSON payload
+python3 out/<project>/generate_scene.py --check --t 0.2,1.0
+# Or on any existing scene:
+rustren gate out/<project>/scene.json --allow-warnings --t 0.2,1.0 \
+  --save-snapshots out/<project>/preview --error-format json
 ```
 
-- Fix `valid: false`, errors, and non-backdrop layout issues before rendering images.
-- Inspect at most **2–3 full-res snapshots** at dense-text/transition moments (`rustren snapshot ... -t <sec> -o ...`).
+- `gate` returns JSON with `stages`, `fixes`, full `warnings`, `scene3d`, `layout_issues`, and sorted `snapshots` paths; fix `ok: false`/errors/non-backdrop layout issues before pictures.
+- `generate_scene.py --check --fix` (or `gate --fix`) opts into safe in-place fixes (for example layer `id` -> `name`) before validating.
+- Inspect the saved snapshots at the explicit dense-text/transition timestamps; use `--t` collision-safe names or a single `.png` path for one frame.
 - Max **3 visual/rework loops**; if the same fix fails twice, stop and report the blocker.
 
 ## 3. Motion draft + full-duration QA

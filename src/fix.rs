@@ -174,7 +174,46 @@ fn anchor_from_position(v: &str) -> Option<&'static str> {
 pub fn fix_json_value(root: &mut Value) -> Vec<AppliedFix> {
     let mut applied = Vec::new();
     walk(root, "root", &mut applied);
+    fix_layer_ids(root, "root", &mut applied);
     applied
+}
+
+/// Rename `id` -> `name` only on layer objects and their recursive `children`,
+/// leaving `audio[].id` (which is a valid schema field) untouched.
+fn fix_layer_ids(root: &mut Value, root_path: &str, applied: &mut Vec<AppliedFix>) {
+    let Value::Object(map) = root else {
+        return;
+    };
+    let Some(Value::Array(layers)) = map.get_mut("layers") else {
+        return;
+    };
+    for (idx, layer) in layers.iter_mut().enumerate() {
+        fix_layer_id_node(layer, &format!("{root_path}.layers[{idx}]"), applied);
+    }
+}
+
+fn fix_layer_id_node(node: &mut Value, path: &str, applied: &mut Vec<AppliedFix>) {
+    let Value::Object(map) = node else {
+        return;
+    };
+    if !map.contains_key("name")
+        && let Some(id) = map.remove("id")
+    {
+        let before = id.to_string();
+        let after = format!("name: {before}");
+        map.insert("name".to_string(), id);
+        applied.push(AppliedFix {
+            path: path.into(),
+            field: "id".into(),
+            before,
+            after,
+        });
+    }
+    if let Some(Value::Array(children)) = map.get_mut("children") {
+        for (idx, child) in children.iter_mut().enumerate() {
+            fix_layer_id_node(child, &format!("{path}.children[{idx}]"), applied);
+        }
+    }
 }
 
 fn walk(node: &mut Value, path: &str, applied: &mut Vec<AppliedFix>) {
@@ -308,5 +347,41 @@ mod tests {
         let v: Value = serde_json::from_str(&fixed).unwrap();
         assert_eq!(v["layers"][0]["color"], "#FFFFFF");
         assert_eq!(v["layers"][0]["position"], "absolute");
+    }
+
+    #[test]
+    fn renames_layer_and_child_id_to_name_but_preserves_audio_id() {
+        let raw = r##"{
+          "audio":[{"id":"voice","src":"voice.mp3"}],
+          "layers":[
+            {"id":"root","type":"rect","width":10,"height":10,"color":"#FFFFFF"},
+            {"id":"panel","type":"container","children":[
+              {"id":"child","type":"text","content":"hi"},
+              {"name":"already_named","id":"kept_unknown","type":"rect"}
+            ]}
+          ]
+        }"##;
+        let (fixed, applied) = fix_json_str(raw).unwrap();
+        let v: Value = serde_json::from_str(&fixed).unwrap();
+        assert_eq!(v["audio"][0]["id"], "voice");
+        assert!(v["audio"][0].get("name").is_none());
+        assert_eq!(v["layers"][0]["name"], "root");
+        assert!(v["layers"][0].get("id").is_none());
+        assert_eq!(v["layers"][1]["name"], "panel");
+        assert_eq!(v["layers"][1]["children"][0]["name"], "child");
+        assert!(v["layers"][1]["children"][0].get("id").is_none());
+        // An existing `name` wins; the stray `id` is left for unknown-field validation.
+        assert_eq!(v["layers"][1]["children"][1]["name"], "already_named");
+        assert_eq!(v["layers"][1]["children"][1]["id"], "kept_unknown");
+        let paths: Vec<&str> = applied.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "root.layers[0]",
+                "root.layers[1]",
+                "root.layers[1].children[0]"
+            ]
+        );
+        assert!(applied.iter().all(|f| f.field == "id"));
     }
 }

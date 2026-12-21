@@ -712,3 +712,195 @@ fn layout_diagnose_excludes_vector2d_and_scene3d_backdrops() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn unique_gate_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "rustren_gate_test_{}_{}_{}",
+        label,
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn write_gate_scene(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, body).unwrap();
+    path
+}
+
+const GATE_SCENE: &str = r##"{
+  "schema_version": "1.2",
+  "canvas": { "width": 64, "height": 64, "fps": 30, "duration_secs": 1.0, "background": "#0B1220" },
+  "fonts": [],
+  "audio": [],
+  "layers": [
+    { "type": "rect", "name": "card", "x": 8, "y": 8, "width": 24, "height": 24, "color": "#22D3EE" }
+  ]
+}"##;
+
+#[test]
+fn gate_json_payload_and_snapshot_modes() {
+    let dir = unique_gate_dir("payload");
+    let scene = write_gate_scene(&dir, "scene.json", GATE_SCENE);
+
+    // Single timestamp + .PNG extension (case-insensitive) writes directly to the file.
+    let single = dir.join("nested").join("one.PNG");
+    let out = run(&[
+        "gate",
+        scene.to_str().unwrap(),
+        "--allow-warnings",
+        "--t",
+        "0.25",
+        "--save-snapshots",
+        single.to_str().unwrap(),
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&out), 0, "{} {}", stdout(&out), stderr(&out));
+    let payload: serde_json::Value =
+        serde_json::from_str(&stdout(&out)).expect("gate stdout must be JSON");
+    for key in [
+        "ok",
+        "verdict",
+        "elapsed_secs",
+        "stages",
+        "fixes",
+        "warnings",
+        "scene3d",
+        "layout_issues",
+        "snapshots",
+    ] {
+        assert!(payload.get(key).is_some(), "missing gate JSON key {key}: {payload}");
+    }
+    assert!(payload["fixes"].is_array());
+    assert!(payload["warnings"].is_array());
+    assert!(payload["scene3d"].is_array());
+    assert!(payload["layout_issues"].is_array());
+    assert_eq!(
+        payload["snapshots"],
+        serde_json::json!([single.to_string_lossy().to_string()])
+    );
+    assert!(single.is_file());
+    let bytes = std::fs::read(&single).unwrap();
+    assert!(bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+    // Directory mode: 0.251 and 0.254 both format to 0.25s but must not collide.
+    let snap_dir = dir.join("preview");
+    let out = run(&[
+        "gate",
+        scene.to_str().unwrap(),
+        "--allow-warnings",
+        "--t",
+        "0.251,0.254",
+        "--save-snapshots",
+        snap_dir.to_str().unwrap(),
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&out), 0, "{} {}", stdout(&out), stderr(&out));
+    let payload: serde_json::Value =
+        serde_json::from_str(&stdout(&out)).expect("gate stdout must be JSON");
+    let snapshots = payload["snapshots"].as_array().unwrap();
+    assert_eq!(snapshots.len(), 2, "{payload}");
+    assert_eq!(
+        snap_dir.join("frame_00_0.25s.png").to_string_lossy(),
+        snapshots[0].as_str().unwrap()
+    );
+    assert_eq!(
+        snap_dir.join("frame_01_0.25s.png").to_string_lossy(),
+        snapshots[1].as_str().unwrap()
+    );
+    for name in ["frame_00_0.25s.png", "frame_01_0.25s.png"] {
+        let bytes = std::fs::read(snap_dir.join(name)).unwrap();
+        assert!(bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn gate_rejects_out_of_range_timestamps() {
+    let dir = unique_gate_dir("times");
+    let scene = write_gate_scene(&dir, "scene.json", GATE_SCENE);
+    for bad in ["-1", "NaN", "1.5"] {
+        let out = run(&[
+            "gate",
+            scene.to_str().unwrap(),
+            "--allow-warnings",
+            "--error-format",
+            "json",
+            "--t",
+            bad,
+        ]);
+        assert_eq!(exit_code(&out), 2, "bad t={bad}: {} {}", stdout(&out), stderr(&out));
+        let payload: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+        assert_eq!(payload["error"]["code"], "invalid_scene", "bad t={bad}: {payload}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn gate_fix_rewrites_layer_ids_and_handles_invalid_json() {
+    let dir = unique_gate_dir("fix");
+    let scene = write_gate_scene(
+        &dir,
+        "scene.json",
+        r##"{
+          "schema_version": "1.2",
+          "canvas": { "width": 64, "height": 64, "fps": 30, "duration_secs": 1.0, "background": "#0B1220" },
+          "fonts": [], "audio": [],
+          "layers": [
+            { "id": "card", "type": "rect", "x": 8, "y": 8, "width": 24, "height": 24, "color": "#22D3EE" }
+          ]
+        }"##,
+    );
+    let out = run(&[
+        "gate",
+        scene.to_str().unwrap(),
+        "--fix",
+        "--allow-warnings",
+        "--t",
+        "0.25",
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&out), 0, "{} {}", stdout(&out), stderr(&out));
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(payload["fixes"].as_array().unwrap().len(), 1, "{payload}");
+    assert_eq!(payload["fixes"][0]["field"], "id");
+    let fixed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&scene).unwrap()).unwrap();
+    assert_eq!(fixed["layers"][0]["name"], "card");
+    assert!(fixed["layers"][0].get("id").is_none());
+
+    let broken = write_gate_scene(&dir, "broken.json", "{ not json");
+    let out = run(&[
+        "gate",
+        broken.to_str().unwrap(),
+        "--fix",
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&out), 2);
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(payload["error"]["code"], "invalid_scene");
+
+    let yaml = write_gate_scene(&dir, "scene.yaml", "not: json\n");
+    let out = run(&[
+        "gate",
+        yaml.to_str().unwrap(),
+        "--fix",
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&out), 2);
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(payload["error"]["code"], "unsupported_format");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

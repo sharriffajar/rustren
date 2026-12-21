@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -809,4 +809,83 @@ test('findRustrenBinary fails clearly for an invalid explicit binary', () => {
     () => findRustrenBinary({ explicit: missing }),
     /not found or not executable/i,
   );
+});
+
+test('opt-in unified scenario runs one gate subprocess with two valid PNG snapshots', async () => {
+  assert.deepEqual(KINDS, ['brief', 'detailed']);
+  assert.deepEqual(parseArgs(['--scenario', 'all']).scenarios, ['brief', 'detailed']);
+  assert.deepEqual(parseArgs(['--scenario', 'detailed,unified']).scenarios, ['detailed', 'unified']);
+  const harness = createFakeHarness({
+    durations: 25,
+    respond: (request) => {
+      if (request.args[0] !== 'gate') return undefined;
+      mkdirSync(join(request.cwd, 'preview'), { recursive: true });
+      writeFileSync(join(request.cwd, 'preview', 'frame_00_0.25s.png'), FAKE_PNG);
+      writeFileSync(join(request.cwd, 'preview', 'frame_01_0.75s.png'), FAKE_PNG);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          snapshots: ['preview/frame_00_0.25s.png', 'preview/frame_01_0.75s.png'],
+        }),
+        stderr: '',
+      };
+    },
+  });
+  const report = await runBenchmark({
+    binary: 'rustren',
+    scenarios: ['unified'],
+    runs: 1,
+    runner: harness.runner,
+    clock: harness.clock,
+  });
+  assert.equal(report.passed, true);
+  assert.equal(harness.calls.length, 1);
+  const run = report.runs[0];
+  assert.equal(run.run_id, 'unified-1');
+  assert.equal(run.kind, 'unified');
+  assert.equal(run.elapsed_ms, 25);
+  assert.equal(run.budget_ms, 5000);
+  assert.equal(report.budgets.unified, 5000);
+  assert.deepEqual(run.steps.map((step) => step.name), ['gate']);
+  assert.deepEqual(harness.calls[0].args, [
+    'gate',
+    'scene.json',
+    '--allow-warnings',
+    '--t',
+    '0.25,0.75',
+    '--save-snapshots',
+    'preview',
+    '--error-format',
+    'json',
+  ]);
+});
+
+test('unified scenario fails when a gate snapshot is not a valid PNG', async () => {
+  const harness = createFakeHarness({
+    durations: 25,
+    respond: (request) => {
+      if (request.args[0] !== 'gate') return undefined;
+      mkdirSync(join(request.cwd, 'preview'), { recursive: true });
+      writeFileSync(join(request.cwd, 'preview', 'frame_00_0.25s.png'), FAKE_PNG);
+      writeFileSync(join(request.cwd, 'preview', 'frame_01_0.75s.png'), 'not a png');
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          snapshots: ['preview/frame_00_0.25s.png', 'preview/frame_01_0.75s.png'],
+        }),
+        stderr: '',
+      };
+    },
+  });
+  const report = await runBenchmark({
+    binary: 'rustren',
+    scenarios: ['unified'],
+    runs: 1,
+    runner: harness.runner,
+    clock: harness.clock,
+  });
+  assert.equal(report.passed, false);
+  assert.match(report.runs[0].steps[0].error, /not a PNG/);
 });

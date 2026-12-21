@@ -333,6 +333,18 @@ pub(crate) enum Commands {
         /// Name of composition profile to apply (e.g. "portrait", "square", "4k")
         #[arg(long)]
         composition: Option<String>,
+        /// Explicit probe timestamps in seconds (overrides --frames and auto-spread)
+        #[arg(short, long, value_delimiter = ',', allow_hyphen_values = true)]
+        t: Option<Vec<f32>>,
+        /// Save rendered gate frame buffers as PNG(s) without reloading assets or re-rendering
+        #[arg(long)]
+        save_snapshots: Option<PathBuf>,
+        /// Apply safe auto-fixes in-place before validation (JSON scenes only)
+        #[arg(long, default_value_t = false)]
+        fix: bool,
+        /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
+        max_video_cache_mb: Option<u64>,
         /// Emit a machine-readable JSON report
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
@@ -440,5 +452,62 @@ mod tests {
         .unwrap();
         assert_eq!(gpu.backend_3d, Backend3dArg::Gpu);
         assert_eq!(Scene3dBackend::from(gpu.backend_3d), Scene3dBackend::Gpu);
+    }
+
+    #[test]
+    fn parses_gate_unified_options() {
+        let cli = Cli::try_parse_from([
+            "rustren",
+            "gate",
+            "scene.json",
+            "--t",
+            "0.25,0.75",
+            "--save-snapshots",
+            "preview-out",
+            "--fix",
+            "--max-video-cache-mb",
+            "64",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Gate {
+                t,
+                save_snapshots,
+                fix,
+                max_video_cache_mb,
+                ..
+            } => {
+                assert_eq!(t, Some(vec![0.25, 0.75]));
+                assert_eq!(save_snapshots, Some(PathBuf::from("preview-out")));
+                assert!(fix);
+                assert_eq!(max_video_cache_mb, Some(64));
+            }
+            _ => panic!("expected gate command"),
+        }
+
+        let negative_space = Cli::try_parse_from(["rustren", "gate", "scene.json", "--t", "-1"])
+            .unwrap();
+        match negative_space.command {
+            Commands::Gate { t, .. } => assert_eq!(t, Some(vec![-1.0])),
+            _ => panic!("expected gate command"),
+        }
+
+        let negative_equals =
+            Cli::try_parse_from(["rustren", "gate", "scene.json", "--t=-1"]).unwrap();
+        match negative_equals.command {
+            Commands::Gate { t, .. } => assert_eq!(t, Some(vec![-1.0])),
+            _ => panic!("expected gate command"),
+        }
+
+        assert!(
+            Cli::try_parse_from([
+                "rustren",
+                "gate",
+                "scene.json",
+                "--max-video-cache-mb",
+                "15",
+            ])
+            .is_err()
+        );
     }
 }

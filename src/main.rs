@@ -274,6 +274,10 @@ fn main() -> Result<()> {
             video,
             cache_dir,
             composition,
+            t,
+            save_snapshots,
+            fix,
+            max_video_cache_mb,
             error_format,
         } => {
             cli::gate::cmd_gate(
@@ -285,6 +289,10 @@ fn main() -> Result<()> {
                 cache_dir,
                 composition,
                 error_format,
+                t,
+                save_snapshots,
+                fix,
+                max_video_cache_mb,
             )?;
         }
         Commands::Diff {

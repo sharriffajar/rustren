@@ -6,10 +6,61 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::assets::AssetStore;
+use crate::cli::render::premul_to_rgba_image;
 use crate::cli::{
-    ErrorFormat, check_json_unknown_fields, compile_and_validate, fail, require_input,
+    ErrorFormat, check_json_unknown_fields, compile_and_validate, fail, gate_error_message,
+    is_json_input, require_input,
 };
+use crate::fix::AppliedFix;
+use crate::lint::LintWarning;
+use crate::renderer::LayoutDiagnostic;
+use crate::scene3d::validate::Scene3dAudit;
 use crate::{compilers, fix, lint, qa, renderer};
+
+/// Structured layout diagnostic paired with the timestamp that produced it.
+#[derive(Debug, Clone, Serialize)]
+pub struct GateLayoutIssue {
+    pub t: f32,
+    #[serde(flatten)]
+    pub diag: LayoutDiagnostic,
+}
+
+/// Shared scene3d strict-oracle validation for `validate` and `gate`: runs the
+/// audit and appends `scene3d_strict` warnings when a layer fails.
+pub(crate) fn collect_scene3d_audits(
+    scene: &crate::schema::Scene,
+    base_dir: Option<&Path>,
+    warnings: &mut Vec<LintWarning>,
+) -> Vec<Scene3dAudit> {
+    let audits = crate::scene3d::validate::validate_scene3d_layers(scene, base_dir);
+    for audit in &audits {
+        if !audit.strict_pass {
+            warnings.push(LintWarning::new(
+                "scene3d_strict",
+                audit.path.clone(),
+                format!(
+                    "3D scene '{}' strict oracle failed: {}",
+                    audit.src,
+                    if audit.failures.is_empty() {
+                        "unspecified".to_string()
+                    } else {
+                        audit.failures.join("; ")
+                    }
+                ),
+                Some("check framing/camera exposure or disable strict for draft renders".into()),
+            ));
+        }
+    }
+    audits
+}
+
+struct GateProbeResult {
+    t: f32,
+    issues: Vec<GateLayoutIssue>,
+    render: Result<bool, String>,
+    snapshot_path: Option<String>,
+    snapshot_error: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 struct GateStage {
@@ -120,25 +171,7 @@ pub(crate) fn cmd_validate(
     let (scene, format) = compile_and_validate(&input, composition.as_deref(), &error_format);
     let mut warnings =
         lint::collect_scene_warnings(&scene, strict_determinism, check_assets, input.parent());
-    let scene3d_audits = crate::scene3d::validate::validate_scene3d_layers(&scene, input.parent());
-    for audit in &scene3d_audits {
-        if !audit.strict_pass {
-            warnings.push(lint::LintWarning::new(
-                "scene3d_strict",
-                audit.path.clone(),
-                format!(
-                    "3D scene '{}' strict oracle failed: {}",
-                    audit.src,
-                    if audit.failures.is_empty() {
-                        "unspecified".to_string()
-                    } else {
-                        audit.failures.join("; ")
-                    }
-                ),
-                Some("check framing/camera exposure or disable strict for draft renders".into()),
-            ));
-        }
-    }
+    let scene3d_audits = collect_scene3d_audits(&scene, input.parent(), &mut warnings);
 
     match error_format {
         ErrorFormat::Json => {
@@ -200,11 +233,89 @@ pub(crate) fn cmd_gate(
     cache_dir: PathBuf,
     composition: Option<String>,
     error_format: ErrorFormat,
+    timestamps: Option<Vec<f32>>,
+    save_snapshots: Option<PathBuf>,
+    do_fix: bool,
+    max_video_cache_mb: Option<u64>,
 ) -> Result<()> {
+    if do_fix && !is_json_input(&input) {
+        fail(
+            &error_format,
+            "unsupported_format",
+            &format!("--fix supports only JSON scene files: {}", input.display()),
+            2,
+        );
+    }
     require_input(&input, &error_format);
-    check_json_unknown_fields(&input, &error_format);
+    let mut fixes: Vec<AppliedFix> = Vec::new();
+    if do_fix {
+        let raw = match fs::read_to_string(&input) {
+            Ok(raw) => raw,
+            Err(e) => fail(
+                &error_format,
+                "input_error",
+                &format!("Failed to read input: {}: {e}", input.display()),
+                1,
+            ),
+        };
+        let Some((fixed, applied)) = fix::fix_json_str(&raw) else {
+            fail(
+                &error_format,
+                "invalid_scene",
+                "cannot --fix: input is not valid JSON",
+                2,
+            );
+        };
+        if !applied.is_empty()
+            && let Err(e) = fs::write(&input, &fixed)
+        {
+            fail(
+                &error_format,
+                "input_error",
+                &format!("Failed to write fixed scene: {}: {e}", input.display()),
+                1,
+            );
+        }
+        if let Err(e) = lint::validate_no_unknown_fields(&fixed) {
+            fail(
+                &error_format,
+                "invalid_scene",
+                &gate_error_message(&input, &e),
+                2,
+            );
+        }
+        fixes = applied;
+    } else {
+        check_json_unknown_fields(&input, &error_format);
+    }
+
     let started = Instant::now();
     let (scene, _format) = compile_and_validate(&input, composition.as_deref(), &error_format);
+
+    let mut explicit_times = timestamps;
+    if let Some(times) = &explicit_times {
+        for &ts in times {
+            if !ts.is_finite() || ts < 0.0 || ts > scene.canvas.duration_secs {
+                fail(
+                    &error_format,
+                    "invalid_scene",
+                    &format!(
+                        "invalid --t timestamp {ts}: must be finite and within 0..={:.3} (canvas.duration_secs)",
+                        scene.canvas.duration_secs
+                    ),
+                    2,
+                );
+            }
+        }
+    }
+    let explicit_times: Option<Vec<f32>> = explicit_times.take().and_then(|mut times| {
+        if times.is_empty() {
+            None
+        } else {
+            times.sort_by(|a, b| a.total_cmp(b));
+            Some(times)
+        }
+    });
 
     let mut stages = vec![GateStage::new(
         "schema",
@@ -219,23 +330,25 @@ pub(crate) fn cmd_gate(
         ),
     )];
 
-    let warnings: Vec<String> =
-        lint::collect_scene_warnings(&scene, strict_determinism, true, input.parent())
-            .into_iter()
-            .map(|w| w.to_text())
-            .collect();
-    stages.push(if warnings.is_empty() {
+    let mut warnings =
+        lint::collect_scene_warnings(&scene, strict_determinism, true, input.parent());
+    let scene3d_audits = collect_scene3d_audits(&scene, input.parent(), &mut warnings);
+    let warning_texts: Vec<String> = warnings.iter().map(|w| w.to_text()).collect();
+    stages.push(if warning_texts.is_empty() {
         GateStage::new("lint", "PASS", "0 warnings")
     } else {
         GateStage::new(
             "lint",
             if allow_warnings { "WARN" } else { "FAIL" },
-            summarize_items(&warnings, "warning(s)"),
+            summarize_items(&warning_texts, "warning(s)"),
         )
     });
 
+    let max_video_cache_bytes =
+        max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
+
     // Overlap optional video QA (FFmpeg subprocesses) with asset loading + parallel frame probes.
-    let (probe_stages, video_stage) = std::thread::scope(|s| {
+    let (probe_stages, video_stage, layout_issues, snapshots) = std::thread::scope(|s| {
         let video_handle = video.as_deref().map(|video_path| {
             s.spawn(move || match qa::run_qa_silent(video_path) {
                 Ok(r) => GateStage::new(
@@ -259,57 +372,150 @@ pub(crate) fn cmd_gate(
         });
 
         let mut local_stages = Vec::new();
+        let mut all_layout_issues: Vec<GateLayoutIssue> = Vec::new();
+        let mut all_snapshots: Vec<String> = Vec::new();
         match AssetStore::load_for_scene_with_budget(
             &scene,
             Path::new(&cache_dir),
             input.parent(),
-            None,
+            max_video_cache_bytes,
         ) {
             Ok(assets) => {
-                let n = frames.max(1) as usize;
-                let fps = scene.canvas.fps.max(1) as f32;
-                let duration = scene.canvas.duration_secs.max(1.0 / fps);
-                let last_t = (duration - 1.0 / fps).max(0.0);
-                let probe_times: Vec<f32> = (0..n)
-                    .map(|i| (duration * (i as f32 + 0.5) / n as f32).min(last_t))
-                    .collect();
+                let probe_times: Vec<f32> = if let Some(times) = explicit_times {
+                    times
+                } else {
+                    let n = frames.max(1) as usize;
+                    let fps = scene.canvas.fps.max(1) as f32;
+                    let duration = scene.canvas.duration_secs.max(1.0 / fps);
+                    let last_t = (duration - 1.0 / fps).max(0.0);
+                    (0..n)
+                        .map(|i| (duration * (i as f32 + 0.5) / n as f32).min(last_t))
+                        .collect()
+                };
+                let n = probe_times.len();
 
-                let results: Vec<(f32, Vec<String>, Result<bool, String>)> = probe_times
+                let mut snapshot_setup_error: Option<String> = None;
+                let snapshot_targets: Option<Vec<PathBuf>> =
+                    save_snapshots.as_ref().map(|base| {
+                        let single_file = n == 1
+                            && base
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+                        if single_file {
+                            if let Some(parent) = base.parent()
+                                && !parent.as_os_str().is_empty()
+                                && let Err(e) = fs::create_dir_all(parent)
+                            {
+                                snapshot_setup_error =
+                                    Some(format!("create {}: {e}", parent.display()));
+                            }
+                            vec![base.clone()]
+                        } else {
+                            if let Err(e) = fs::create_dir_all(base) {
+                                snapshot_setup_error = Some(format!("create {}: {e}", base.display()));
+                            }
+                            probe_times
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, t)| base.join(format!("frame_{idx:02}_{t:.2}s.png")))
+                                .collect()
+                        }
+                    });
+
+                let results: Vec<GateProbeResult> = probe_times
                     .par_iter()
-                    .map(|&t| {
-                        let diags = renderer::diagnose_layout_at_time(&scene, &assets, t)
+                    .enumerate()
+                    .map(|(idx, &t)| {
+                        let issues = renderer::diagnose_layout_at_time(&scene, &assets, t)
                             .map(|list| {
                                 list.into_iter()
-                                    .map(|d| format!("t={t:.2}s: {}", d.message))
+                                    .map(|diag| GateLayoutIssue { t, diag })
                                     .collect::<Vec<_>>()
                             })
                             .unwrap_or_default();
+                        let mut snapshot_path = None;
+                        let mut snapshot_error = None;
                         let render_res = match renderer::render_frame_at_time(&scene, &assets, t) {
-                            Ok(rgba) => Ok(frame_luma_std(&rgba) < 1.0),
+                            Ok(rgba) => {
+                                let is_blank = frame_luma_std(&rgba) < 1.0;
+                                if let Some(targets) = &snapshot_targets
+                                    && snapshot_setup_error.is_none()
+                                {
+                                    let target = &targets[idx];
+                                    let saved = premul_to_rgba_image(
+                                        scene.canvas.width,
+                                        scene.canvas.height,
+                                        rgba,
+                                    )
+                                    .and_then(|img| {
+                                        img.save(target).with_context(|| {
+                                            format!("write {}", target.display())
+                                        })
+                                    });
+                                    match saved {
+                                        Ok(()) => {
+                                            snapshot_path =
+                                                Some(target.to_string_lossy().into_owned())
+                                        }
+                                        Err(e) => {
+                                            snapshot_error = Some(format!(
+                                                "t={t:.2}s snapshot {}: {e:#}",
+                                                target.display()
+                                            ))
+                                        }
+                                    }
+                                }
+                                Ok(is_blank)
+                            }
                             Err(e) => Err(format!("t={t:.2}s: {e:#}")),
                         };
-                        (t, diags, render_res)
+                        GateProbeResult {
+                            t,
+                            issues,
+                            render: render_res,
+                            snapshot_path,
+                            snapshot_error,
+                        }
                     })
                     .collect();
 
                 let (mut blank, mut layout_issues) = (Vec::new(), Vec::new());
+                let mut saved_pairs: Vec<(f32, String)> = Vec::new();
                 let (mut rendered, mut error) = (0usize, None);
-                for (t, diags, render_res) in results {
-                    layout_issues.extend(diags);
-                    match render_res {
+                let mut snapshot_errors: Vec<String> = Vec::new();
+                if let Some(e) = snapshot_setup_error {
+                    snapshot_errors.push(e);
+                }
+                for result in results {
+                    layout_issues.extend(result.issues);
+                    match result.render {
                         Ok(is_blank) => {
                             rendered += 1;
                             if is_blank {
-                                blank.push(t);
+                                blank.push(result.t);
+                            }
+                            if let Some(path) = result.snapshot_path {
+                                saved_pairs.push((result.t, path));
+                            }
+                            if let Some(e) = result.snapshot_error {
+                                snapshot_errors.push(e);
                             }
                         }
                         Err(e) => {
-                            error = Some(e);
-                            break;
+                            if error.is_none() {
+                                error = Some(e);
+                            }
                         }
                     }
                 }
-                let status = if error.is_some() || (rendered > 0 && blank.len() == rendered) {
+                saved_pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let snapshots: Vec<String> =
+                    saved_pairs.into_iter().map(|(_, path)| path).collect();
+                let frames_status = if error.is_some()
+                    || !snapshot_errors.is_empty()
+                    || (rendered > 0 && blank.len() == rendered)
+                {
                     "FAIL"
                 } else if !blank.is_empty() {
                     "WARN"
@@ -323,23 +529,39 @@ pub(crate) fn cmd_gate(
                     .join(", ");
                 local_stages.push(GateStage::new(
                     "frames",
-                    status,
+                    frames_status,
                     match error {
                         Some(e) => format!("render failed: {e}"),
                         None => {
-                            format!("{rendered}/{n} rendered (t={times}), {} blank", blank.len())
+                            let mut detail = format!(
+                                "{rendered}/{n} rendered (t={times}), {} blank",
+                                blank.len()
+                            );
+                            if !snapshot_errors.is_empty() {
+                                detail.push_str(&format!(
+                                    "; snapshot save failed: {}",
+                                    snapshot_errors.join("; ")
+                                ));
+                            }
+                            detail
                         }
                     },
                 ));
-                local_stages.push(if layout_issues.is_empty() {
+                let layout_texts: Vec<String> = layout_issues
+                    .iter()
+                    .map(|issue| format!("t={:.2}s: {}", issue.t, issue.diag.message))
+                    .collect();
+                local_stages.push(if layout_texts.is_empty() {
                     GateStage::new("layout", "PASS", "0 overlap/clipping issues")
                 } else {
                     GateStage::new(
                         "layout",
                         "WARN",
-                        summarize_items(&layout_issues, "overlap/clipping issue(s)"),
+                        summarize_items(&layout_texts, "overlap/clipping issue(s)"),
                     )
                 });
+                all_layout_issues = layout_issues;
+                all_snapshots = snapshots;
             }
             Err(e) => local_stages.push(GateStage::new("assets", "FAIL", format!("{e:#}"))),
         }
@@ -348,7 +570,7 @@ pub(crate) fn cmd_gate(
             h.join()
                 .unwrap_or_else(|_| GateStage::new("video", "FAIL", "video QA worker panicked"))
         });
-        (local_stages, v_stage)
+        (local_stages, v_stage, all_layout_issues, all_snapshots)
     });
 
     stages.extend(probe_stages);
@@ -377,6 +599,11 @@ pub(crate) fn cmd_gate(
                 "verdict": verdict,
                 "elapsed_secs": elapsed,
                 "stages": stages,
+                "fixes": fixes,
+                "warnings": warnings,
+                "scene3d": scene3d_audits,
+                "layout_issues": layout_issues,
+                "snapshots": snapshots,
             });
             println!("{}", serde_json::to_string_pretty(&payload).unwrap());
         }

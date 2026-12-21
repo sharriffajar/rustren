@@ -22,8 +22,8 @@ metadata:
 > Full enforceable protocol and measured budgets: [AGENTS.md](AGENTS.md) §9. Existing mandatory gates in §1 and §4 remain unchanged.
 
 - **Bootstrap:** read [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md) first; scaffold with `templates/agent-starter/generate_scene.py`; open deep docs only when blocked.
-- **Brief loop** (policy target ≤10 min, escalate at 20 min): `rustren validate scene.json --error-format json` + `rustren layout scene.json --samples 3 --diagnose --issues-only`; no render.
-- **Detailed loop** (first working draft ≤20 min, escalate at 60 min): validate + `layout --samples 5 --diagnose --issues-only` + 2–3 full-res snapshots; `--draft` for motion; full-duration contact sheet (0s to end) before claiming preview clean.
+- **Brief loop** (policy target ≤10 min, escalate at 20 min): one command — `rustren gate scene.json --allow-warnings --t 0.5,3 --save-snapshots preview --error-format json` (or `python3 out/<project>/generate_scene.py --check --t 0.5,3`); no full render.
+- **Detailed loop** (first working draft ≤20 min, escalate at 60 min): the same 1-process gate covers schema/lint/layout/blank probes + full-res snapshots; inspect saved PNGs (2–3 dense-text/transition frames), then `--draft` for motion + full-duration contact sheet (0s to end) before claiming preview clean. Use `--fix` only as an explicit opt-in.
 - **Final + verify:** after final render run `node scripts/verify-final.mjs out.mp4 --json-out verify.json` (combined `rustren qa --json` + `ffprobe`); skip final re-snapshots when the draft contact sheet was already inspected clean. Report **≤1 page / ≤10 bullets**, evidence-first, last.
 - **Phase timing:** `node scripts/agent-loop-bench.mjs --phase-log <path> --phase-start`, `--phase-mark <first_asset|snapshot|draft|final|qa>`, `--phase-end` (auto JSON timestamps; no mtime reconstruction).
 - **Order, limits, stops:** validate/check early → snapshots/`--draft` before prose → full-duration QA before claiming done; max **3 visual/rework loops** (automated metric-fix attempts capped at 1–2, §1.4); stop/escalate on repeated failure, budget overrun, or missing assets/permissions.
@@ -34,8 +34,9 @@ metadata:
 Never burn time on full renders, polish, or reading huge docs before checking a visual draft:
 
 1. **Phase 1 — Style & Layout (no MP4 render, no `grain`):**
-   - Start from a working example (`rustren examples --tag basics`) or write a clean scene directly.
-   - Run `rustren gate scene.json --allow-warnings` (fast smoke test) → render **individual full-res snapshots** at representative/dense-text/diagram times (`rustren snapshot scene.json --t 0.5,3,6 -o preview/frame.png`). Do **not** use a contact sheet (`--sheet`) as the agent's debugging target; sheets are only for presenting to the user.
+   - Start with `python3 templates/agent-starter/generate_scene.py out/<project> --check --t 0.2,1.0` (or write/edit a scene directly).
+   - Run the 1-process gate and save full-res PNGs in the same invocation:
+     `rustren gate scene.json --allow-warnings --t 0.5,3,6 --save-snapshots preview --error-format json` (or `generate_scene.py --check --t 0.5,3,6`; add `--fix` only as an explicit opt-in). It returns full `warnings`, `scene3d`, `layout_issues`, and `snapshots` paths without reloading assets or re-rendering. Do **not** use a contact sheet (`--sheet`) as the agent's debugging target; sheets are only for presenting to the user.
    - Inspect each individual full-res snapshot; for diagrams/charts/dense labels this is the only way to catch fine line/text overlaps that thumbnails hide.
    - **Text-only / non-vision agents:** when PNG inspection is unavailable, run `rustren validate scene.json --strict --error-format json` and `rustren layout scene.json --samples 5 --diagnose --issues-only`; resolve all reported errors/non-backdrop overlaps before Phase 2.
 2. **Phase 2 — Motion Draft (`--draft`):**
@@ -52,11 +53,13 @@ Never burn time on full renders, polish, or reading huge docs before checking a 
 ## 2. The Golden Loop
 
 ```bash
-# Phase 1: Style & Layout (no MP4, no grain)
-rustren gate scene.json --allow-warnings
-rustren snapshot scene.json --t 0.5,3,6 -o preview/frame.png   # inspect individual full-res PNGs
-# Geometry/overlap audit (text-only agents: one compact call, 5 sampled times):
-rustren layout scene.json --samples 5 --diagnose --issues-only
+# Phase 1: Style, layout & snapshots in ONE gate subprocess (no MP4, no grain)
+rustren gate scene.json --allow-warnings --t 0.5,3,6 \
+  --save-snapshots preview --error-format json
+# inspect the returned snapshots[] PNGs individually (full-res)
+# optional opt-in repair pass before validating:
+#   rustren gate scene.json --fix --allow-warnings --t 0.5,3,6 --save-snapshots preview --error-format json
+# text-only fallback: layout scene.json --samples 5 --diagnose --issues-only
 
 # Phase 2: Fast Motion Draft
 rustren render scene.json -o preview.mp4 --draft
@@ -71,7 +74,7 @@ rustren qa out.mp4 --json
 | Command | Purpose | Key flags |
 |---|---|---|
 | `validate <file>` | Schema + lint check (no render) | `--fix --in-place`, `--error-format json`, `--check-assets` |
-| `gate <file>` | Schema + lint + blank-frame smoke test | `--allow-warnings`, `--frames N`, `--video <mp4>` |
+| `gate <file>` | Schema + lint + blank probes + saved snapshots (1 process!) | `--allow-warnings`, `--t 0.5,3`, `--save-snapshots <dir_or.png>`, `--fix`, `--frames N`, `--max-video-cache-mb <N>`, `--video <mp4>`, `--error-format json` |
 | `snapshot <file>` | Render PNG(s) at timestamps | `--t 0.5,3,6` (required), `-o` (`--sheet` only for user presentation) |
 | `layout <file>` | Computed boxes/diagnostics as JSON | `--t 0.5,3`, `--samples N`, `--diagnose`, `--issues-only` |
 | `render <file>` | Produce MP4 | `-o`, `--draft`, `--final`, `--crf`, `--preset`, `--composition` |

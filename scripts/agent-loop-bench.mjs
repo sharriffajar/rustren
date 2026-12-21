@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import {
   delimiter,
   dirname,
+  isAbsolute,
   join,
   resolve,
 } from 'node:path';
@@ -22,6 +23,9 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 
 export const KINDS = Object.freeze(['brief', 'detailed']);
+export const OPT_IN_SCENARIOS = Object.freeze(['unified']);
+export const UNIFIED_DEFAULT_BUDGET_MS = 5000;
+const ALL_SCENARIOS = Object.freeze([...KINDS, ...OPT_IN_SCENARIOS]);
 // Local debug baseline is ~50ms (brief) and ~120ms (detailed); these leave
 // ~25-40x headroom for cold starts and loaded CI runners.
 export const DEFAULT_BUDGETS = Object.freeze({ brief: 2000, detailed: 5000 });
@@ -104,13 +108,15 @@ const USAGE = `Usage: node scripts/agent-loop-bench.mjs [options]
 Scenarios:
   brief     validate + layout (short workflow)
   detailed  validate + layout + two 320x180 snapshots (multi-step workflow)
+  unified   opt-in single rustren gate subprocess with two saved PNG probes
 
 Options:
-  --scenario <list>        Comma-separated or repeatable: brief, detailed, all (default: all)
+  --scenario <list>        Comma-separated or repeatable: brief, detailed, unified, all (default: all; all = brief+detailed)
   --runs <n>               Runs per scenario (default: 1)
   --budget <kind=ms>       Override a scenario budget; repeatable (e.g. brief=5000)
   --budget-brief <ms>      Override brief budget (default: ${DEFAULT_BUDGETS.brief})
   --budget-detailed <ms>   Override detailed budget (default: ${DEFAULT_BUDGETS.detailed})
+  --budget-unified <ms>    Override unified budget (default: ${UNIFIED_DEFAULT_BUDGET_MS})
   --json-out <path>        Also write the JSON report to <path> (aliases: --out, -o)
   --bin <path>             Rustren binary (default: $RUSTREN_BIN, target/debug, target/release, PATH)
   -h, --help               Show this help
@@ -186,6 +192,40 @@ function verifyLayout({ result }) {
   }
 }
 
+function verifyUnifiedGate({ result, workDir }) {
+  const payload = parseJsonStdout(result, 'gate');
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('gate output is not a JSON object');
+  }
+  if (payload.ok !== true) {
+    throw new Error(`gate reported ok=${JSON.stringify(payload.ok)}`);
+  }
+  if (!Array.isArray(payload.snapshots)) {
+    throw new Error('gate output missing snapshots array');
+  }
+  if (payload.snapshots.length !== 2) {
+    throw new Error(`gate reported ${payload.snapshots.length} snapshot(s), expected 2`);
+  }
+  for (const snapshot of payload.snapshots) {
+    if (typeof snapshot !== 'string' || snapshot.trim() === '') {
+      throw new Error('gate snapshot path must be a non-empty string');
+    }
+    const fullPath = isAbsolute(snapshot) ? snapshot : join(workDir, snapshot);
+    let bytes;
+    try {
+      bytes = readFileSync(fullPath);
+    } catch {
+      throw new Error(`gate snapshot missing: ${snapshot}`);
+    }
+    if (
+      bytes.length < PNG_SIGNATURE.length
+      || !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+    ) {
+      throw new Error(`gate snapshot is not a PNG: ${snapshot}`);
+    }
+  }
+}
+
 function verifySnapshot(fileName) {
   return ({ workDir }) => {
     let bytes;
@@ -257,7 +297,26 @@ function buildScenarioSteps(kind) {
       },
     ];
   }
-  throw new Error(`unknown scenario "${kind}" (expected brief or detailed)`);
+  if (kind === 'unified') {
+    return [
+      {
+        name: 'gate',
+        args: [
+          'gate',
+          'scene.json',
+          '--allow-warnings',
+          '--t',
+          '0.25,0.75',
+          '--save-snapshots',
+          'preview',
+          '--error-format',
+          'json',
+        ],
+        verify: verifyUnifiedGate,
+      },
+    ];
+  }
+  throw new Error(`unknown scenario "${kind}" (expected brief, detailed, or unified)`);
 }
 
 function normalizeScenarios(input) {
@@ -271,17 +330,17 @@ function normalizeScenarios(input) {
   for (const item of rawList) {
     for (const part of String(item).split(',')) {
       const name = part.trim().toLowerCase();
-      if (!name) throw new Error('unknown scenario "" (expected brief, detailed, or all)');
+      if (!name) throw new Error('unknown scenario "" (expected brief, detailed, unified, or all)');
       if (name === 'all') {
         for (const kind of KINDS) selected.add(kind);
-      } else if (KINDS.includes(name)) {
+      } else if (ALL_SCENARIOS.includes(name)) {
         selected.add(name);
       } else {
-        throw new Error(`unknown scenario "${part.trim()}" (expected brief, detailed, or all)`);
+        throw new Error(`unknown scenario "${part.trim()}" (expected brief, detailed, unified, or all)`);
       }
     }
   }
-  return KINDS.filter((kind) => selected.has(kind));
+  return ALL_SCENARIOS.filter((kind) => selected.has(kind));
 }
 
 function normalizeRuns(runs) {
@@ -299,7 +358,7 @@ function normalizeBudgets(overrides) {
     throw new Error('budgets must be an object keyed by scenario kind');
   }
   for (const [kind, value] of Object.entries(overrides)) {
-    if (!KINDS.includes(kind)) {
+    if (!ALL_SCENARIOS.includes(kind)) {
       throw new Error(`unknown scenario "${kind}" in budgets`);
     }
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
@@ -578,6 +637,14 @@ export async function runBenchmark(options = {}) {
   const clock = options.clock ?? (() => performance.now());
   const env = buildChildEnv(options.env ?? process.env);
 
+  const effectiveBudgets = { ...budgets };
+  for (const kind of scenarios) {
+    if (effectiveBudgets[kind] === undefined) {
+      effectiveBudgets[kind] = kind === 'unified'
+        ? UNIFIED_DEFAULT_BUDGET_MS
+        : DEFAULT_BUDGETS[kind];
+    }
+  }
   const runs = [];
   for (const kind of scenarios) {
     for (let runIndex = 1; runIndex <= runsPerScenario; runIndex += 1) {
@@ -588,7 +655,7 @@ export async function runBenchmark(options = {}) {
         runner,
         clock,
         env,
-        budgetMs: budgets[kind],
+        budgetMs: effectiveBudgets[kind],
       }));
     }
   }
@@ -603,7 +670,7 @@ export async function runBenchmark(options = {}) {
   return {
     schema_version: REPORT_SCHEMA_VERSION,
     binary,
-    budgets,
+    budgets: effectiveBudgets,
     passed: passedRuns === runs.length,
     runs,
     summary: {
@@ -935,15 +1002,15 @@ export function parseArgs(argv = []) {
     for (const part of String(raw).split(',')) {
       const name = part.trim().toLowerCase();
       if (!name) {
-        throw new Error('unknown scenario "" (expected brief, detailed, or all)');
+        throw new Error('unknown scenario "" (expected brief, detailed, unified, or all)');
       }
       if (name === 'all') {
         for (const kind of KINDS) selectedScenarios.add(kind);
-      } else if (KINDS.includes(name)) {
+      } else if (ALL_SCENARIOS.includes(name)) {
         selectedScenarios.add(name);
       } else {
         throw new Error(
-          `unknown scenario "${part.trim()}" (expected brief, detailed, or all)`,
+          `unknown scenario "${part.trim()}" (expected brief, detailed, unified, or all)`,
         );
       }
     }
@@ -983,7 +1050,7 @@ export function parseArgs(argv = []) {
         }
         const kind = trimmed.slice(0, eq).trim();
         const valueRaw = trimmed.slice(eq + 1).trim();
-        if (!KINDS.includes(kind)) {
+        if (!ALL_SCENARIOS.includes(kind)) {
           throw new Error(`unknown scenario "${kind}" in --budget`);
         }
         options.budgets[kind] = parseBudgetMs(`--budget ${kind}`, valueRaw);
@@ -992,6 +1059,8 @@ export function parseArgs(argv = []) {
       options.budgets.brief = parseBudgetMs(arg, takeValue(arg));
     } else if (arg === '--budget-detailed' || arg === '--detailed-budget') {
       options.budgets.detailed = parseBudgetMs(arg, takeValue(arg));
+    } else if (arg === '--budget-unified' || arg === '--unified-budget') {
+      options.budgets.unified = parseBudgetMs(arg, takeValue(arg));
     } else if (arg === '--json-out' || arg === '--out' || arg === '-o') {
       options.jsonOut = takeValue(arg);
     } else if (arg === '--bin') {
@@ -1007,7 +1076,7 @@ export function parseArgs(argv = []) {
     help: options.help,
     scenarios: selectedScenarios === null
       ? [...KINDS]
-      : KINDS.filter((kind) => selectedScenarios.has(kind)),
+      : ALL_SCENARIOS.filter((kind) => selectedScenarios.has(kind)),
     runs: options.runs,
     budgets: options.budgets,
     jsonOut: options.jsonOut,
