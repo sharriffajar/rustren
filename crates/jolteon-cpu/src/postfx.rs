@@ -478,9 +478,13 @@ pub fn apply_optical_glare_and_dispersion(
     if disp > 1e-4 {
         let src = beauty.to_vec();
         let ca_k = 0.0028 * disp;
-        for y in 0..h {
+        let beauty_ptr = beauty.as_mut_ptr() as usize;
+        parallel_for_chunks(h, |y| {
             let v = (y as f32 + 0.5) / h as f32;
             let dv = v - 0.5;
+            let row = unsafe {
+                std::slice::from_raw_parts_mut((beauty_ptr as *mut Vec3).add(y * w), w)
+            };
             for x in 0..w {
                 let u = (x as f32 + 0.5) / w as f32;
                 let du = u - 0.5;
@@ -490,10 +494,10 @@ pub fn apply_optical_glare_and_dispersion(
                     let cr = sample_bloom_bilinear(&src, w, h, u + du * sh, v + dv * sh).x;
                     let cg = src[y * w + x].y;
                     let cb = sample_bloom_bilinear(&src, w, h, u - du * sh, v - dv * sh).z;
-                    beauty[y * w + x] = Vec3::new(cr, cg, cb);
+                    row[x] = Vec3::new(cr, cg, cb);
                 }
             }
-        }
+        });
     }
 
     if strength <= 1e-4 {
@@ -501,24 +505,36 @@ pub fn apply_optical_glare_and_dispersion(
     }
 
     let mut bright0 = vec![Vec3::ZERO; w * h];
-    for (i, &raw) in beauty.iter().enumerate() {
-        let c = raw.max(Vec3::ZERO);
-        let lum = c.luminance();
-        if lum > 0.72 {
-            let excess = lum - 0.72;
-            let soft = (excess * excess) / (excess + 0.30);
-            bright0[i] = c * (soft / lum.max(1e-5));
+    let bright_ptr = bright0.as_mut_ptr() as usize;
+    let beauty_ref: &[Vec3] = beauty;
+    parallel_for_chunks(h, |y| {
+        let src_row = &beauty_ref[y * w..(y + 1) * w];
+        let dst_row = unsafe {
+            std::slice::from_raw_parts_mut((bright_ptr as *mut Vec3).add(y * w), w)
+        };
+        for (dst, &raw) in dst_row.iter_mut().zip(src_row.iter()) {
+            let c = raw.max(Vec3::ZERO);
+            let lum = c.luminance();
+            if lum > 0.72 {
+                let excess = lum - 0.72;
+                let soft = (excess * excess) / (excess + 0.30);
+                *dst = c * (soft / lum.max(1e-5));
+            }
         }
-    }
+    });
 
     let downsample_13tap =
         |src: &[Vec3], sw: usize, sh: usize, dw: usize, dh: usize, karis: bool| -> Vec<Vec3> {
             let mut dst = vec![Vec3::ZERO; dw * dh];
+            let dst_ptr = dst.as_mut_ptr() as usize;
             let du = 1.0 / sw as f32;
             let dv = 1.0 / sh as f32;
-            for y in 0..dh {
+            parallel_for_chunks(dh, |y| {
                 let v = (y as f32 + 0.5) / dh as f32;
-                for x in 0..dw {
+                let row = unsafe {
+                    std::slice::from_raw_parts_mut((dst_ptr as *mut Vec3).add(y * dw), dw)
+                };
+                for (x, out) in row.iter_mut().enumerate() {
                     let u = (x as f32 + 0.5) / dw as f32;
                     let a = sample_bloom_bilinear(src, sw, sh, u - 2.0 * du, v - 2.0 * dv);
                     let b = sample_bloom_bilinear(src, sw, sh, u, v - 2.0 * dv);
@@ -534,7 +550,7 @@ pub fn apply_optical_glare_and_dispersion(
                     let l = sample_bloom_bilinear(src, sw, sh, u, v + 2.0 * dv);
                     let m = sample_bloom_bilinear(src, sw, sh, u + 2.0 * du, v + 2.0 * dv);
 
-                    dst[y * dw + x] = if karis {
+                    *out = if karis {
                         let g0 = (d + e + i_tap + j) * 0.25;
                         let g1 = (a + b + g + f) * 0.25;
                         let g2 = (b + c + h_tap + g) * 0.25;
@@ -557,7 +573,7 @@ pub fn apply_optical_glare_and_dispersion(
                             + g * 0.125
                     };
                 }
-            }
+            });
             dst
         };
 
@@ -609,23 +625,31 @@ pub fn apply_optical_glare_and_dispersion(
     for level in (1..mips.len()).rev() {
         let (sw, sh, src) = mips[level].clone();
         let (dw, dh, ref mut dst) = mips[level - 1];
-        for y in 0..dh {
+        let dst_ptr = dst.as_mut_ptr() as usize;
+        parallel_for_chunks(dh, |y| {
             let v = (y as f32 + 0.5) / dh as f32;
-            for x in 0..dw {
+            let row = unsafe {
+                std::slice::from_raw_parts_mut((dst_ptr as *mut Vec3).add(y * dw), dw)
+            };
+            for (x, out) in row.iter_mut().enumerate() {
                 let u = (x as f32 + 0.5) / dw as f32;
                 let up = tent_upsample_sample(&src, sw, sh, u, v, 1.0);
-                dst[y * dw + x] = dst[y * dw + x] * 0.52 + up * 0.68;
+                *out = *out * 0.52 + up * 0.68;
             }
-        }
+        });
     }
 
     let (bw, bh, ref bloom1) = mips[0];
     let s = strength.clamp(0.0, 0.8) * 0.55;
     let disp_glare = 0.016 * disp;
-    for y in 0..h {
+    let beauty_ptr = beauty.as_mut_ptr() as usize;
+    parallel_for_chunks(h, |y| {
         let v = (y as f32 + 0.5) / h as f32;
         let dv = v - 0.5;
-        for x in 0..w {
+        let row = unsafe {
+            std::slice::from_raw_parts_mut((beauty_ptr as *mut Vec3).add(y * w), w)
+        };
+        for (x, out) in row.iter_mut().enumerate() {
             let u = (x as f32 + 0.5) / w as f32;
             let du = u - 0.5;
             let glow = if disp > 1e-4 {
@@ -643,7 +667,9 @@ pub fn apply_optical_glare_and_dispersion(
             };
 
             let mut total_glare = glow * s;
-            if let Some(((w2, h2, ref m2), (w3, h3, ref m3))) = wide_veil {
+            if let Some((ref v2, ref v3)) = wide_veil {
+                let (w2, h2, ref m2) = *v2;
+                let (w3, h3, ref m3) = *v3;
                 let veil = tent_upsample_sample(m2, w2, h2, u, v, 1.2) * 0.58
                     + tent_upsample_sample(m3, w3, h3, u, v, 1.4) * 0.42;
                 let veil_luma = veil.x.max(veil.y).max(veil.z);
@@ -665,9 +691,9 @@ pub fn apply_optical_glare_and_dispersion(
                 }
             }
 
-            beauty[y * w + x] += total_glare;
+            *out += total_glare;
         }
-    }
+    });
 }
 
 /// 256-bin log2 luminance histogram auto-exposure (trims bottom 10% and top 5%).

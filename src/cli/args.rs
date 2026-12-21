@@ -29,7 +29,7 @@ impl From<Backend3dArg> for Scene3dBackend {
     about = "Browserless 2D Video Render Engine in Rust"
 )]
 pub(crate) struct Cli {
-    /// 3D render backend selection (default: auto -> pure-CPU jolteon-cpu; gpu requires optional feature)
+    /// 3D render backend selection (default: auto -> native GPU when built with `--features gpu` and a compatible adapter exists, otherwise pure-CPU jolteon-cpu)
     #[arg(long = "3d-backend", value_enum, global = true, default_value_t = Backend3dArg::Auto)]
     pub(crate) backend_3d: Backend3dArg,
     #[command(subcommand)]

@@ -1,10 +1,12 @@
-//! Stateful Jolteon CPU renderer bridge.
+//! Stateful Jolteon renderer bridge.
 //!
 //! Keeps the loaded `jolteon_ir::Scene`, evaluates glTF TRS animations per
 //! timestamp, renders RGBA frames into rustren's compositor, and reuses the
-//! scene BVH/IBL across frames when only the camera moves.
+//! CPU scene BVH/IBL across frames when only the camera moves. When the
+//! optional native GPU backend is resolved, rendering dispatches through
+//! `jolteon-gpu` instead.
 
-use super::backend::{ResolvedScene3dBackend, Scene3dBackend, gpu_unavailable_message};
+use super::backend::{ResolvedScene3dBackend, Scene3dBackend};
 use super::gltf_anim::{GltfAnimator, NodeDelta};
 use crate::animation::apply_easing;
 use crate::schema::{NodeEmissiveSpec, NodeTransformSpec, NodeVisibleSpec, parse_hex_linear};
@@ -25,7 +27,8 @@ pub struct Scene3dOptions {
     pub height: u32,
     /// Preserve transparent background pixels as RGBA alpha for 2D compositing.
     pub transparent: bool,
-    /// Render backend selection: auto resolves to CPU by default.
+    /// Render backend selection: `auto` resolves to CPU by default; with the
+    /// optional `gpu` feature it probes the native GPU backend first.
     pub backend: Scene3dBackend,
     pub engine: RenderEngineKind,
     pub spp: u32,
@@ -125,6 +128,8 @@ pub struct Scene3dFrame {
 pub struct Scene3dBridge {
     pub scene: Scene,
     pub config: RenderConfig,
+    /// Backend actually selected after resolving the requested option.
+    pub backend: ResolvedScene3dBackend,
     animator: Option<GltfAnimator>,
     bvh: Option<SceneBvh>,
     env: Option<BakedEnv>,
@@ -243,10 +248,7 @@ struct EmissivePose {
 
 impl Scene3dBridge {
     pub fn load(path: &Path, opts: Scene3dOptions) -> Result<Self, String> {
-        match opts.backend.resolve()? {
-            ResolvedScene3dBackend::Cpu => {}
-            ResolvedScene3dBackend::Gpu => return Err(gpu_unavailable_message()),
-        }
+        let backend = opts.backend.resolve()?;
         let alias = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -336,6 +338,7 @@ impl Scene3dBridge {
         let mut bridge = Self {
             scene,
             config: cfg,
+            backend,
             animator,
             bvh: None,
             env: None,
@@ -495,8 +498,7 @@ impl Scene3dBridge {
         self.scene.camera.focus_distance = d;
     }
 
-    pub fn render_at(&mut self, time_sec: f32) -> Result<Scene3dFrame, String> {
-        let t_bvh = std::time::Instant::now();
+    fn advance_to_time(&mut self, time_sec: f32) -> (bool, bool) {
         let mut pose_changed = false;
         let mut visibility_changed = false;
         if let Some(anim) = &self.animator {
@@ -551,6 +553,83 @@ impl Scene3dBridge {
                     mat.pbr.emission_luminance = pose.intensity;
                     mat.pbr.recompute_flags();
                 }
+            }
+        }
+        (pose_changed, visibility_changed)
+    }
+
+    /// Render just the straight-alpha RGBA8 frame on the GPU hot path (GPU tonemap, no AOV
+    /// readback/audit/CPU postfx), falling back to `render_at` for CPU/Path/auto-exposure.
+    pub fn render_rgba8_at(
+        &mut self,
+        time_sec: f32,
+    ) -> Result<(Vec<u8>, Scene3dStageTimings), String> {
+        if self.backend == ResolvedScene3dBackend::Gpu
+            && self.config.engine == RenderEngineKind::Fast
+            && !self.config.auto_exposure
+        {
+            #[cfg(feature = "gpu")]
+            {
+                self.advance_to_time(time_sec);
+                let t_render = std::time::Instant::now();
+                let rgba8 = super::gpu::render_scene_gpu_rgba8(&self.scene, &self.config)?;
+                let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
+                if std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some() {
+                    let device = super::gpu::device_name().unwrap_or_else(|| "unknown".into());
+                    eprintln!(
+                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({device}) engine={:?} {}x{} spp={} bvh_or_load_ms=0.00 ibl_setup_ms=0.00 render_pixels_ms={render_ms:.2}",
+                        self.config.engine, self.config.width, self.config.height, self.config.spp,
+                    );
+                }
+                return Ok((
+                    rgba8,
+                    Scene3dStageTimings {
+                        bvh_or_load_ms: 0.0,
+                        ibl_setup_ms: 0.0,
+                        render_pixels_ms: render_ms,
+                    },
+                ));
+            }
+            #[cfg(not(feature = "gpu"))]
+            {
+                return Err(super::backend::gpu_unavailable_message());
+            }
+        }
+        let frame = self.render_at(time_sec)?;
+        Ok((frame.rgba8, frame.timings))
+    }
+
+    pub fn render_at(&mut self, time_sec: f32) -> Result<Scene3dFrame, String> {
+        let t_bvh = std::time::Instant::now();
+        let (pose_changed, visibility_changed) = self.advance_to_time(time_sec);
+
+        if self.backend == ResolvedScene3dBackend::Gpu {
+            #[cfg(feature = "gpu")]
+            {
+                let t_render = std::time::Instant::now();
+                let out = super::gpu::render_scene_gpu(&self.scene, &self.config)?;
+                let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
+                if std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some() {
+                    let device = super::gpu::device_name().unwrap_or_else(|| "unknown".into());
+                    eprintln!(
+                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({device}) engine={:?} {}x{} spp={} bvh_or_load_ms=0.00 ibl_setup_ms=0.00 render_pixels_ms={render_ms:.2}",
+                        self.config.engine, self.config.width, self.config.height, self.config.spp,
+                    );
+                }
+                return Ok(Scene3dFrame {
+                    rgba8: out.rgba8,
+                    audit: out.audit,
+                    summary: out.summary,
+                    timings: Scene3dStageTimings {
+                        bvh_or_load_ms: 0.0,
+                        ibl_setup_ms: 0.0,
+                        render_pixels_ms: render_ms,
+                    },
+                });
+            }
+            #[cfg(not(feature = "gpu"))]
+            {
+                return Err(super::backend::gpu_unavailable_message());
             }
         }
 
@@ -779,14 +858,32 @@ mod tests {
     fn gpu_backend_selection_fails_with_actionable_error() {
         let opts = Scene3dOptions {
             backend: Scene3dBackend::Gpu,
+            width: 64,
+            height: 64,
+            spp: 1,
+            strict: false,
             ..Default::default()
         };
-        let err = Scene3dBridge::load(&cube_path(), opts).err().unwrap();
-        assert!(err.contains("--3d-backend cpu"));
-        #[cfg(not(feature = "gpu"))]
-        assert!(err.contains("GPU 3D backend is not enabled"));
-        #[cfg(feature = "gpu")]
-        assert!(err.contains("jolteon-gpu"));
+        match Scene3dBridge::load(&cube_path(), opts) {
+            Ok(mut bridge) => {
+                assert_eq!(bridge.backend, ResolvedScene3dBackend::Gpu);
+                let frame = bridge.render_at(0.0).unwrap();
+                assert_eq!(frame.rgba8.len(), 64 * 64 * 4);
+                let summary = frame.summary.to_ascii_lowercase();
+                assert!(
+                    summary.contains("vulkan(") || summary.contains("metal("),
+                    "GPU render summary should identify native backend, got: {}",
+                    frame.summary
+                );
+            }
+            Err(err) => {
+                assert!(err.contains("--3d-backend cpu"));
+                #[cfg(not(feature = "gpu"))]
+                assert!(err.contains("GPU 3D backend is not enabled"));
+                #[cfg(feature = "gpu")]
+                assert!(err.contains("jolteon-gpu"));
+            }
+        }
     }
 
     #[test]
@@ -795,6 +892,7 @@ mod tests {
             width: 96,
             height: 64,
             transparent: true,
+            backend: Scene3dBackend::Cpu,
             engine: RenderEngineKind::Fast,
             spp: 4,
             strict: true,
@@ -989,6 +1087,7 @@ mod tests {
             width: 96,
             height: 64,
             transparent: true,
+            backend: Scene3dBackend::Cpu,
             engine: RenderEngineKind::Fast,
             spp: 2,
             strict: false,
@@ -1018,6 +1117,7 @@ mod tests {
             width: 96,
             height: 64,
             transparent: true,
+            backend: Scene3dBackend::Cpu,
             engine: RenderEngineKind::Fast,
             spp: 2,
             strict: false,
@@ -1104,6 +1204,7 @@ mod tests {
             width: 180,
             height: 320,
             transparent: true,
+            backend: Scene3dBackend::Cpu,
             engine: RenderEngineKind::Fast,
             spp: 2,
             strict: false,
@@ -1154,6 +1255,7 @@ mod tests {
             width: 96,
             height: 64,
             transparent: true,
+            backend: Scene3dBackend::Cpu,
             engine: RenderEngineKind::Fast,
             spp: 2,
             strict: false,

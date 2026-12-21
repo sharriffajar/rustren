@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-## Jolteon (`crates/jolteon-ir`, `crates/jolteon-bvh`, `crates/jolteon-cpu`)
+## Jolteon (`crates/jolteon-ir`, `crates/jolteon-bvh`, `crates/jolteon-cpu`, `crates/jolteon-gpu`)
 
 MIT License
 

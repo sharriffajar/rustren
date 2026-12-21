@@ -97,6 +97,7 @@ fn options_extra_hash(opts: &Scene3dOptions) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut h = DefaultHasher::new();
+    hash_str(&mut h, opts.backend.as_str());
     hash_str(&mut h, &opts.studio_preset);
     hash_opt3(&mut h, opts.cyclorama_color);
     if let Some(v) = opts.cyclorama_roughness {

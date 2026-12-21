@@ -1,8 +1,9 @@
 //! Scene3D render backend selection (`auto` / `cpu` / `gpu`).
 //!
 //! The default build is strictly pure-CPU (`jolteon-cpu`) with no Vulkan,
-//! Metal, or wgpu dependency. `auto` resolves to CPU unless a future optional
-//! `gpu` feature wires a compatible `jolteon-gpu` backend.
+//! Metal, or wgpu dependency. When built with `--features gpu`, `auto` probes
+//! the native GPU backend first and falls back cleanly to CPU if no compatible
+//! adapter/driver is available; explicit `gpu` fails fast with the probe error.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -43,17 +44,51 @@ impl Scene3dBackend {
         }
     }
 
+    /// Resolve this backend, probing the optional native GPU backend when it
+    /// could be selected. CPU-only and non-`gpu` builds never touch a driver.
     pub fn resolve(self) -> Result<ResolvedScene3dBackend, String> {
-        match self {
-            Self::Auto | Self::Cpu => Ok(ResolvedScene3dBackend::Cpu),
-            Self::Gpu => {
-                #[cfg(feature = "gpu")]
-                {
-                    Ok(ResolvedScene3dBackend::Gpu)
+        let probe = {
+            #[cfg(feature = "gpu")]
+            {
+                if self == Self::Cpu {
+                    Ok(())
+                } else {
+                    crate::scene3d::gpu::probe_gpu()
                 }
-                #[cfg(not(feature = "gpu"))]
-                {
-                    Err(gpu_unavailable_message())
+            }
+            #[cfg(not(feature = "gpu"))]
+            {
+                Ok(())
+            }
+        };
+        select_backend(self, probe)
+    }
+}
+
+/// Resolve the requested backend using the result of probing the native GPU
+/// context. Kept pure so tests can exercise every branch without GPU hardware.
+pub fn select_backend(
+    requested: Scene3dBackend,
+    gpu_probe: Result<(), String>,
+) -> Result<ResolvedScene3dBackend, String> {
+    match requested {
+        Scene3dBackend::Cpu => Ok(ResolvedScene3dBackend::Cpu),
+        Scene3dBackend::Auto => {
+            if cfg!(feature = "gpu") && gpu_probe.is_ok() {
+                Ok(ResolvedScene3dBackend::Gpu)
+            } else {
+                Ok(ResolvedScene3dBackend::Cpu)
+            }
+        }
+        Scene3dBackend::Gpu => {
+            if !cfg!(feature = "gpu") {
+                Err(gpu_unavailable_message())
+            } else {
+                match gpu_probe {
+                    Ok(()) => Ok(ResolvedScene3dBackend::Gpu),
+                    Err(reason) => Err(format!(
+                        "GPU 3D backend (jolteon-gpu) requested but no compatible GPU adapter/driver is available: {reason}. Use `--3d-backend cpu` or install a compatible Vulkan/Metal driver."
+                    )),
                 }
             }
         }
@@ -61,12 +96,9 @@ impl Scene3dBackend {
 }
 
 pub fn gpu_unavailable_message() -> String {
-    #[cfg(feature = "gpu")]
-    {
-        crate::scene3d::gpu::unavailable_message().to_string()
-    }
-    #[cfg(not(feature = "gpu"))]
-    {
+    if cfg!(feature = "gpu") {
+        "GPU 3D backend (jolteon-gpu) requested but no compatible GPU adapter/driver is available; use `--3d-backend cpu`".to_string()
+    } else {
         "GPU 3D backend is not enabled in this build (default build is pure-CPU); \
          rebuild with `cargo build --features gpu` or use `--3d-backend cpu`"
             .to_string()
@@ -105,9 +137,13 @@ mod tests {
     }
 
     #[test]
-    fn default_auto_resolves_to_cpu_without_driver_or_gpu_feature() {
+    fn cpu_selection_is_always_cpu() {
         assert_eq!(
-            Scene3dBackend::Auto.resolve(),
+            select_backend(Scene3dBackend::Cpu, Ok(())),
+            Ok(ResolvedScene3dBackend::Cpu)
+        );
+        assert_eq!(
+            select_backend(Scene3dBackend::Cpu, Err("no adapter".into())),
             Ok(ResolvedScene3dBackend::Cpu)
         );
         assert_eq!(
@@ -118,21 +154,46 @@ mod tests {
     }
 
     #[test]
-    fn gpu_backend_is_structured_error_in_default_build() {
+    fn auto_and_explicit_gpu_respect_feature_and_probe() {
         #[cfg(not(feature = "gpu"))]
         {
+            assert_eq!(
+                Scene3dBackend::Auto.resolve(),
+                Ok(ResolvedScene3dBackend::Cpu)
+            );
             let err = Scene3dBackend::Gpu.resolve().unwrap_err();
+            assert!(err.contains("GPU 3D backend is not enabled"));
+            assert!(err.contains("--3d-backend cpu"));
+            assert_eq!(
+                select_backend(Scene3dBackend::Auto, Ok(())),
+                Ok(ResolvedScene3dBackend::Cpu)
+            );
+            let err = select_backend(Scene3dBackend::Gpu, Ok(())).unwrap_err();
             assert!(err.contains("GPU 3D backend is not enabled"));
             assert!(err.contains("--3d-backend cpu"));
         }
         #[cfg(feature = "gpu")]
         {
+            assert!(matches!(
+                Scene3dBackend::Auto.resolve(),
+                Ok(ResolvedScene3dBackend::Cpu | ResolvedScene3dBackend::Gpu)
+            ));
             assert_eq!(
-                Scene3dBackend::Gpu.resolve(),
+                select_backend(Scene3dBackend::Auto, Ok(())),
                 Ok(ResolvedScene3dBackend::Gpu)
             );
-            let err = gpu_unavailable_message();
-            assert!(err.contains("jolteon-gpu"));
+            assert_eq!(
+                select_backend(Scene3dBackend::Auto, Err("no adapter".into())),
+                Ok(ResolvedScene3dBackend::Cpu)
+            );
+            assert_eq!(
+                select_backend(Scene3dBackend::Gpu, Ok(())),
+                Ok(ResolvedScene3dBackend::Gpu)
+            );
+            let err = select_backend(Scene3dBackend::Gpu, Err("no adapter".into())).unwrap_err();
+            assert!(err.contains("no compatible GPU adapter"));
+            assert!(err.contains("no adapter"));
+            assert!(err.contains("--3d-backend cpu"));
         }
     }
 }

@@ -1734,17 +1734,17 @@ pub(super) fn render_scene3d_layer(
                 eff_target,
                 *frame_scene,
             );
-            let frame = bridge.render_at(time_sec).map_err(anyhow::Error::msg)?;
+            let (rgba8, timings) = bridge.render_rgba8_at(time_sec).map_err(anyhow::Error::msg)?;
             let t_composite = std::time::Instant::now();
-            if frame.rgba8.len() != (region_w as usize) * (region_h as usize) * 4 {
+            if rgba8.len() != (region_w as usize) * (region_h as usize) * 4 {
                 return Err(anyhow!(
                     "Scene3d renderer returned {} bytes for {}x{}",
-                    frame.rgba8.len(),
+                    rgba8.len(),
                     region_w,
                     region_h
                 ));
             }
-            let mut rgba = frame.rgba8;
+            let mut rgba = rgba8;
             for px in rgba.chunks_exact_mut(4) {
                 let a = px[3] as u32;
                 px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
@@ -1764,9 +1764,9 @@ pub(super) fn render_scene3d_layer(
             pixmap.draw_pixmap(x0, y0, source.as_ref(), &paint, Transform::identity(), None);
             let composite_ms = t_composite.elapsed().as_secs_f64() * 1000.0;
             crate::scene3d::profile::record_frame(
-                load_ms + frame.timings.bvh_or_load_ms,
-                frame.timings.ibl_setup_ms,
-                frame.timings.render_pixels_ms,
+                load_ms + timings.bvh_or_load_ms,
+                timings.ibl_setup_ms,
+                timings.render_pixels_ms,
                 composite_ms,
             );
             Ok(())

@@ -135,7 +135,7 @@ rustren render examples/showreel.json -o showreel.mp4
 ## Prerequisites & Installation
 - **`ffmpeg`** (and `ffprobe` for `video` layers) available in `PATH`
 - **Automatic GPU Hardware Encoding**: Probes for a working GPU H.264 encoder (`h264_nvenc`, `h264_amf`, `h264_videotoolbox`, `h264_qsv`; Windows priority NVENC → AMF → QSV) by default and falls back cleanly to `libx264` CPU encoding when unavailable. Override with `RUSTREN_HW_ENCODER=off` (force CPU) or an explicit encoder name (e.g. `h264_amf`).
-- **3D rendering**: default build is pure-CPU (`jolteon-cpu`, no Vulkan/Metal/wgpu driver required). Select `--3d-backend auto|cpu|gpu`; the optional Cargo feature `gpu` is default-OFF and currently a clean stub until a compatible `jolteon-gpu` IR integration is wired.
+- **3D rendering**: default build is pure-CPU (`jolteon-cpu`, no Vulkan/Metal/wgpu driver required). Select `--3d-backend auto|cpu|gpu`; building with the optional `--features gpu` flag wires the native `jolteon-gpu` backend (Vulkan ray queries on Linux/Windows, Metal on macOS). `auto` uses the GPU when a compatible adapter is available and falls back to CPU otherwise; explicit `gpu` returns an actionable error when unavailable.
 - **Optional web layers**: `web` layers call an external `cef-rs-renderer` sidecar (`RUSTREN_CEF_BIN` or `PATH`); rustren never links `libcef.so` or a `cef` crate. Scenes without `web` layers have zero sidecar overhead/dependency.
 
 ### Quick Install (Prebuilt Binary — No Rust or Git Clone Required)

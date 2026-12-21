@@ -43,10 +43,10 @@ jobs:
 
       - name: Run tests
         if: matrix.os == 'ubuntu-22.04'
-        run: cargo test
+        run: cargo test --features gpu
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --features gpu --target ${{ matrix.target }}
 
       - name: Package Unix binary
         if: matrix.os != 'windows-latest'
@@ -76,7 +76,7 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Build release binary (Android NDK)
+      - name: Build release binary (Android NDK, GPU feature off)
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -99,9 +99,6 @@ jobs:
   publish:
     name: Publish Release
     needs: [build, build-android]
-    # Publish even if the (queue-prone) macOS runner never starts; the required
-    # platform assets are verified explicitly below.
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -112,18 +109,15 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Verify required platform assets (macOS is optional)
+      - name: Verify all 5 platform assets
         run: |
           missing=0
-          for f in rustren-linux-x86_64.tar.gz rustren-linux-aarch64.tar.gz rustren-windows-x86_64.zip rustren-android-aarch64.tar.gz; do
+          for f in rustren-linux-x86_64.tar.gz rustren-linux-aarch64.tar.gz rustren-windows-x86_64.zip rustren-macos-aarch64.tar.gz rustren-android-aarch64.tar.gz; do
             if [ ! -f "release-assets/$f" ]; then
               echo "::error::Missing required release asset: $f"
               missing=1
             fi
           done
-          if [ ! -f release-assets/rustren-macos-aarch64.tar.gz ]; then
-            echo "::warning::macOS asset missing; publishing without it. Re-run failed jobs later to attach it."
-          fi
           exit $missing
 
       - name: Package skills & docs bundle
@@ -143,3 +137,4 @@ jobs:
         with:
           files: release-assets/*
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

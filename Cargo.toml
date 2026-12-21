@@ -1,6 +1,6 @@
 [package]
 name = "rustren"
-version = "0.8.1"
+version = "0.8.2-rc.1"
 edition = "2024"
 rust-version = "1.88"
 license = "AGPL-3.0-only"
@@ -22,14 +22,14 @@ exclude = [
 
 [workspace]
 members = ["."]
-exclude = ["crates/jolteon-ir", "crates/jolteon-bvh", "crates/jolteon-cpu", "crates/clipen-geom", "crates/clipen-topo", "crates/clipen-scene", "crates/clipen-text", "crates/clipen-export", "crates/clipen-dsl", "crates/clipen-render"]
+exclude = ["crates/jolteon-ir", "crates/jolteon-bvh", "crates/jolteon-cpu", "crates/jolteon-gpu", "crates/clipen-geom", "crates/clipen-topo", "crates/clipen-scene", "crates/clipen-text", "crates/clipen-export", "crates/clipen-dsl", "crates/clipen-render"]
 resolver = "2"
 
 [features]
 default = ["server"]
 server = ["dep:axum", "dep:subtle", "dep:tokio", "dep:uuid"]
 pro = ["server"]
-gpu = []
+gpu = ["dep:jolteon-gpu"]
 
 [dependencies]
 anyhow = "1.0"
@@ -55,6 +55,7 @@ serde_path_to_error = "0.1.20"
 jolteon-ir = { path = "crates/jolteon-ir" }
 jolteon-bvh = { path = "crates/jolteon-bvh" }
 jolteon-cpu = { path = "crates/jolteon-cpu" }
+jolteon-gpu = { path = "crates/jolteon-gpu", optional = true }
 clipen-scene = { path = "crates/clipen-scene" }
 clipen-dsl = { path = "crates/clipen-dsl" }
 clipen-render = { path = "crates/clipen-render" }

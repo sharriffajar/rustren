@@ -710,11 +710,15 @@ impl SurfacePoint {
             }
         }
 
-        let (gn, mut sn) = if front_face {
-            (geom_n, n)
-        } else {
-            (-geom_n, -n)
-        };
+        // Orient the geometric normal toward the incoming ray, then align the vertex shading
+        // normal to that geometric normal. Aligning to `gn` (instead of blindly flipping on
+        // winding) keeps valid glTF normals correct even when mesh triangle winding disagrees
+        // with the authored normal direction.
+        let gn = if front_face { geom_n } else { -geom_n };
+        let mut sn = n;
+        if sn.dot(gn) < 0.0 {
+            sn = -sn;
+        }
 
         let det = &mat.detail;
         let mut chip_mask = 0.0f32;
@@ -1270,25 +1274,17 @@ impl SurfacePoint {
                 flags |= LOBE_EMISSION;
             }
         }
-        let onb = if fast_rt {
-            Onb {
-                t: Vec3::X,
-                b: Vec3::Y,
-                n: sn,
-            }
-        } else {
-            let mut o = Onb::from_normal(sn);
-            if p.specular_anisotropy.abs() > 1e-3 {
-                let t_raw = Vec3::new(tangent[0], tangent[1], tangent[2]);
-                let t0 = (t_raw - sn * sn.dot(t_raw)).try_normalize().unwrap_or(o.t);
-                let b0 = sn.cross(t0).normalize();
-                let rot = p.specular_rotation * TAU;
-                let (sr, cr) = rot.sin_cos();
-                o.t = (t0 * cr + b0 * sr).normalize();
-                o.b = sn.cross(o.t).normalize();
-            }
-            o
-        };
+        let mut o = Onb::from_normal(sn);
+        if p.specular_anisotropy.abs() > 1e-3 {
+            let t_raw = Vec3::new(tangent[0], tangent[1], tangent[2]);
+            let t0 = (t_raw - sn * sn.dot(t_raw)).try_normalize().unwrap_or(o.t);
+            let b0 = sn.cross(t0).normalize();
+            let rot = p.specular_rotation * TAU;
+            let (sr, cr) = rot.sin_cos();
+            o.t = (t0 * cr + b0 * sr).normalize();
+            o.b = sn.cross(o.t).normalize();
+        }
+        let onb = o;
 
         if coat > 1e-4 {
             flags |= LOBE_COAT;

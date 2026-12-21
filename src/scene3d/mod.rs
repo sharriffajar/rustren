@@ -1,4 +1,4 @@
-//! Native Jolteon CPU 3D bridge for rustren's unified 2D/2.5D/3D pipeline.
+//! Native Jolteon 3D bridge (pure-CPU by default, optional native GPU backend) for rustren's unified 2D/2.5D/3D pipeline.
 
 pub mod backend;
 pub mod bridge;
