@@ -3,11 +3,17 @@
 All notable changes to `rustren` are documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [0.8.2-rc.1] - 2026-12-21
+## [0.8.2] - 2026-12-21
 
 ### Added
-- **Native GPU 3D backend (`--features gpu`)**: enable the optional `jolteon-gpu` backend for desktop release builds on Linux x86_64, Linux ARM64, Windows x86_64, and macOS ARM64 (Vulkan ray queries on Linux/Windows, Metal on macOS); `--3d-backend auto` probes the native device and falls back cleanly to pure-CPU, while explicit `gpu` returns an actionable error when unavailable. Android ARM64 release builds remain on the slim default feature set. Desktop release workflows now build/test with `--features gpu`; runtime libraries are loaded dynamically (no static Vulkan linkage on Linux/Windows).
+- **Native GPU 3D backend (`--features gpu`)**: the optional `jolteon-gpu` backend (Vulkan ray queries on Linux/Windows, Metal on macOS) is enabled in desktop release builds for Linux x86_64, Linux ARM64, Windows x86_64, and macOS ARM64; `--3d-backend auto` auto-detects a compatible GPU and falls back seamlessly to pure-CPU, while explicit `gpu` returns an actionable error when unavailable. Android ARM64 release builds remain slim CPU-only (`--no-default-features`, GPU feature off). Desktop release workflows now build/test with `--features gpu`; runtime libraries are loaded dynamically (no static Vulkan linkage on Linux/Windows).
 - **Fast GPU video frame path**: scene3d rendering uses a lightweight GPU RGBA8 path (hardware ray tracing + shadow denoise + GPU AgX tonemap + 8-bit readback), avoiding full 64 B/pixel AOV readback, CPU unpack/audit, and CPU post-processing on the per-frame render hot path.
+
+### Verified
+- **Hardware verification**: NVIDIA Tesla T4 (Colab) rendered the 1080p 60-frame benchmark in ~6.8–8.2 s with GPU vs ~139 s on CPU; Windows 11 AMD Radeon(TM) Graphics 610M warm runs completed in 0.39–0.65 s with GPU vs 0.79–1.10 s on CPU at 720p, with cleaner visual output on GPU and clean `exit 0` CPU fallback when the Vulkan ICD is removed.
+
+### Notes
+- **First-run shader cache**: on a new GPU/driver installation, the first GPU render may spend ~10–20 s compiling the driver shader cache on some Vulkan drivers; subsequent runs start immediately and stay fast. This warm-up cost is expected and does not affect the timed steady-state numbers above.
 
 ### Fixed
 - **CPU/GPU shading parity**: rebuilt the embedded Vulkan SPIR-V kernels from the current shared shader source (fingerprint synchronized), fixed fast-mode CPU tangent basis and winding-independent shading-normal orientation, aligned GPU normal-view clamping with the CPU path, and honored `taa_frames` instead of forcing four TAA subframes in GPU Fast mode. Colab Tesla T4 benchmark parity improved from 20.1 dB / 0.968 SSIM (frame 30) to 40.6 dB / 0.992 SSIM, with green tint eliminated and GPU max channel matching CPU.
