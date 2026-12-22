@@ -269,15 +269,82 @@ pub(crate) fn ensure_target_writable(target_exe: &Path) -> Result<()> {
     }
 }
 
+fn old_binary_path(target_exe: &Path) -> PathBuf {
+    let mut old = target_exe.as_os_str().to_os_string();
+    old.push(".old");
+    PathBuf::from(old)
+}
+
+#[cfg(any(windows, test))]
+fn is_transient_windows_file_error(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+fn remove_file_with_retry(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        retry_windows_file_op(|| fs::remove_file(path), 8)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_file(path)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn retry_windows_file_op<T>(
+    mut op: impl FnMut() -> std::io::Result<T>,
+    attempts: usize,
+) -> std::io::Result<T> {
+    let attempts = attempts.max(1);
+    for attempt in 0..attempts {
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(error) if attempt + 1 < attempts && is_transient_windows_file_error(&error) => {
+                std::thread::sleep(Duration::from_millis(50 * (attempt as u64 + 1)));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("retry helper always returns on the final attempt")
+}
+
+#[cfg(windows)]
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry_windows_file_op(|| fs::rename(from, to), 8)
+}
+
+/// Remove `rustren.exe.old` (and any fallback `.old-*` backups) left by a previous update.
+fn cleanup_stale_old_binaries_for(target_exe: &Path) {
+    let old_path = old_binary_path(target_exe);
+    if old_path.exists() {
+        let _ = remove_file_with_retry(&old_path);
+    }
+    let (Some(parent), Some(name)) = (
+        target_exe.parent(),
+        target_exe.file_name().and_then(|n| n.to_str()),
+    ) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    let fallback_prefix = format!("{name}.old-");
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|entry_name| entry_name.starts_with(&fallback_prefix))
+        {
+            let _ = remove_file_with_retry(&entry.path());
+        }
+    }
+}
+
 /// Remove any leftover `rustren.exe.old` created by a previous Windows self-update.
 pub fn cleanup_old_self_binary() {
     if let Ok(exe) = resolve_self_exe() {
-        let mut old = exe.into_os_string();
-        old.push(".old");
-        let old_path = PathBuf::from(old);
-        if old_path.exists() {
-            let _ = fs::remove_file(old_path);
-        }
+        cleanup_stale_old_binaries_for(&exe);
     }
 }
 
@@ -434,50 +501,121 @@ pub(crate) fn verify_sha256_manifest(
     Ok(())
 }
 
+fn has_zip_magic(archive_path: &Path) -> Result<bool> {
+    let mut file = fs::File::open(archive_path)
+        .with_context(|| format!("Failed to open archive {}", archive_path.display()))?;
+    let mut magic = [0u8; 4];
+    let read = file
+        .read(&mut magic)
+        .with_context(|| format!("Failed to read archive header {}", archive_path.display()))?;
+    Ok(read == magic.len()
+        && matches!(
+            &magic,
+            b"PK\x03\x04" | b"PK\x05\x06" | b"PK\x07\x08"
+        ))
+}
+
+fn looks_like_windows_absolute_or_escape(name: &str) -> bool {
+    if name.contains('\0')
+        || name.starts_with('/')
+        || name.starts_with('\\')
+        || name.split(['/', '\\']).any(|part| part == "..")
+    {
+        return true;
+    }
+    name.split(['/', '\\'])
+        .next()
+        .is_some_and(|first| first.as_bytes().get(1) == Some(&b':'))
+}
+
+fn extract_zip_in_process(archive_path: &Path, dest_dir: &Path) -> Result<()> {
+    let file = fs::File::open(archive_path)
+        .with_context(|| format!("Failed to open zip archive {}", archive_path.display()))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .with_context(|| format!("Failed to read zip archive {}", archive_path.display()))?;
+    fs::create_dir_all(dest_dir)?;
+    let dest_root = fs::canonicalize(dest_dir)
+        .with_context(|| format!("Failed to resolve extraction directory {}", dest_dir.display()))?;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .with_context(|| format!("Failed to read zip entry #{index} in {}", archive_path.display()))?;
+        let Some(enclosed) = entry.enclosed_name().map(Path::to_path_buf) else {
+            bail!(
+                "Refusing unsafe zip entry '{}' (zip-slip path traversal)",
+                entry.name()
+            );
+        };
+        if looks_like_windows_absolute_or_escape(entry.name()) {
+            bail!(
+                "Refusing unsafe zip entry '{}' (zip-slip path traversal)",
+                entry.name()
+            );
+        }
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| (mode & 0o170000) == 0o120000)
+        {
+            bail!("Refusing symlink zip entry '{}'", entry.name());
+        }
+        if enclosed.as_os_str().is_empty() {
+            continue;
+        }
+        let out_path = dest_dir.join(&enclosed);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)
+                .with_context(|| format!("Failed to create directory {}", out_path.display()))?;
+            continue;
+        }
+        if !entry.is_file() {
+            bail!("Unsupported zip entry '{}' (not a regular file or directory)", entry.name());
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+            let parent_canon = fs::canonicalize(parent).with_context(|| {
+                format!("Failed to resolve extraction directory {}", parent.display())
+            })?;
+            if !parent_canon.starts_with(&dest_root) {
+                bail!(
+                    "Refusing unsafe zip entry '{}' outside extraction directory",
+                    entry.name()
+                );
+            }
+        }
+        let mut out = fs::File::create(&out_path)
+            .with_context(|| format!("Failed to create {}", out_path.display()))?;
+        std::io::copy(&mut entry, &mut out)
+            .with_context(|| format!("Failed to extract zip entry '{}'", entry.name()))?;
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(mode & 0o777));
+        }
+    }
+    Ok(())
+}
+
 fn extract_archive(archive_path: &Path, dest_dir: &Path) -> Result<()> {
     fs::create_dir_all(dest_dir)?;
-    let is_zip = archive_path
+    let has_zip_ext = archive_path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    // A downloaded asset can be staged under a temp filename without `.zip`;
+    // detect ZIP archives by magic bytes as well as extension so extraction is
+    // fully in-process and never depends on PowerShell/unzip child processes.
+    if has_zip_ext || has_zip_magic(archive_path)? {
+        return extract_zip_in_process(archive_path, dest_dir);
+    }
 
-    let status = if is_zip {
-        #[cfg(target_os = "windows")]
-        {
-            Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    &format!(
-                        "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-                        archive_path.display().to_string().replace('\'', "''"),
-                        dest_dir.display().to_string().replace('\'', "''"),
-                    ),
-                ])
-                .status()
-                .context("Failed to execute PowerShell Expand-Archive")?
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            Command::new("unzip")
-                .args(["-oq"])
-                .arg(archive_path)
-                .arg("-d")
-                .arg(dest_dir)
-                .status()
-                .context("Failed to execute unzip")?
-        }
-    } else {
-        Command::new("tar")
-            .args(["-xzf"])
-            .arg(archive_path)
-            .arg("-C")
-            .arg(dest_dir)
-            .status()
-            .context("Failed to execute `tar -xzf`")?
-    };
-
+    let status = Command::new("tar")
+        .args(["-xzf"])
+        .arg(archive_path)
+        .arg("-C")
+        .arg(dest_dir)
+        .status()
+        .context("Failed to execute `tar -xzf`")?;
     if !status.success() {
         bail!(
             "Failed to extract archive {} (exit {status})",
@@ -530,31 +668,43 @@ pub(crate) fn replace_binary_atomically(new_binary_path: &Path, target_exe: &Pat
 
     #[cfg(windows)]
     {
-        let mut old_os = target_exe.as_os_str().to_os_string();
-        old_os.push(".old");
-        let old_path = PathBuf::from(old_os);
-        let _ = fs::remove_file(&old_path);
+        let old_path = old_binary_path(target_exe);
+        let _ = remove_file_with_retry(&old_path);
+        // If a stale/locked `.old` still blocks the canonical backup name, use
+        // a unique fallback backup; it is removed on the next startup.
+        let backup_path = if old_path.exists() {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            parent.join(format!("{file_name}.old-{}-{nanos}", std::process::id()))
+        } else {
+            old_path.clone()
+        };
         let had_existing = target_exe.exists();
-        if had_existing {
-            if let Err(e) = fs::rename(target_exe, &old_path) {
-                let _ = fs::remove_file(&staged);
-                return Err(e).with_context(|| {
-                    format!(
-                        "Failed to move running binary {} aside",
-                        target_exe.display()
-                    )
-                });
-            }
-        }
-        if let Err(e) = fs::rename(&staged, target_exe) {
-            if had_existing {
-                let _ = fs::rename(&old_path, target_exe);
-            }
-            let _ = fs::remove_file(&staged);
+        if had_existing && let Err(e) = rename_with_retry(target_exe, &backup_path) {
+            let _ = remove_file_with_retry(&staged);
             return Err(e).with_context(|| {
-                format!("Failed to install new binary to {}", target_exe.display())
+                format!(
+                    "Failed to move running binary {} aside (Windows sharing/access error; close other rustren processes or retry)",
+                    target_exe.display()
+                )
             });
         }
+        if let Err(e) = rename_with_retry(&staged, target_exe) {
+            if had_existing {
+                let _ = rename_with_retry(&backup_path, target_exe);
+            }
+            let _ = remove_file_with_retry(&staged);
+            return Err(e).with_context(|| {
+                format!(
+                    "Failed to install new binary to {} (Windows sharing/access error; the previous binary was restored)",
+                    target_exe.display()
+                )
+            });
+        }
+        // The backup `.old` remains locked while this process runs and is
+        // deleted by `cleanup_old_self_binary()` at the start of the next run.
     }
 
     Ok(())
@@ -1202,5 +1352,145 @@ mod tests {
         assert!(share_dir.join("docs/guide.txt").is_file());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn write_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let file = fs::File::create(path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        for (name, bytes) in entries {
+            writer
+                .start_file(
+                    *name,
+                    zip::write::FileOptions::default()
+                        .compression_method(zip::CompressionMethod::Deflated),
+                )
+                .unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    fn unique_update_test_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rustren_update_{label}_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn extracts_zip_in_process_even_with_temp_filename_without_zip_extension() {
+        let dir = unique_update_test_dir("zip_no_ext");
+        let archive = dir.join("download.tmp");
+        write_test_zip(
+            &archive,
+            &[
+                ("rustren.exe", b"NEW_RUSTREN_BINARY"),
+                ("nested/data.txt", b"nested payload"),
+                ("assets/fonts/font.bin", b"font bytes"),
+            ],
+        );
+        let dest = dir.join("extract");
+        extract_archive(&archive, &dest).unwrap();
+        assert_eq!(fs::read(dest.join("rustren.exe")).unwrap(), b"NEW_RUSTREN_BINARY");
+        assert_eq!(
+            fs::read(dest.join("nested/data.txt")).unwrap(),
+            b"nested payload"
+        );
+        assert_eq!(
+            fs::read(dest.join("assets/fonts/font.bin")).unwrap(),
+            b"font bytes"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_extraction_rejects_path_traversal_and_absolute_entries() {
+        let dir = unique_update_test_dir("zip_slip");
+        let bad_names = [
+            "../escape.txt",
+            "nested/../../escape2.txt",
+            "..\\escape_win.txt",
+            "/absolute.txt",
+            "C:\\Windows\\evil.exe",
+            "C:/evil.exe",
+            "\\\\server\\share\\evil.exe",
+        ];
+        for (idx, bad_name) in bad_names.iter().enumerate() {
+            let archive = dir.join(format!("evil_{idx}.zip"));
+            write_test_zip(&archive, &[(bad_name, b"owned")]);
+            let dest = dir.join(format!("extract_{idx}"));
+            let err = extract_archive(&archive, &dest).unwrap_err();
+            let message = format!("{err:#}");
+            assert!(
+                message.contains("zip-slip") || message.contains("unsafe zip entry"),
+                "unexpected zip-slip error for {bad_name}: {message}"
+            );
+        }
+        assert!(!dir.join("escape.txt").exists());
+        assert!(!dir.join("escape2.txt").exists());
+        assert!(!dir.join("escape_win.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cleanup_stale_old_binaries_removes_old_and_fallback_backups() {
+        let dir = unique_update_test_dir("cleanup_old");
+        let target = dir.join("rustren.exe");
+        fs::write(&target, b"installed").unwrap();
+        let old = dir.join("rustren.exe.old");
+        let fallback = dir.join("rustren.exe.old-123-456");
+        let unrelated = dir.join("unrelated.old");
+        fs::write(&old, b"old").unwrap();
+        fs::write(&fallback, b"fallback").unwrap();
+        fs::write(&unrelated, b"keep").unwrap();
+        cleanup_stale_old_binaries_for(&target);
+        assert!(!old.exists());
+        assert!(!fallback.exists());
+        assert!(target.exists());
+        assert!(unrelated.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn classifies_windows_sharing_violation_errors_for_retry() {
+        assert!(is_transient_windows_file_error(&std::io::Error::from_raw_os_error(5)));
+        assert!(is_transient_windows_file_error(&std::io::Error::from_raw_os_error(32)));
+        assert!(is_transient_windows_file_error(&std::io::Error::from_raw_os_error(33)));
+        assert!(!is_transient_windows_file_error(&std::io::Error::from_raw_os_error(2)));
+
+        let mut calls = 0usize;
+        let value = retry_windows_file_op(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Err(std::io::Error::from_raw_os_error(32))
+                } else {
+                    Ok(42)
+                }
+            },
+            5,
+        )
+        .unwrap();
+        assert_eq!(value, 42);
+        assert_eq!(calls, 3);
+
+        let mut non_transient_calls = 0usize;
+        let err = retry_windows_file_op(
+            || {
+                non_transient_calls += 1;
+                Err::<(), _>(std::io::Error::from_raw_os_error(2))
+            },
+            5,
+        )
+        .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(2));
+        assert_eq!(non_transient_calls, 1);
     }
 }
