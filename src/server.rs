@@ -793,6 +793,12 @@ async fn llm_proxy_endpoint(
     headers: HeaderMap,
     Json(req): Json<LlmProxyRequest>,
 ) -> impl IntoResponse {
+    if state.config.api_key.is_none() {
+        return proxy_error(
+            StatusCode::FORBIDDEN,
+            "LLM proxy is disabled unless RUSTREN_API_KEY is configured on the server",
+        );
+    }
     if let Err(resp) = auth_and_limit(&state, &headers, addr.ip()).await {
         return resp;
     }
@@ -972,6 +978,109 @@ mod tests {
         .unwrap();
 
         handle.abort();
+        let _ = tokio::fs::remove_dir_all(&tmp).await;
+        res.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_llm_proxy_requires_configured_api_key() {
+        let tmp = std::env::temp_dir().join(format!("rustren_proxy_test_{}", Uuid::new_v4()));
+        let (out_dir, cache_dir) = (tmp.join("jobs"), tmp.join("cache"));
+        tokio::fs::create_dir_all(&out_dir).await.unwrap();
+        tokio::fs::create_dir_all(&cache_dir).await.unwrap();
+
+        let payload = r#"{"target_url":"https://api.openai.com/v1/models","api_key":"","body":{}}"#;
+
+        // 1. Without RUSTREN_API_KEY configured, /llm-proxy must refuse with 403 (never open relay).
+        let (tx1, _rx1) = mpsc::channel::<QueuedJob>(4);
+        let state_no_key = AppState {
+            config: ServeConfig {
+                host: "127.0.0.1".to_string(),
+                port: 0,
+                workers: 1,
+                output_dir: out_dir.clone(),
+                cache_dir: cache_dir.clone(),
+                ttl_secs: 60,
+                rate_limit_per_min: 60,
+                api_key: None,
+                limits: ServiceLimits::default(),
+            },
+            jobs: Arc::new(RwLock::new(HashMap::new())),
+            rate_limits: Arc::new(RwLock::new(HashMap::new())),
+            tx: tx1,
+            semaphore: Arc::new(Semaphore::new(1)),
+        };
+        let listener1 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr1 = listener1.local_addr().unwrap();
+        let handle1 = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener1,
+                build_router(state_no_key).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        // 2. With RUSTREN_API_KEY configured, unauthenticated calls get 401 and bad URLs get 400.
+        let (tx2, _rx2) = mpsc::channel::<QueuedJob>(4);
+        let state_with_key = AppState {
+            config: ServeConfig {
+                host: "127.0.0.1".to_string(),
+                port: 0,
+                workers: 1,
+                output_dir: out_dir,
+                cache_dir,
+                ttl_secs: 60,
+                rate_limit_per_min: 60,
+                api_key: Some("proxy-secret".to_string()),
+                limits: ServiceLimits::default(),
+            },
+            jobs: Arc::new(RwLock::new(HashMap::new())),
+            rate_limits: Arc::new(RwLock::new(HashMap::new())),
+            tx: tx2,
+            semaphore: Arc::new(Semaphore::new(1)),
+        };
+        let listener2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr2 = listener2.local_addr().unwrap();
+        let handle2 = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener2,
+                build_router(state_with_key).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let res = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            let disabled = ureq::post(&format!("http://{addr1}/llm-proxy"))
+                .set("Content-Type", "application/json")
+                .send_string(payload);
+            assert!(
+                matches!(disabled, Err(ureq::Error::Status(403, _))),
+                "expected 403 when RUSTREN_API_KEY is unset, got {disabled:?}"
+            );
+
+            let unauth = ureq::post(&format!("http://{addr2}/llm-proxy"))
+                .set("Content-Type", "application/json")
+                .send_string(payload);
+            assert!(
+                matches!(unauth, Err(ureq::Error::Status(401, _))),
+                "expected 401 without Bearer token, got {unauth:?}"
+            );
+
+            let bad_scheme = ureq::post(&format!("http://{addr2}/llm-proxy"))
+                .set("Authorization", "Bearer proxy-secret")
+                .set("Content-Type", "application/json")
+                .send_string(r#"{"target_url":"http://127.0.0.1/v1/models","api_key":"","body":{}}"#);
+            assert!(
+                matches!(bad_scheme, Err(ureq::Error::Status(400, _))),
+                "expected 400 for non-https URL, got {bad_scheme:?}"
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        handle1.abort();
+        handle2.abort();
         let _ = tokio::fs::remove_dir_all(&tmp).await;
         res.unwrap();
     }

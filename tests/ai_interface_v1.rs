@@ -70,11 +70,19 @@ fn skills_manifest_matches_repo_directory_installers_and_readme() {
         "skills/manifest.json drifted from skills/*/SKILL.md on disk"
     );
 
-    // 3. `scripts/install.sh` fetches manifest & keeps fallback synchronized.
+    // 3. `scripts/install.sh` fetches manifest, pins to release tag (never unpinned `main`), & verifies SHA-256.
     let install_sh = read("scripts/install.sh");
     assert!(
         install_sh.contains("skills/manifest.json"),
         "scripts/install.sh must read skills/manifest.json"
+    );
+    assert!(
+        !install_sh.contains("raw.githubusercontent.com/${REPO}/main"),
+        "scripts/install.sh must pin skills to the resolved release tag, not unpinned main"
+    );
+    assert!(
+        install_sh.contains("SHA256SUMS.txt"),
+        "scripts/install.sh must verify SHA256SUMS.txt"
     );
     for genre in &manifest_genres {
         assert!(
@@ -83,11 +91,19 @@ fn skills_manifest_matches_repo_directory_installers_and_readme() {
         );
     }
 
-    // 4. `scripts/install.ps1` fetches manifest & keeps fallback synchronized.
+    // 4. `scripts/install.ps1` fetches manifest, pins to release tag (never unpinned `main`), & verifies SHA-256.
     let install_ps1 = read("scripts/install.ps1");
     assert!(
         install_ps1.contains("skills/manifest.json"),
         "scripts/install.ps1 must read skills/manifest.json"
+    );
+    assert!(
+        !install_ps1.contains("raw.githubusercontent.com/$Repo/main"),
+        "scripts/install.ps1 must pin skills to the resolved release tag, not unpinned main"
+    );
+    assert!(
+        install_ps1.contains("SHA256SUMS.txt"),
+        "scripts/install.ps1 must verify SHA256SUMS.txt"
     );
     for genre in &manifest_genres {
         assert!(

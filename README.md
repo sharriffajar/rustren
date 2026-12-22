@@ -5,6 +5,7 @@
 # rustren
 
 [![Security: A — Skills Directory](https://www.skillsdirectory.com/api/skills/sharriffajar-rustren/badge)](https://www.skillsdirectory.com/skills/sharriffajar-rustren)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/rustren/)
 
 Browserless video render engine in Rust — built to be **fast** and **predictable for AI-generated video**.
 
@@ -346,6 +347,7 @@ RUSTREN_API_KEY=your-secret rustren serve --host 0.0.0.0 --port 8080 --workers 2
 
 ### Security & Resource Limits (`rustren serve`)
 - **SSRF Protection** ([src/security.rs](src/security.rs)): Remote `http://`/`https://` URLs are DNS-resolved and validated before fetching, blocking non-public IP ranges including loopback (`127.0.0.0/8`, `::1`), private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), CGNAT (`100.64.0.0/10`), link-local/metadata (`169.254.0.0/16`, `fe80::/10`), multicast, broadcast, and unspecified addresses. Local filesystem `src` paths are **disabled by default** in `serve` mode (opt-in via `--allow-local-paths`).
+- **LLM Proxy Auth Gate**: `POST /llm-proxy` is disabled (`403 Forbidden`) unless `RUSTREN_API_KEY` is configured on the server, preventing unauthenticated open-relay abuse.
 - **Job & Server Limits**: Enforceable via CLI flags on `rustren serve`: `--max-duration-secs` (default `60.0`), `--max-width` (`1920`), `--max-height` (`1920`), `--max-pixels` (`1080*1920`), `--max-fps` (`60`), `--rate-limit` (`30` req/min/IP), and `--ttl-secs` (`3600`).
 
 ## SDK Types
