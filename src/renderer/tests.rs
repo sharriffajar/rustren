@@ -1147,3 +1147,54 @@ fn vector2d_text_colors_survive_draft_preview() {
     crate::vector2d::cache::clear_cache();
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+#[test]
+fn outlined_text_respects_layer_opacity() {
+    let scene_json = serde_json::json!({
+        "schema_version": "1.2",
+        "canvas": { "width": 320, "height": 160, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
+        "layers": [
+            {
+                "type": "text", "name": "outlined", "content": "AAA",
+                "x": 20.0, "y": 20.0, "font_size": 80.0,
+                "color": "#FFFFFF", "opacity": 0.4,
+                "outline": { "color": "#000000CC", "width": 4.0 }
+            },
+            {
+                "type": "text", "name": "plain", "content": "AAA",
+                "x": 180.0, "y": 20.0, "font_size": 80.0,
+                "color": "#FFFFFF", "opacity": 0.4
+            }
+        ]
+    });
+    let scene: Scene = serde_json::from_value(scene_json).unwrap();
+    let cache = std::env::temp_dir().join(format!(
+        "rustren_outlined_opacity_cache_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&cache);
+    let assets = AssetStore::load_for_scene_with_base(&scene, &cache, None).unwrap();
+    clear_extra_render_caches();
+    let frame = render_frame_at_time(&scene, &assets, 0.0).unwrap();
+    let peak_luma = |x0: usize, x1: usize| -> u8 {
+        let mut best = 0u8;
+        for y in 20..120 {
+            for x in x0..x1 {
+                let idx = (y * 320 + x) * 4;
+                best = best.max(frame[idx]);
+            }
+        }
+        best
+    };
+    let outlined_peak = peak_luma(15, 175);
+    let plain_peak = peak_luma(175, 315);
+    assert!(
+        (90..=115).contains(&outlined_peak),
+        "outlined text at opacity 0.4 should dim to ~102, got {outlined_peak} (plain={plain_peak})"
+    );
+    assert!(
+        outlined_peak.abs_diff(plain_peak) <= 2,
+        "outlined peak {outlined_peak} should match plain peak {plain_peak}"
+    );
+    let _ = std::fs::remove_dir_all(&cache);
+}

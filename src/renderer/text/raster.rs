@@ -506,7 +506,7 @@ pub(super) fn get_or_rasterize_text(
             fill_pm
         };
 
-        Some((Arc::new(final_pm), -(pad as f32), -(pad as f32), false))
+        Some((Arc::new(final_pm), -(pad as f32), -(pad as f32), true))
     };
 
     if !super::super::cache::cache_disabled("text") {

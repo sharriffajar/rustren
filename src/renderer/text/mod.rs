@@ -150,12 +150,11 @@ pub(super) fn render_text_layer(
     } else {
         (bw + 16.0).max(64.0)
     };
-    let (op_key, raster_op) = if use_fx_buffer {
-        let q = (op.clamp(0.0, 1.0) * 255.0).round() as u8;
-        (q, q as f32 / 255.0)
-    } else {
-        (255u8, 1.0)
-    };
+    // Always rasterize FX buffers (outline/gradient) at full opacity and apply
+    // layer opacity when compositing `final_pm`. Baking `op` into both fill and
+    // outline causes outlines to bleed through translucent glyphs and busts the
+    // raster cache on every fade frame.
+    let (op_key, raster_op) = (255u8, 1.0);
 
     let entry = raster::get_or_rasterize_text(
         font_system,
