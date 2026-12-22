@@ -3,15 +3,20 @@
 //! Keyed by `(script_source, quantized_vars, width, height, transparent, strict)`; static layers
 //! are evaluated/rasterized once and reused across frames.
 
-use super::bridge::{Vector2dFrame, Vector2dOptions, render};
+#[cfg(test)]
+use super::bridge::Vector2dFrame;
+use super::bridge::{Vector2dOptions, render_pixmap};
+#[cfg(test)]
+use super::raster::pixmap_to_straight_rgba8;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use tiny_skia::Pixmap;
 
 const MAX_VECTOR2D_CACHE_ENTRIES: usize = 64;
 
-static CACHE: LazyLock<Mutex<HashMap<[u8; 32], Arc<Vector2dFrame>>>> =
+static CACHE: LazyLock<Mutex<HashMap<[u8; 32], Arc<Pixmap>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 #[cfg(test)]
 pub(crate) static VECTOR2D_CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -70,7 +75,7 @@ pub fn cache_key(script: &str, opts: &Vector2dOptions) -> [u8; 32] {
     h.finalize().into()
 }
 
-pub fn render_cached(script: &str, opts: &Vector2dOptions) -> Result<Arc<Vector2dFrame>, String> {
+pub fn render_cached_pixmap(script: &str, opts: &Vector2dOptions) -> Result<Arc<Pixmap>, String> {
     let key = cache_key(script, opts);
     {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -80,13 +85,23 @@ pub fn render_cached(script: &str, opts: &Vector2dOptions) -> Result<Arc<Vector2
         }
     }
     CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
-    let frame = Arc::new(render(script, opts)?);
+    let frame = Arc::new(render_pixmap(script, opts)?);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() >= MAX_VECTOR2D_CACHE_ENTRIES {
         cache.clear();
     }
     cache.insert(key, frame.clone());
     Ok(frame)
+}
+
+#[cfg(test)]
+pub fn render_cached(script: &str, opts: &Vector2dOptions) -> Result<Arc<Vector2dFrame>, String> {
+    let pm = render_cached_pixmap(script, opts)?;
+    Ok(Arc::new(Vector2dFrame {
+        width: pm.width(),
+        height: pm.height(),
+        rgba8: pixmap_to_straight_rgba8(&pm),
+    }))
 }
 
 pub fn clear_cache() {

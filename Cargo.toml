@@ -57,8 +57,12 @@ jolteon-ir = { path = "crates/jolteon-ir" }
 jolteon-bvh = { path = "crates/jolteon-bvh" }
 jolteon-cpu = { path = "crates/jolteon-cpu" }
 jolteon-gpu = { path = "crates/jolteon-gpu", optional = true }
+clipen-geom = { path = "crates/clipen-geom" }
+clipen-topo = { path = "crates/clipen-topo" }
 clipen-scene = { path = "crates/clipen-scene" }
 clipen-dsl = { path = "crates/clipen-dsl" }
+
+[dev-dependencies]
 clipen-render = { path = "crates/clipen-render" }
 
 [profile.dev]

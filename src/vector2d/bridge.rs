@@ -1,9 +1,12 @@
 //! Clipen-Pipe evaluation + analytical raster bridge for `vector2d` layers.
 
+#[cfg(test)]
+use super::raster::pixmap_to_straight_rgba8;
+use super::raster::render_document_pixmap;
 use clipen_dsl::{EvalOptions, eval_script_with_vars};
-use clipen_render::render_document;
 use clipen_scene::Document;
 use std::collections::BTreeMap;
+use tiny_skia::Pixmap;
 
 #[derive(Clone, Debug)]
 pub struct Vector2dOptions {
@@ -26,6 +29,7 @@ impl Default for Vector2dOptions {
     }
 }
 
+#[cfg(test)]
 pub struct Vector2dFrame {
     pub width: u32,
     pub height: u32,
@@ -33,8 +37,8 @@ pub struct Vector2dFrame {
 }
 
 /// Evaluate a Clipen-Pipe script with `vars` injected into Clipen's evaluator environment and
-/// rasterize the resulting document to straight-alpha RGBA8.
-pub fn render(script: &str, opts: &Vector2dOptions) -> Result<Vector2dFrame, String> {
+/// rasterize the resulting document directly into a premultiplied `tiny-skia` [`Pixmap`].
+pub fn render_pixmap(script: &str, opts: &Vector2dOptions) -> Result<Pixmap, String> {
     let base = Document::default();
     let mut doc = eval_script_with_vars(
         script,
@@ -48,15 +52,23 @@ pub fn render(script: &str, opts: &Vector2dOptions) -> Result<Vector2dFrame, Str
     if opts.transparent {
         doc.artboard.background = None;
     }
-    let img = render_document(&doc, opts.width.max(1), opts.height.max(1));
+    render_document_pixmap(&doc, opts.width.max(1), opts.height.max(1))
+}
+
+/// Evaluate a Clipen-Pipe script with `vars` injected into Clipen's evaluator environment and
+/// rasterize the resulting document to straight-alpha RGBA8.
+#[cfg(test)]
+pub fn render(script: &str, opts: &Vector2dOptions) -> Result<Vector2dFrame, String> {
+    let pm = render_pixmap(script, opts)?;
     Ok(Vector2dFrame {
-        width: img.width,
-        height: img.height,
-        rgba8: img.pixels,
+        width: pm.width(),
+        height: pm.height(),
+        rgba8: pixmap_to_straight_rgba8(&pm),
     })
 }
 
-/// Bilinear RGBA8 upscale used for draft-mode vector2d compositing (0.5x raster -> full layer size).
+/// Bilinear RGBA8 upscale helper kept for regression test coverage of straight-alpha edges.
+#[cfg(test)]
 pub fn upscale_rgba_bilinear(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
     if sw == 0 || sh == 0 || dw == 0 || dh == 0 || src.len() != (sw as usize * sh as usize * 4) {
         return vec![0; (dw as usize * dh as usize * 4).max(4)];
@@ -139,6 +151,7 @@ mod tests {
     fn evaluates_script_and_preserves_transparent_rgba() {
         let script = r##"artboard(w=100, h=80, bg="#112233"); flag = rect(50, 36, at=(25, 22)) | fill("#ff8800");"##;
         let frame = render(script, &opts(100, 80, true)).unwrap();
+        assert_eq!((frame.width, frame.height), (100, 80));
         assert_eq!(frame.rgba8.len(), 100 * 80 * 4);
         assert_eq!(
             pixel(&frame, 0, 0)[3],

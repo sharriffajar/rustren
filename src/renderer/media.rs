@@ -1946,52 +1946,47 @@ pub(super) fn render_vector2d_layer(
                 strict: *strict,
                 vars: env_vars,
             };
-            let frame =
-                vector2d_cache::render_cached(&source, &opts).map_err(anyhow::Error::msg)?;
-            if frame.width != raster_w || frame.height != raster_h {
+            let frame_pm =
+                vector2d_cache::render_cached_pixmap(&source, &opts).map_err(anyhow::Error::msg)?;
+            if frame_pm.width() != raster_w || frame_pm.height() != raster_h {
                 return Err(anyhow!(
                     "Vector2d renderer returned {}x{} for raster {}x{}",
-                    frame.width,
-                    frame.height,
+                    frame_pm.width(),
+                    frame_pm.height(),
                     raster_w,
                     raster_h
                 ));
             }
-            let mut rgba = if raster_w != region_w || raster_h != region_h {
-                vector2d_bridge::upscale_rgba_bilinear(
-                    &frame.rgba8,
-                    raster_w,
-                    raster_h,
-                    region_w,
-                    region_h,
-                )
+            if raster_w != region_w || raster_h != region_h {
+                let paint = PixmapPaint {
+                    opacity: op,
+                    quality: tiny_skia::FilterQuality::Bilinear,
+                    ..Default::default()
+                };
+                let sx = region_w as f32 / raster_w as f32;
+                let sy = region_h as f32 / raster_h as f32;
+                pixmap.draw_pixmap(
+                    0,
+                    0,
+                    Pixmap::as_ref(&frame_pm),
+                    &paint,
+                    Transform::from_scale(sx, sy).post_translate(x0 as f32, y0 as f32),
+                    None,
+                );
             } else {
-                frame.rgba8.clone()
-            };
-            for px in rgba.chunks_exact_mut(4) {
-                let a = px[3] as u32;
-                px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
-                px[1] = ((px[1] as u32 * a + 127) / 255) as u8;
-                px[2] = ((px[2] as u32 * a + 127) / 255) as u8;
+                let paint = PixmapPaint {
+                    opacity: op,
+                    ..Default::default()
+                };
+                pixmap.draw_pixmap(
+                    x0,
+                    y0,
+                    Pixmap::as_ref(&frame_pm),
+                    &paint,
+                    Transform::identity(),
+                    None,
+                );
             }
-            let Some(size) = IntSize::from_wh(region_w, region_h) else {
-                return Ok(());
-            };
-            let Some(source_pm) = Pixmap::from_vec(rgba, size) else {
-                return Ok(());
-            };
-            let paint = PixmapPaint {
-                opacity: op,
-                ..Default::default()
-            };
-            pixmap.draw_pixmap(
-                x0,
-                y0,
-                source_pm.as_ref(),
-                &paint,
-                Transform::identity(),
-                None,
-            );
             Ok(())
         }
         _ => unreachable!(),
