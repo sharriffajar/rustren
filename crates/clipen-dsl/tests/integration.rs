@@ -301,3 +301,19 @@ fn v03_svg_import_pdf_shading_multi_artboard_and_text_box() {
     let re = clipen_export::import_svg(&svg).expect("SVG round-trip import ok");
     assert!(re.shapes.len() >= 3);
 }
+
+#[test]
+fn unknown_polygon_stage_suggests_polyline_closed() {
+    let script = r##"tri = polygon([(0, 0), (10, 0), (5, 10)]) | fill("#c86d3b");"##;
+    let err = eval_script(script, &Document::default(), EvalOptions::default())
+        .expect_err("polygon stage should error with hint");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("unknown primitive stage 'polygon'"),
+        "unexpected error message: {msg}"
+    );
+    assert!(
+        msg.contains("did you mean 'polyline(..., closed=true)'?"),
+        "missing polyline hint in error message: {msg}"
+    );
+}

@@ -41,6 +41,26 @@ pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
     let mut groups = WarningGroups::new();
     lint_layers(&scene.layers, &ctx, false, "layers", &mut groups);
 
+    // 9:16 Safe-Zone HUD check (top 15% and bottom 22% UI danger zones)
+    let (top_safe, bot_safe) = (ctx.canvas_h * 0.15, ctx.canvas_h * 0.78);
+    if is_portrait {
+        for (i, layer) in scene.layers.iter().enumerate() {
+            if let LayerKind::Text { y, .. } | LayerKind::Caption { y, .. } = &layer.kind
+                && (*y < top_safe || *y > bot_safe)
+            {
+                let path = format!("layers[{i}]");
+                push_group(
+                    &mut groups,
+                    "SAFE_ZONE_9_16",
+                    &path,
+                    format!(
+                        "{path} text at y={y:.0} is outside 9:16 safe band [{top_safe:.0}..{bot_safe:.0}] (risks TikTok/Reels HUD occlusion)"
+                    ),
+                );
+            }
+        }
+    }
+
     for (i, track) in scene.audio.iter().enumerate() {
         if track.trim_end_sec.is_none() {
             let path = format!("audio[{i}]");
@@ -99,6 +119,9 @@ pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
                 ),
                 "SVG_MISSING_VIEWBOX" => format!(
                     "{n} inline <svg> layers declare width/height without a viewBox attribute (e.g.: {preview})"
+                ),
+                "SAFE_ZONE_9_16" => format!(
+                    "{n} layers place text outside 9:16 safe band [{top_safe:.0}..{bot_safe:.0}] (risks TikTok/Reels HUD occlusion; e.g.: {preview})"
                 ),
                 _ => format!("{n} {category} warnings (e.g.: {preview})"),
             };
@@ -184,25 +207,6 @@ fn collect_25d_preflight_qa(scene: &Scene, out: &mut Vec<LintWarning>) {
         }
     }
 
-    // 9:16 Safe-Zone HUD check (top 15% and bottom 22% UI danger zones)
-    if ch > cw {
-        let (top_safe, bot_safe) = (ch * 0.15, ch * 0.78);
-        for (i, layer) in scene.layers.iter().enumerate() {
-            if let LayerKind::Text { y, .. } | LayerKind::Caption { y, .. } = &layer.kind
-                && (*y < top_safe || *y > bot_safe)
-            {
-                out.push(LintWarning::new(
-                    "SAFE_ZONE_9_16",
-                    format!("layers[{i}]"),
-                    format!(
-                        "layers[{i}] text at y={y:.0} is outside 9:16 safe band [{top_safe:.0}..{bot_safe:.0}] (risks TikTok/Reels HUD occlusion)"
-                    ),
-                    Some("place 9:16 readable text within the 15%-78% vertical safe band (avoid the top 15% and bottom 22% HUD zones); prefer the 25%-70% center band for hero copy and keep decorative shapes in the outer bands".to_string()),
-                ));
-            }
-        }
-    }
-
     // Warn if a long scene (>30s) explicitly uses `grain_mode: "fine"`
     if dur > 30.0
         && let Some((i, layer)) = scene
@@ -255,6 +259,9 @@ fn fix_for(code: &str) -> Option<String> {
         }
         "CYCLORAMA_TRANSPARENT_CONFLICT" => {
             "set transparent: false to acknowledge the opaque studio cyclorama backdrop, or disable studio_cyclorama to keep alpha compositing"
+        }
+        "SAFE_ZONE_9_16" => {
+            "place 9:16 readable text within the 15%-78% vertical safe band (avoid the top 15% and bottom 22% HUD zones); prefer the 25%-70% center band for hero copy and keep decorative shapes in the outer bands"
         }
         _ => return None,
     };

@@ -430,3 +430,73 @@ fn test_radial_gradient_cx_cy_r_fx_fy_passes_unknown_field_validation() {
     }"##;
     validate_no_unknown_fields(raw).expect("radial gradient cx/cy/r/fx/fy must be accepted");
 }
+
+#[test]
+fn test_safe_zone_9_16_groups_repeated_warnings() {
+    // 5 out-of-band text/caption layers on a 720x1280 portrait canvas -> 1 grouped warning.
+    let many = parse_scene(
+        r##"{
+        "canvas": { "width": 720, "height": 1280, "fps": 30, "duration_secs": 4.0 },
+        "layers": [
+            { "type": "text", "content": "Header A", "x": 40, "y": 40, "font_size": 30, "color": "#FFFFFF", "max_width": 400 },
+            { "type": "text", "content": "Header B", "x": 40, "y": 90, "font_size": 30, "color": "#FFFFFF", "max_width": 400 },
+            { "type": "text", "content": "Footer A", "x": 40, "y": 1050, "font_size": 30, "color": "#FFFFFF", "max_width": 400 },
+            { "type": "text", "content": "Footer B", "x": 40, "y": 1120, "font_size": 30, "color": "#FFFFFF", "max_width": 400 },
+            { "type": "caption", "text": "Sub", "x": 40, "y": 1190, "font_size": 30, "color": "#FFFFFF", "max_width": 400 }
+        ]
+    }"##,
+    );
+    let grouped: Vec<_> = collect_lint_warnings_structured(&many)
+        .into_iter()
+        .filter(|w| w.code == "SAFE_ZONE_9_16")
+        .collect();
+    assert_eq!(grouped.len(), 1, "expected 1 grouped SAFE_ZONE_9_16 warning");
+    let w = &grouped[0];
+    assert!(w.message.contains("5 layers"));
+    assert!(w.message.contains("layers[0]"));
+    assert!(w.message.contains("layers[1]"));
+    assert_eq!(
+        w.affected_paths,
+        vec![
+            "layers[0]",
+            "layers[1]",
+            "layers[2]",
+            "layers[3]",
+            "layers[4]",
+        ]
+    );
+    assert!(w.fix.is_some());
+
+    // <= 3 violations remain ungrouped with individual messages.
+    let few = parse_scene(
+        r##"{
+        "canvas": { "width": 720, "height": 1280, "fps": 30, "duration_secs": 4.0 },
+        "layers": [
+            { "type": "text", "content": "Header", "x": 40, "y": 40, "font_size": 30, "color": "#FFFFFF", "max_width": 400 },
+            { "type": "text", "content": "Footer", "x": 40, "y": 1100, "font_size": 30, "color": "#FFFFFF", "max_width": 400 }
+        ]
+    }"##,
+    );
+    let ungrouped: Vec<_> = collect_lint_warnings_structured(&few)
+        .into_iter()
+        .filter(|w| w.code == "SAFE_ZONE_9_16")
+        .collect();
+    assert_eq!(ungrouped.len(), 2);
+    assert!(ungrouped.iter().all(|w| w.fix.is_some()));
+
+    // Inside the 15%-78% safe band ([192..998]) -> clean.
+    let clean = parse_scene(
+        r##"{
+        "canvas": { "width": 720, "height": 1280, "fps": 30, "duration_secs": 4.0 },
+        "layers": [
+            { "type": "text", "content": "Hero", "x": 40, "y": 320, "font_size": 36, "color": "#FFFFFF", "max_width": 400 },
+            { "type": "text", "content": "Body", "x": 40, "y": 820, "font_size": 32, "color": "#FFFFFF", "max_width": 400 }
+        ]
+    }"##,
+    );
+    assert!(
+        !collect_lint_warnings_structured(&clean)
+            .iter()
+            .any(|w| w.code == "SAFE_ZONE_9_16")
+    );
+}

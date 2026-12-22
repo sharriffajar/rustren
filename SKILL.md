@@ -138,6 +138,8 @@ Validate early with `rustren validate scene.json`.
 6. **Fonts must be bundled:** list local fonts in root `"fonts"` and set `"font_family"` on every text layer; system fallback fonts wrap/overlap differently on other machines.
 7. **`scene3d` axes:** `node_transforms` deltas use glTF Y-up local axes (Sculta Z-up world delta `(dx, dy, dz)` becomes `(dx, dz, -dy)`); node/camera animations follow the layer timeline clock.
 8. **`vector2d` timing:** Clipen receives `t` / `progress` and `vars.<key>`; compute animated/path positions directly from them (avoid sparse spline `curve_through` over linear vars). Clipen `text()` has no implicit stroke: use `| fill(...)`, or `| stroke(...)` explicitly; `outlines=false` starts `fill=none`.
+   - `polyline([...], closed=true)` is required for `| fill(...)` to render (repeating the first vertex alone does not close the path).
+   - Non-text primitives (`circle`, `rect`, `polyline`, etc.) inherit an implicit black stroke when only `| fill(...)` is used; append `| no_stroke()` for fill-only shapes.
 9. **`audio[]`:** Always set `"trim_end_sec"` `<= canvas.duration_secs`.
 10. **Inline SVG:** Use `"type": "svg"` with `src` containing an SVG that includes `viewBox="0 0 W H"`.
 11. **Modular rigs & Lottie:** Split moving parts into nested containers with `pivot_x`/`pivot_y`; never hand-edit raw Lottie JSON (control curated `.json` via `progress` and `color_overrides`).

@@ -1345,6 +1345,10 @@ impl Env<'_> {
                     }
                     Ok(merged.transform(Affine2::translate(at.x, at.y)))
                 }
+                "polygon" => Err(EvalError::Runtime(
+                    "unknown primitive stage 'polygon' (did you mean 'polyline(..., closed=true)'?)"
+                        .to_string(),
+                )),
                 other => Err(EvalError::Runtime(format!(
                     "unknown primitive stage '{other}'"
                 ))),
