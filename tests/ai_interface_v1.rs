@@ -69,11 +69,6 @@ fn skills_manifest_matches_repo_directory_installers_and_readme() {
         manifest_genres, disk_genres,
         "skills/manifest.json drifted from skills/*/SKILL.md on disk"
     );
-    assert_eq!(
-        manifest_genres.len(),
-        11,
-        "expected all 11 genre skills in manifest"
-    );
 
     // 3. `scripts/install.sh` fetches manifest & keeps fallback synchronized.
     let install_sh = read("scripts/install.sh");
@@ -101,21 +96,23 @@ fn skills_manifest_matches_repo_directory_installers_and_readme() {
         );
     }
 
-    // 5. `README.md` references manifest, accurate count, and every genre skill.
+    // 5. `README.md` references manifest and, when populated, accurate count & every genre skill.
     let readme = read("README.md");
     assert!(
         readme.contains("skills/manifest.json"),
         "README.md must reference skills/manifest.json"
     );
-    assert!(
-        readme.contains(&format!("all {} genre skills", manifest_genres.len())),
-        "README.md genre skill count is out of sync with skills/manifest.json ({})",
-        manifest_genres.len()
-    );
-    for genre in &manifest_genres {
+    if !manifest_genres.is_empty() {
         assert!(
-            readme.contains(&format!("`{genre}`")),
-            "README.md is missing genre skill `{genre}`"
+            readme.contains(&format!("all {} genre skills", manifest_genres.len())),
+            "README.md genre skill count is out of sync with skills/manifest.json ({})",
+            manifest_genres.len()
         );
+        for genre in &manifest_genres {
+            assert!(
+                readme.contains(&format!("`{genre}`")),
+                "README.md is missing genre skill `{genre}`"
+            );
+        }
     }
 }

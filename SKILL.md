@@ -145,19 +145,11 @@ Validate early with `rustren validate scene.json`.
 11. **Modular rigs & Lottie:** Split moving parts into nested containers with `pivot_x`/`pivot_y`; never hand-edit raw Lottie JSON (control curated `.json` via `progress` and `color_overrides`).
 12. **9:16 safe zone:** Keep body text `>= 28px` and primary content within 15%–78% vertical height.
 
-## 6. Genre Skills (Load Only When Relevant)
+## 6. Genre Skills
 
-- `skills/simple-motion/SKILL.md` — flat 2D kinetic promos & Reels
-- `skills/editorial-data/SKILL.md` — news reels, charts & lower-thirds
-- `skills/product-showcase/SKILL.md` — SaaS/UI demos & terminal walkthroughs
-- `skills/retro-print/SKILL.md` — risograph, halftone & vintage print (`grain_mode: "film"`)
-- `skills/living-diorama/SKILL.md` — 2.5D photo depth & relighting (JSON)
-- `skills/sketch-explainer/SKILL.md` — whiteboard/marker stroke-draw explainers
-- `skills/stick-figure/SKILL.md` — stick-figure explainers & stories
-- `skills/dark-story/SKILL.md` — shadow-puppet / cut-out rigging stories
-- `skills/caption-clips/SKILL.md` — vertical karaoke caption clips
-- `skills/lyric-video/SKILL.md` — LRC-synced lyric videos
-- `skills/reanimate/SKILL.md` — reference video style dissection
+- `skills/lyric-video/SKILL.md` — high-craft kinetic lyric videos (33-technique playbook, 7 presets: `frost`, `card_echo`, `neon`, `bw_invert`, `crimson_depth`, `wall`, `crt_poster`)
+
+Additional genre skills will be registered in `skills/manifest.json` as curated examples are added.
 
 ## Changelog
 

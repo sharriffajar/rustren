@@ -160,7 +160,7 @@ cargo install rustren
 ```bash
 npx skills add sharriffajar/rustren
 ```
-Installs the root `rustren` skill plus all 11 genre skills defined in [skills/manifest.json](skills/manifest.json) (`caption-clips`, `dark-story`, `editorial-data`, `living-diorama`, `lyric-video`, `product-showcase`, `reanimate`, `retro-print`, `simple-motion`, `sketch-explainer`, `stick-figure`).
+Installs the root `rustren` skill plus all 1 genre skills registered in [skills/manifest.json](skills/manifest.json) (`lyric-video`).
 
 ### Build from Source
 ```bash

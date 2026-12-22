@@ -37,11 +37,7 @@ try {
             Invoke-WebRequest -Uri "$RawBase/SKILL.md" -OutFile (Join-Path $SkillDir "SKILL.md") -UseBasicParsing
 
             $CoreDocs = @("REFERENCE.md")
-            $GenreList = @(
-                "caption-clips", "dark-story", "editorial-data", "living-diorama",
-                "lyric-video", "product-showcase", "reanimate", "retro-print",
-                "simple-motion", "sketch-explainer", "stick-figure"
-            )
+            $GenreList = @("lyric-video")
             try {
                 $ManifestPath = Join-Path $SkillDir "manifest.json"
                 Invoke-WebRequest -Uri "$RawBase/skills/manifest.json" -OutFile $ManifestPath -UseBasicParsing
@@ -49,7 +45,7 @@ try {
                 if ($Manifest.core_skill.docs) { $CoreDocs = @($Manifest.core_skill.docs) }
                 if ($Manifest.genre_skills) { $GenreList = @($Manifest.genre_skills | ForEach-Object { $_.name }) }
             } catch {
-                # Fall back to bundled manifest list if offline/rate-limited
+                # Fall back to core docs only if offline/rate-limited
             }
 
             foreach ($Doc in $CoreDocs) {

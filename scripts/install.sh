@@ -67,7 +67,7 @@ if [ "${RUSTREN_NO_SKILLS:-0}" != "1" ]; then
       GENRES="$(sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"skills\/\([^/"]*\)\/SKILL\.md".*/\1/p' "$MANIFEST_FILE" | tr '\n' ' ')"
     fi
     if [ -z "${GENRES:-}" ]; then
-      GENRES="caption-clips dark-story editorial-data living-diorama lyric-video product-showcase reanimate retro-print simple-motion sketch-explainer stick-figure"
+      GENRES="lyric-video"
     fi
 
     INSTALLED_GENRES=""
@@ -84,7 +84,9 @@ if [ "${RUSTREN_NO_SKILLS:-0}" != "1" ]; then
         fi
       fi
     done
-    echo "Installed ${INSTALLED_COUNT} genre skills (${INSTALLED_GENRES})"
+    if [ "$INSTALLED_COUNT" -gt 0 ]; then
+      echo "Installed ${INSTALLED_COUNT} genre skills (${INSTALLED_GENRES})"
+    fi
   fi
 fi
 

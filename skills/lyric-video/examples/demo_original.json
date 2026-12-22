@@ -1,0 +1,118 @@
+{
+  "title": "Midnight Signal",
+  "artist": "Original Demo",
+  "size": "1080x1080",
+  "fps": 30,
+  "sections": [
+    {
+      "style": "frost",
+      "t0": 0.0,
+      "t1": 3.0,
+      "lines": [
+        {
+          "text": "City lights fade out",
+          "t0": 0.0,
+          "t1": 1.5,
+          "words": [
+            { "text": "City", "t0": 0.05, "t1": 0.35 },
+            { "text": "lights", "t0": 0.38, "t1": 0.72 },
+            { "text": "fade", "t0": 0.75, "t1": 1.10 },
+            { "text": "out", "t0": 1.12, "t1": 1.48 }
+          ]
+        },
+        {
+          "text": "Still I hear the hum",
+          "t0": 1.5,
+          "t1": 3.0,
+          "words": [
+            { "text": "Still", "t0": 1.55, "t1": 1.85 },
+            { "text": "I", "t0": 1.86, "t1": 2.02 },
+            { "text": "hear", "t0": 2.04, "t1": 2.38 },
+            { "text": "the", "t0": 2.40, "t1": 2.62 },
+            { "text": "hum", "t0": 2.64, "t1": 2.98 }
+          ]
+        }
+      ]
+    },
+    {
+      "style": "card_echo",
+      "t0": 3.0,
+      "t1": 6.0,
+      "lines": [
+        {
+          "text": "Keep the dial turned low",
+          "t0": 3.0,
+          "t1": 6.0,
+          "words": [
+            { "text": "Keep", "t0": 3.20, "t1": 3.65 },
+            { "text": "the", "t0": 3.70, "t1": 4.00 },
+            { "text": "dial", "t0": 4.05, "t1": 4.55 },
+            { "text": "turned", "t0": 4.60, "t1": 5.15 },
+            { "text": "low", "t0": 5.20, "t1": 5.90 }
+          ]
+        }
+      ]
+    },
+    {
+      "style": "neon",
+      "t0": 6.0,
+      "t1": 9.6,
+      "lines": [
+        { "text": "Running past the", "t0": 6.0, "t1": 7.2 },
+        { "text": "warning lights", "t0": 7.2, "t1": 8.4 },
+        { "text": "right now", "t0": 8.4, "t1": 9.6 }
+      ]
+    },
+    {
+      "style": "bw_invert",
+      "t0": 9.6,
+      "t1": 12.6,
+      "lines": [
+        {
+          "text": "Turn the dial",
+          "t0": 9.6,
+          "t1": 11.1,
+          "words": [
+            { "text": "Turn", "t0": 9.65, "t1": 10.05 },
+            { "text": "the", "t0": 10.08, "t1": 10.42 },
+            { "text": "dial", "t0": 10.45, "t1": 11.05 }
+          ]
+        },
+        {
+          "text": "watch it flip",
+          "t0": 11.1,
+          "t1": 12.6,
+          "words": [
+            { "text": "watch", "t0": 11.15, "t1": 11.55 },
+            { "text": "it", "t0": 11.58, "t1": 11.92 },
+            { "text": "flip", "t0": 11.95, "t1": 12.55 }
+          ]
+        }
+      ]
+    },
+    {
+      "style": "crimson_depth",
+      "t0": 12.6,
+      "t1": 15.2,
+      "lines": [
+        { "text": "WE BREAK", "t0": 12.6, "t1": 15.2 }
+      ]
+    },
+    {
+      "style": "wall",
+      "t0": 15.2,
+      "t1": 17.6,
+      "lines": [
+        { "text": "HOLD FAST ON LINE", "t0": 15.2, "t1": 17.6 }
+      ]
+    },
+    {
+      "style": "crt_poster",
+      "t0": 17.6,
+      "t1": 20.0,
+      "lines": [
+        { "text": "Stay until the morning", "t0": 17.6, "t1": 20.0 }
+      ]
+    }
+  ]
+}

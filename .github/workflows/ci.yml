@@ -21,9 +21,5 @@ jobs:
         run: cargo test --no-default-features
       - name: Run unit & conformance tests
         run: cargo test
-      - name: Run dark-story Python toolkit tests
-        run: python3 -m unittest discover -s skills/dark-story/tests -v
-      - name: Run reanimate Python toolkit tests
-        run: python3 -m unittest discover -s skills/reanimate/tests -v
       - name: Build release-fast binary
         run: cargo build --profile release-fast

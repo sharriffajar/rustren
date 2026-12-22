@@ -9,70 +9,10 @@
   },
   "genre_skills": [
     {
-      "name": "caption-clips",
-      "path": "skills/caption-clips/SKILL.md",
-      "category": "captions",
-      "description": "Turn talking-head sources into 9:16 vertical clips with word-level karaoke captions."
-    },
-    {
-      "name": "dark-story",
-      "path": "skills/dark-story/SKILL.md",
-      "category": "narrative",
-      "description": "Production blueprint for dark-story, horror folklore, shadow-puppet (wayang/kelir), and 2D cut-out rigging."
-    },
-    {
-      "name": "editorial-data",
-      "path": "skills/editorial-data/SKILL.md",
-      "category": "data",
-      "description": "News reels, data storytelling, animated charts, lower-thirds, and narrated caption videos."
-    },
-    {
-      "name": "living-diorama",
-      "path": "skills/living-diorama/SKILL.md",
-      "category": "cinematic-25d",
-      "description": "2.5D living dioramas, motion comics, and cinematic photo/illustration dramatizations."
-    },
-    {
       "name": "lyric-video",
       "path": "skills/lyric-video/SKILL.md",
       "category": "music",
-      "description": "9:16 lyric/karaoke videos from .lrc files with audio-reactive RMS keyframes."
-    },
-    {
-      "name": "product-showcase",
-      "path": "skills/product-showcase/SKILL.md",
-      "category": "product",
-      "description": "SaaS/UI demos, terminal and code walkthroughs, feature launches, and 2.5D product carousels."
-    },
-    {
-      "name": "reanimate",
-      "path": "skills/reanimate/SKILL.md",
-      "category": "style-transfer",
-      "description": "Dissect a reference video/GIF/still into a reusable style spec and author an original rustren scene."
-    },
-    {
-      "name": "retro-print",
-      "path": "skills/retro-print/SKILL.md",
-      "category": "print",
-      "description": "Risograph prints, halftone dossiers, silkscreen posters, and vintage film-textured videos."
-    },
-    {
-      "name": "simple-motion",
-      "path": "skills/simple-motion/SKILL.md",
-      "category": "motion-graphics",
-      "description": "Flat 2D kinetic motion-graphics videos, typography openers, and social explainers."
-    },
-    {
-      "name": "sketch-explainer",
-      "path": "skills/sketch-explainer/SKILL.md",
-      "category": "explainer",
-      "description": "Whiteboard explainers, chalkboard lessons, sketchnotes, and progressive stroke-draw reveals."
-    },
-    {
-      "name": "stick-figure",
-      "path": "skills/stick-figure/SKILL.md",
-      "category": "character",
-      "description": "Native browserless stick-figure cartoon explainers and multi-shot silent visual stories."
+      "description": "High-craft kinetic lyric videos (1:1 or 9:16) with a 33-technique playbook and 7 presets: frost focus-pull, card_echo 3D gloss card, neon glow + hollow outlines + letter-scatter, bw_invert polarity flips, crimson_depth polarized serif, wall 3D anchor-chain pivot, and crt_poster."
     }
   ]
 }
