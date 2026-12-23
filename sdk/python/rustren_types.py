@@ -238,7 +238,7 @@ class TextLayer(TypedDict, total=False):
     """TextLayer."""
     type: Literal["text"]
     content: str
-    dynamic: dict[str, Any]
+    dynamic: Union[dict[str, Any], dict[str, Any], dict[str, Any]]
     spans: list[TextSpan]
     font_size: float
     line_height: float

@@ -1398,8 +1398,51 @@
           "type": "string"
         },
         "dynamic": {
-          "type": "object",
-          "description": "Declarative dynamic text: typewriter, counter, or timecode mode"
+          "description": "Declarative dynamic text: typewriter, counter, or timecode mode",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["mode", "text"],
+              "additionalProperties": false,
+              "properties": {
+                "mode": { "const": "typewriter" },
+                "text": { "type": "string" },
+                "start_sec": { "type": "number" },
+                "end_sec": { "type": "number" },
+                "cursor": { "type": "string" }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["mode", "from", "to"],
+              "additionalProperties": false,
+              "properties": {
+                "mode": { "const": "counter" },
+                "from": { "type": "number" },
+                "to": { "type": "number" },
+                "decimals": { "type": "integer", "minimum": 0, "default": 0 },
+                "prefix": { "type": "string", "default": "" },
+                "suffix": { "type": "string", "default": "" },
+                "start_sec": { "type": "number" },
+                "end_sec": { "type": "number" },
+                "easing": { "$ref": "#/$defs/Easing" }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["mode"],
+              "additionalProperties": false,
+              "properties": {
+                "mode": { "const": "timecode" },
+                "format": {
+                  "type": "string",
+                  "enum": ["mm:ss", "mm:ss.cc", "hh:mm:ss"],
+                  "default": "mm:ss"
+                },
+                "offset_sec": { "type": "number", "default": 0.0 }
+              }
+            }
+          ]
         },
         "anchor": {
           "enum": [
