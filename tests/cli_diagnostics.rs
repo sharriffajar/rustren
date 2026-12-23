@@ -434,6 +434,20 @@ fn doctor_and_init_templates_work_zero_clone() {
             .iter()
             .any(|c| c["name"] == "ffmpeg" && c["status"] == "ok")
     );
+    let gpu_check = doc_json["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "gpu_3d")
+        .expect("doctor must report gpu_3d tier diagnostic");
+    assert_eq!(gpu_check["status"], "ok");
+    let gpu_detail = gpu_check["detail"].as_str().unwrap_or("");
+    assert!(
+        gpu_detail.contains("tier1_rt")
+            || gpu_detail.contains("tier2_compute_bvh")
+            || gpu_detail.contains("tier3_cpu"),
+        "gpu_3d detail must identify tier, got: {gpu_detail}"
+    );
 
     // Zero-clone template (`2d`) scaffolds a valid scene that passes `rustren validate`!
     {

@@ -1,6 +1,6 @@
 use super::{AccelerationStructure, Buffer, Context, Device};
 use ash::vk;
-use std::{cell::Cell, io::Cursor, rc::Rc};
+use std::{cell::Cell, io::Cursor, sync::Arc};
 
 pub(crate) struct Library;
 
@@ -11,7 +11,7 @@ pub(crate) enum Arg<'a> {
 }
 
 pub(crate) struct ComputePipeline {
-    ctx: Rc<Context>,
+    ctx: Arc<Context>,
     raw: Cell<vk::Pipeline>,
     code: &'static [u8],
     name: &'static str,
@@ -146,7 +146,7 @@ impl Drop for ComputePipeline {
 }
 
 pub(crate) struct CommandQueue {
-    ctx: Rc<Context>,
+    ctx: Arc<Context>,
     pool: vk::CommandPool,
 }
 
@@ -226,7 +226,7 @@ impl CommandQueue {
         .map_err(|e| e.to_string())?;
         let result = self.submit(|cmd| {
             for &(pso, args, w, h) in passes {
-                if args.len() != pso.count || !Rc::ptr_eq(&pso.ctx, &self.ctx) {
+                if args.len() != pso.count || !Arc::ptr_eq(&pso.ctx, &self.ctx) {
                     return Err("invalid Vulkan pass layout".into());
                 }
                 let groups = [w.div_ceil(8), h.div_ceil(8)];
@@ -253,7 +253,7 @@ impl CommandQueue {
                         .dst_binding(index as u32);
                     match arg {
                         Arg::Buffer(b)
-                            if Rc::ptr_eq(&self.ctx, &b.ctx) && !(pso.rays && index == 0) =>
+                            if Arc::ptr_eq(&self.ctx, &b.ctx) && !(pso.rays && index == 0) =>
                         {
                             let info = [vk::DescriptorBufferInfo::default()
                                 .buffer(b.raw)
@@ -268,7 +268,7 @@ impl CommandQueue {
                             }
                         }
                         Arg::Accel(a)
-                            if pso.rays && index == 0 && Rc::ptr_eq(&self.ctx, a.context()) =>
+                            if pso.rays && index == 0 && Arc::ptr_eq(&self.ctx, a.context()) =>
                         {
                             let handles = [a.handle()];
                             let mut as_write =

@@ -225,7 +225,7 @@ fn detect_video_encoder_with(
 /// Set `RUSTREN_HW_ENCODER=off` (or `0`/`cpu`) to force `libx264`, or an explicit
 /// encoder name (`h264_nvenc`, `h264_amf`, `h264_videotoolbox`, `h264_qsv`,
 /// `h264_vaapi`).
-fn detect_video_encoder() -> &'static str {
+pub(crate) fn detect_video_encoder() -> &'static str {
     static CACHED: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     CACHED.get_or_init(|| {
         let mode = std::env::var("RUSTREN_HW_ENCODER").unwrap_or_default();

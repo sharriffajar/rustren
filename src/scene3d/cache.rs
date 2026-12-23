@@ -188,4 +188,6 @@ pub fn load_or_get(
 
 pub fn clear_cache() {
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    #[cfg(feature = "gpu")]
+    super::gpu::trim_idle_scratch();
 }

@@ -20,6 +20,9 @@ use jolteon_ir::{
     kelvin_to_rgb,
 };
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_SCENE3D_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug)]
 pub struct Scene3dOptions {
@@ -126,6 +129,8 @@ pub struct Scene3dFrame {
 }
 
 pub struct Scene3dBridge {
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    scene_id: u64,
     pub scene: Scene,
     pub config: RenderConfig,
     /// Backend actually selected after resolving the requested option.
@@ -136,12 +141,37 @@ pub struct Scene3dBridge {
     history: TemporalHistory,
     geometry_dirty: bool,
     env_dirty: bool,
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    gpu_topology_gen: u64,
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    gpu_pose_gen: u64,
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    gpu_material_gen: u64,
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    gpu_env_gen: u64,
     studio: StudioConfig,
     node_transform_tracks: Vec<ResolvedTransformTrack>,
     node_visible_tracks: Vec<ResolvedVisibleTrack>,
     node_emissive_tracks: Vec<ResolvedEmissiveTrack>,
     pub bvh_rebuilds: u64,
     pub env_rebuilds: u64,
+    #[cfg(feature = "gpu")]
+    pub gpu_uploads: u64,
+    #[cfg(feature = "gpu")]
+    pub gpu_cache_hits: u64,
+    #[cfg(feature = "gpu")]
+    pub gpu_tlas_rebuilds: u64,
+    #[cfg(feature = "gpu")]
+    pub gpu_material_updates: u64,
+    #[cfg(feature = "gpu")]
+    pub gpu_env_updates: u64,
+}
+
+impl Drop for Scene3dBridge {
+    fn drop(&mut self) {
+        #[cfg(feature = "gpu")]
+        super::gpu::evict_scene(self.scene_id);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -336,6 +366,7 @@ impl Scene3dBridge {
 
         let studio = StudioConfig::from_options(&opts);
         let mut bridge = Self {
+            scene_id: NEXT_SCENE3D_ID.fetch_add(1, Ordering::Relaxed),
             scene,
             config: cfg,
             backend,
@@ -345,12 +376,26 @@ impl Scene3dBridge {
             history: TemporalHistory::new(),
             geometry_dirty: true,
             env_dirty: true,
+            gpu_topology_gen: 1,
+            gpu_pose_gen: 0,
+            gpu_material_gen: 0,
+            gpu_env_gen: 0,
             studio,
             node_transform_tracks,
             node_visible_tracks,
             node_emissive_tracks,
             bvh_rebuilds: 0,
             env_rebuilds: 0,
+            #[cfg(feature = "gpu")]
+            gpu_uploads: 0,
+            #[cfg(feature = "gpu")]
+            gpu_cache_hits: 0,
+            #[cfg(feature = "gpu")]
+            gpu_tlas_rebuilds: 0,
+            #[cfg(feature = "gpu")]
+            gpu_material_updates: 0,
+            #[cfg(feature = "gpu")]
+            gpu_env_updates: 0,
         };
         bridge.set_camera(
             opts.camera_az,
@@ -498,9 +543,10 @@ impl Scene3dBridge {
         self.scene.camera.focus_distance = d;
     }
 
-    fn advance_to_time(&mut self, time_sec: f32) -> (bool, bool) {
+    fn advance_to_time(&mut self, time_sec: f32) -> (bool, bool, bool) {
         let mut pose_changed = false;
         let mut visibility_changed = false;
+        let mut emissive_changed = false;
         if let Some(anim) = &self.animator {
             let deltas: Vec<(usize, NodeDelta)> = self
                 .node_transform_tracks
@@ -552,14 +598,58 @@ impl Scene3dBridge {
                     mat.pbr.emission_color = pose.color;
                     mat.pbr.emission_luminance = pose.intensity;
                     mat.pbr.recompute_flags();
+                    emissive_changed = true;
                 }
             }
         }
-        (pose_changed, visibility_changed)
+        if pose_changed || visibility_changed {
+            self.gpu_pose_gen = self.gpu_pose_gen.wrapping_add(1);
+        }
+        if emissive_changed {
+            self.gpu_material_gen = self.gpu_material_gen.wrapping_add(1);
+        }
+        (pose_changed, visibility_changed, emissive_changed)
+    }
+
+    #[cfg(feature = "gpu")]
+    fn has_dynamic_gpu_objects(&self) -> bool {
+        self.animator.as_ref().is_some_and(|a| a.is_animated())
+            || !self.node_transform_tracks.is_empty()
+            || !self.node_visible_tracks.is_empty()
+    }
+
+    fn ensure_baked_env(&mut self) -> f64 {
+        let t_ibl = std::time::Instant::now();
+        if self.env.is_none() || self.env_dirty {
+            self.env = Some(BakedEnv::build(&self.scene.env));
+            self.env_rebuilds += 1;
+            self.gpu_env_gen = self.gpu_env_gen.wrapping_add(1);
+            self.env_dirty = false;
+        }
+        t_ibl.elapsed().as_secs_f64() * 1000.0
     }
 
     /// Render just the straight-alpha RGBA8 frame on the GPU hot path (GPU tonemap, no AOV
     /// readback/audit/CPU postfx), falling back to `render_at` for CPU/Path/auto-exposure.
+    #[cfg(feature = "gpu")]
+    fn record_gpu_sync(&mut self, report: super::gpu::GpuSyncReport) {
+        if report.uploaded {
+            self.gpu_uploads += 1;
+        }
+        if report.cache_hit {
+            self.gpu_cache_hits += 1;
+        }
+        if report.tlas_rebuilt {
+            self.gpu_tlas_rebuilds += 1;
+        }
+        if report.materials_updated {
+            self.gpu_material_updates += 1;
+        }
+        if report.env_updated {
+            self.gpu_env_updates += 1;
+        }
+    }
+
     pub fn render_rgba8_at(
         &mut self,
         time_sec: f32,
@@ -571,21 +661,43 @@ impl Scene3dBridge {
             #[cfg(feature = "gpu")]
             {
                 self.advance_to_time(time_sec);
+                if self.geometry_dirty {
+                    self.gpu_topology_gen = self.gpu_topology_gen.wrapping_add(1);
+                    self.geometry_dirty = false;
+                }
+                let ibl_ms = self.ensure_baked_env();
+                let sync = super::gpu::GpuSceneSync {
+                    scene_id: self.scene_id,
+                    dynamic_objects: self.has_dynamic_gpu_objects(),
+                    topology_gen: self.gpu_topology_gen,
+                    pose_gen: self.gpu_pose_gen,
+                    material_gen: self.gpu_material_gen,
+                    env_gen: self.gpu_env_gen,
+                };
+                let env = self.env.as_ref().expect("baked env initialized");
                 let t_render = std::time::Instant::now();
-                let rgba8 = super::gpu::render_scene_gpu_rgba8(&self.scene, &self.config)?;
-                let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
+                let (rgba8, report) =
+                    super::gpu::render_scene_gpu_rgba8_cached(&self.scene, env, &self.config, sync)?;
+                self.record_gpu_sync(report);
+                let total_ms = t_render.elapsed().as_secs_f64() * 1000.0;
+                let render_ms = (total_ms - report.sync_ms).max(0.0);
                 if std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some() {
                     let device = super::gpu::device_name().unwrap_or_else(|| "unknown".into());
                     eprintln!(
-                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({device}) engine={:?} {}x{} spp={} bvh_or_load_ms=0.00 ibl_setup_ms=0.00 render_pixels_ms={render_ms:.2}",
-                        self.config.engine, self.config.width, self.config.height, self.config.spp,
+                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({device}) engine={:?} {}x{} spp={} gpu_sync={} bvh_or_load_ms={:.2} ibl_setup_ms={ibl_ms:.2} render_pixels_ms={render_ms:.2}",
+                        self.config.engine,
+                        self.config.width,
+                        self.config.height,
+                        self.config.spp,
+                        report.sync_kind,
+                        report.sync_ms,
                     );
                 }
                 return Ok((
                     rgba8,
                     Scene3dStageTimings {
-                        bvh_or_load_ms: 0.0,
-                        ibl_setup_ms: 0.0,
+                        bvh_or_load_ms: report.sync_ms,
+                        ibl_setup_ms: ibl_ms,
                         render_pixels_ms: render_ms,
                     },
                 ));
@@ -601,19 +713,41 @@ impl Scene3dBridge {
 
     pub fn render_at(&mut self, time_sec: f32) -> Result<Scene3dFrame, String> {
         let t_bvh = std::time::Instant::now();
-        let (pose_changed, visibility_changed) = self.advance_to_time(time_sec);
+        let (pose_changed, visibility_changed, _emissive_changed) = self.advance_to_time(time_sec);
 
         if self.backend == ResolvedScene3dBackend::Gpu {
             #[cfg(feature = "gpu")]
             {
+                if self.geometry_dirty {
+                    self.gpu_topology_gen = self.gpu_topology_gen.wrapping_add(1);
+                    self.geometry_dirty = false;
+                }
+                let ibl_ms = self.ensure_baked_env();
+                let sync = super::gpu::GpuSceneSync {
+                    scene_id: self.scene_id,
+                    dynamic_objects: self.has_dynamic_gpu_objects(),
+                    topology_gen: self.gpu_topology_gen,
+                    pose_gen: self.gpu_pose_gen,
+                    material_gen: self.gpu_material_gen,
+                    env_gen: self.gpu_env_gen,
+                };
+                let env = self.env.as_ref().expect("baked env initialized");
                 let t_render = std::time::Instant::now();
-                let out = super::gpu::render_scene_gpu(&self.scene, &self.config)?;
-                let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
+                let (out, report) =
+                    super::gpu::render_scene_gpu_cached(&self.scene, env, &self.config, sync)?;
+                self.record_gpu_sync(report);
+                let total_ms = t_render.elapsed().as_secs_f64() * 1000.0;
+                let render_ms = (total_ms - report.sync_ms).max(0.0);
                 if std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some() {
                     let device = super::gpu::device_name().unwrap_or_else(|| "unknown".into());
                     eprintln!(
-                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({device}) engine={:?} {}x{} spp={} bvh_or_load_ms=0.00 ibl_setup_ms=0.00 render_pixels_ms={render_ms:.2}",
-                        self.config.engine, self.config.width, self.config.height, self.config.spp,
+                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({device}) engine={:?} {}x{} spp={} gpu_sync={} bvh_or_load_ms={:.2} ibl_setup_ms={ibl_ms:.2} render_pixels_ms={render_ms:.2}",
+                        self.config.engine,
+                        self.config.width,
+                        self.config.height,
+                        self.config.spp,
+                        report.sync_kind,
+                        report.sync_ms,
                     );
                 }
                 return Ok(Scene3dFrame {
@@ -621,8 +755,8 @@ impl Scene3dBridge {
                     audit: out.audit,
                     summary: out.summary,
                     timings: Scene3dStageTimings {
-                        bvh_or_load_ms: 0.0,
-                        ibl_setup_ms: 0.0,
+                        bvh_or_load_ms: report.sync_ms,
+                        ibl_setup_ms: ibl_ms,
                         render_pixels_ms: render_ms,
                     },
                 });
@@ -653,14 +787,7 @@ impl Scene3dBridge {
             bvh.refit(&self.scene);
         }
         let bvh_ms = t_bvh.elapsed().as_secs_f64() * 1000.0;
-        let t_ibl = std::time::Instant::now();
-        let env_rebuilt = self.env.is_none() || self.env_dirty;
-        if env_rebuilt {
-            self.env = Some(BakedEnv::build(&self.scene.env));
-            self.env_rebuilds += 1;
-            self.env_dirty = false;
-        }
-        let ibl_ms = t_ibl.elapsed().as_secs_f64() * 1000.0;
+        let ibl_ms = self.ensure_baked_env();
 
         // Each output frame is an independent render; `taa_frames > 1` still
         // accumulates Halton subframes inside this call.
@@ -1302,5 +1429,179 @@ mod tests {
         assert!((bridge.scene.camera.pos - bridge.scene.camera.target).len() - 3.5 < 1e-4);
         let _ = bridge.render_at(0.0).unwrap();
         assert_eq!(bridge.bvh_rebuilds, rebuilds);
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn gpu_resident_cache_reuses_blas_for_camera_and_updates_tlas_and_materials() {
+        if super::super::gpu::probe_gpu().is_err() {
+            // Headless CI / machines without a compatible Vulkan/Metal ray-query adapter.
+            return;
+        }
+
+        // 1. Static geometry + camera orbit: single upload, zero TLAS rebuilds, cache hits on orbit.
+        let cam_opts = Scene3dOptions {
+            width: 64,
+            height: 64,
+            transparent: false,
+            backend: Scene3dBackend::Gpu,
+            engine: RenderEngineKind::Fast,
+            spp: 1,
+            taa_frames: 1,
+            csm_cascades: Some(1),
+            strict: false,
+            studio_cyclorama: true,
+            studio_preset: "clean_white".into(),
+            ..Default::default()
+        };
+        {
+            let mut bridge = Scene3dBridge::load(&cube_path(), cam_opts).unwrap();
+            assert_eq!(bridge.backend, ResolvedScene3dBackend::Gpu);
+            let (f0, _) = bridge.render_rgba8_at(0.0).unwrap();
+            assert_eq!(bridge.env_rebuilds, 1);
+            assert_eq!(bridge.gpu_uploads, 1);
+            assert_eq!(bridge.gpu_cache_hits, 0);
+
+            bridge.frame_camera(70.0, 28.0, 0.72, true);
+            let (f1, _) = bridge.render_rgba8_at(0.0).unwrap();
+            bridge.frame_camera(115.0, 32.0, 0.72, true);
+            let (f2, _) = bridge.render_rgba8_at(0.0).unwrap();
+            assert_ne!(f0, f1);
+            assert_ne!(f1, f2);
+            assert_eq!(bridge.env_rebuilds, 1);
+            assert_eq!(
+                bridge.gpu_uploads, 1,
+                "camera orbit must reuse resident GPU BLAS/textures"
+            );
+            assert_eq!(bridge.gpu_cache_hits, 2);
+            assert_eq!(bridge.gpu_tlas_rebuilds, 0);
+            assert_eq!(bridge.gpu_material_updates, 0);
+        }
+
+        // 2. Dynamic node transforms + visibility toggle (starts hidden!) + emissive ramp with cyclorama.
+        // Regression test: omitting hidden dynamic instances from TLAS must never drop trailing cyclorama.
+        let glb = build_animated_triangle_glb();
+        let tmp = std::env::temp_dir().join(format!(
+            "rustren_gpu_resident_anim_{}.glb",
+            std::process::id()
+        ));
+        fs::write(&tmp, &glb).unwrap();
+        let anim_opts = Scene3dOptions {
+            width: 64,
+            height: 64,
+            transparent: false,
+            backend: Scene3dBackend::Gpu,
+            engine: RenderEngineKind::Fast,
+            spp: 1,
+            taa_frames: 1,
+            csm_cascades: Some(1),
+            strict: false,
+            studio_cyclorama: true,
+            studio_preset: "clean_white".into(),
+            node_transforms: vec![crate::schema::NodeTransformSpec {
+                node: "tri".into(),
+                keyframes: vec![
+                    crate::schema::NodeTransformKeyframe {
+                        time: 0.0,
+                        translation: Some([0.0, 0.0, 0.0]),
+                        ..Default::default()
+                    },
+                    crate::schema::NodeTransformKeyframe {
+                        time: 0.1,
+                        translation: Some([0.0, 0.08, 0.0]),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            node_visible: vec![crate::schema::NodeVisibleSpec {
+                node: "tri".into(),
+                visible: true,
+                keyframes: vec![
+                    crate::schema::NodeVisibleKeyframe {
+                        time: 0.0,
+                        visible: false,
+                    },
+                    crate::schema::NodeVisibleKeyframe {
+                        time: 0.1,
+                        visible: true,
+                    },
+                ],
+            }],
+            node_emissive: vec![crate::schema::NodeEmissiveSpec {
+                node: "tri".into(),
+                color: Some("#FF8040".into()),
+                keyframes: vec![
+                    crate::schema::NodeEmissiveKeyframe {
+                        time: 0.0,
+                        intensity: Some(0.0),
+                        ..Default::default()
+                    },
+                    crate::schema::NodeEmissiveKeyframe {
+                        time: 0.2,
+                        intensity: Some(4.0),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        {
+            let mut bridge = Scene3dBridge::load(&tmp, anim_opts).unwrap();
+            let (f_hidden, _) = bridge.render_rgba8_at(0.0).unwrap();
+            let bright_cyc = f_hidden
+                .chunks_exact(4)
+                .filter(|p| p[0].max(p[1]).max(p[2]) > 80)
+                .count();
+            assert!(
+                bright_cyc > 1000,
+                "clean_white cyclorama must stay visible when dynamic node is hidden (got {bright_cyc} bright px)"
+            );
+            let (f_vis, _) = bridge.render_rgba8_at(0.1).unwrap();
+            let (f_glow, _) = bridge.render_rgba8_at(0.2).unwrap();
+            assert_ne!(f_hidden, f_vis);
+            assert_eq!(f_glow.len(), 64 * 64 * 4);
+            assert_eq!(
+                bridge.gpu_uploads, 1,
+                "animated scene must keep BLAS resident across pose/visibility/emissive changes"
+            );
+            assert_eq!(bridge.gpu_cache_hits, 2);
+            assert!(
+                bridge.gpu_tlas_rebuilds > 0,
+                "pose/visibility change must trigger TLAS rebuild"
+            );
+            assert!(
+                bridge.gpu_material_updates >= 2,
+                "emissive ramp must update GPU material buffer in place"
+            );
+        }
+        let _ = fs::remove_file(&tmp);
+
+        // 3. Path-traced engine also reuses resident GPU scene across camera orbit.
+        let path_opts = Scene3dOptions {
+            width: 48,
+            height: 48,
+            transparent: false,
+            backend: Scene3dBackend::Gpu,
+            engine: RenderEngineKind::Path,
+            spp: 2,
+            strict: false,
+            studio_cyclorama: true,
+            studio_preset: "dark_studio".into(),
+            ..Default::default()
+        };
+        {
+            let mut bridge = Scene3dBridge::load(&cube_path(), path_opts).unwrap();
+            let p0 = bridge.render_at(0.0).unwrap();
+            bridge.frame_camera(85.0, 25.0, 0.72, true);
+            let p1 = bridge.render_at(0.0).unwrap();
+            assert_eq!(p0.audit.nan_count, 0);
+            assert_eq!(p1.audit.nan_count, 0);
+            assert_ne!(p0.rgba8, p1.rgba8);
+            assert_eq!(bridge.gpu_uploads, 1);
+            assert_eq!(bridge.gpu_cache_hits, 1);
+            assert_eq!(bridge.gpu_tlas_rebuilds, 0);
+        }
     }
 }

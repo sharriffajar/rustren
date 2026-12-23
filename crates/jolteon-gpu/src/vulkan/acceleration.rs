@@ -2,7 +2,7 @@ use super::buffer::MemoryAccess;
 use super::{Buffer, CommandQueue, Context, Device};
 use crate::upload::{BlasMeshDesc, GpuVertex, TlasInstanceDesc};
 use ash::vk;
-use std::rc::Rc;
+use std::sync::Arc;
 
 struct Structure {
     raw: vk::AccelerationStructureKHR,
@@ -24,14 +24,30 @@ pub struct AccelerationStructure {
     top: Structure,
     // Traversal through the TLAS still references all BLASes after the build completes.
     _bottoms: Vec<Structure>,
+    blas_addrs: Vec<u64>,
 }
 
 impl AccelerationStructure {
     pub(super) fn handle(&self) -> vk::AccelerationStructureKHR {
         self.top.raw
     }
-    pub(super) fn context(&self) -> &Rc<Context> {
+    pub(super) fn context(&self) -> &Arc<Context> {
         &self.top.backing.ctx
+    }
+    /// Rebuild only the top-level acceleration structure (TLAS) from updated instance transforms
+    /// and visibility masks while reusing all resident bottom-level acceleration structures (BLAS).
+    pub(crate) fn rebuild_tlas(
+        &mut self,
+        device: &Device,
+        queue: &CommandQueue,
+        instances: &[TlasInstanceDesc],
+    ) -> Result<(), String> {
+        if instances.is_empty() {
+            return Err("Vulkan HW-BVH: empty instance list for TLAS rebuild".into());
+        }
+        let new_top = device.build_tlas_structure(queue, &self.blas_addrs, instances)?;
+        self.top = new_top;
+        Ok(())
     }
 }
 
@@ -173,6 +189,22 @@ impl Device {
             bottoms.push(blas);
         }
 
+        let top = self.build_tlas_structure(queue, &blas_addrs, instances)?;
+        Ok(AccelerationStructure {
+            top,
+            _bottoms: bottoms,
+            blas_addrs,
+        })
+    }
+
+    fn build_tlas_structure(
+        &self,
+        queue: &CommandQueue,
+        blas_addrs: &[u64],
+        instances: &[TlasInstanceDesc],
+    ) -> Result<Structure, String> {
+        let input = vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
+            | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
         let vk_insts: Vec<vk::AccelerationStructureInstanceKHR> = instances
             .iter()
             .enumerate()
@@ -215,15 +247,11 @@ impl Device {
             .geometry_type(vk::GeometryTypeKHR::INSTANCES)
             .geometry(vk::AccelerationStructureGeometryDataKHR { instances: data });
         let inst_count = u32::try_from(vk_insts.len()).map_err(|_| "too many Vulkan instances")?;
-        let top = self.build_structure(
+        self.build_structure(
             queue,
             vk::AccelerationStructureTypeKHR::TOP_LEVEL,
             geometry,
             inst_count,
-        )?;
-        Ok(AccelerationStructure {
-            top,
-            _bottoms: bottoms,
-        })
+        )
     }
 }

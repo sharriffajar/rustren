@@ -34,8 +34,9 @@ mod imp {
         MetalComputePipeline as ComputePipeline, MetalDevice as Device, MetalLibrary as Library,
     };
     use crate::upload::{
-        build_frame_params, pack_unique_meshes_into, plan_instanced_scene, GpuFrameParams,
-        GpuNeuralParams, GpuPixelOut, GpuPostParams, GpuVertex,
+        build_frame_params, pack_dynamic_instances, pack_env_only, pack_materials_only,
+        pack_unique_meshes_into, plan_instanced_scene_ex, DynamicInstanceBinding, GpuFrameParams,
+        GpuInstance, GpuMaterial, GpuNeuralParams, GpuPixelOut, GpuPostParams, GpuVertex,
     };
     #[cfg(target_os = "macos")]
     use crate::upload::{pack_scene_metadata_only, pack_textures_into, plan_texture_heap};
@@ -355,6 +356,11 @@ mod imp {
         pub has_transmissive: bool,
         pub has_alpha_mask: bool,
         pub has_area_lights: bool,
+        dynamic_bindings: Vec<DynamicInstanceBinding>,
+        plan_has_transmissive: bool,
+        plan_has_alpha_mask: bool,
+        num_instances: usize,
+        num_materials: usize,
     }
 
     impl GpuUploadedScene {
@@ -367,10 +373,28 @@ mod imp {
             include_hulls: bool,
             lod_level: u8,
         ) -> Result<Self, String> {
-            let plan = plan_instanced_scene(scene, include_hulls, lod_level);
+            Self::upload_scene_with_options(ctx, scene, env, include_hulls, lod_level, false)
+        }
+
+        /// Upload a resident scene, optionally retaining per-object local BLASes (`dynamic_objects`)
+        /// so subsequent animated frames can update transforms/visibility via fast TLAS-only rebuilds.
+        pub fn upload_scene_with_options(
+            ctx: &GpuContext,
+            scene: &Scene,
+            env: &BakedEnv,
+            include_hulls: bool,
+            lod_level: u8,
+            dynamic_objects: bool,
+        ) -> Result<Self, String> {
+            let plan = plan_instanced_scene_ex(scene, include_hulls, lod_level, dynamic_objects);
             if plan.total_tris == 0 || plan.total_verts == 0 || plan.tlas_instances.is_empty() {
                 return Err("GPU HW-BVH: empty scene geometry".into());
             }
+            let plan_has_trans = plan.has_transmissive;
+            let plan_has_alpha = plan.has_alpha_mask;
+            let num_instances = plan.gpu_instances.len().max(plan.dynamic_bindings.len());
+            let num_materials = scene.materials.len();
+            let dynamic_bindings = plan.dynamic_bindings.clone();
 
             #[cfg(target_os = "macos")]
             {
@@ -402,8 +426,13 @@ mod imp {
                         &plan.meshes,
                         &plan.tlas_instances,
                         || {
-                            let instances =
-                                ctx.device.new_buffer_from_slice(&plan.gpu_instances)?;
+                            let mut instances = ctx
+                                .device
+                                .new_buffer_empty(num_instances.max(1) * std::mem::size_of::<GpuInstance>())?;
+                            if !plan.gpu_instances.is_empty() {
+                                instances.as_mut_slice::<GpuInstance>(plan.gpu_instances.len())
+                                    .copy_from_slice(&plan.gpu_instances);
+                            }
                             let tex_plan = plan_texture_heap(scene);
                             let mut tex_pixels =
                                 ctx.device.new_buffer_empty(tex_plan.total_bytes)?;
@@ -488,6 +517,11 @@ mod imp {
                     has_transmissive,
                     has_alpha_mask,
                     has_area_lights,
+                    dynamic_bindings,
+                    plan_has_transmissive: plan_has_trans,
+                    plan_has_alpha_mask: plan_has_alpha,
+                    num_instances,
+                    num_materials,
                 })
             }
 
@@ -507,7 +541,14 @@ mod imp {
                 let verts = ctx.device.new_buffer_from_slice(&v_vec)?;
                 let tri_indices = ctx.device.new_buffer_from_slice(&i_vec)?;
                 let tri_mats = ctx.device.new_buffer_from_slice(&m_vec)?;
-                let instances = ctx.device.new_buffer_from_slice(&plan.gpu_instances)?;
+                let mut instances = ctx
+                    .device
+                    .new_buffer_empty(num_instances.max(1) * std::mem::size_of::<GpuInstance>())?;
+                if !plan.gpu_instances.is_empty() {
+                    instances
+                        .as_mut_slice::<GpuInstance>(plan.gpu_instances.len())
+                        .copy_from_slice(&plan.gpu_instances);
+                }
                 let packed = pack_scene_non_geometry_only(
                     scene,
                     env,
@@ -523,8 +564,73 @@ mod imp {
                     tri_mats,
                     instances,
                     packed,
+                    dynamic_bindings,
+                    plan_has_trans,
+                    plan_has_alpha,
+                    num_instances,
+                    num_materials,
                 )
             }
+        }
+
+        /// Rebuild only the TLAS and update the `instances` GPU buffer from current object
+        /// transforms and visibility flags while keeping all BLASes, vertices, textures, and env resident.
+        pub fn update_instances(&mut self, ctx: &GpuContext, scene: &Scene) -> Result<(), String> {
+            if self.dynamic_bindings.is_empty() {
+                return Err("resident GPU scene was not uploaded with dynamic_objects=true".into());
+            }
+            let (tlas_instances, gpu_instances) =
+                pack_dynamic_instances(scene, &self.dynamic_bindings);
+            if gpu_instances.len() <= self.num_instances {
+                if !gpu_instances.is_empty() {
+                    self.instances
+                        .as_mut_slice::<GpuInstance>(gpu_instances.len())
+                        .copy_from_slice(&gpu_instances);
+                }
+            } else {
+                self.instances = ctx.device.new_buffer_from_slice(&gpu_instances)?;
+                self.num_instances = gpu_instances.len();
+            }
+            self.accel
+                .rebuild_tlas(&ctx.device, &ctx.queue, &tlas_instances)
+        }
+
+        /// Update only the GPU material table (e.g. for animated `node_emissive` tracks) without
+        /// touching geometry, BLAS/TLAS, textures, or environment maps.
+        pub fn update_materials(&mut self, ctx: &GpuContext, scene: &Scene) -> Result<(), String> {
+            let (materials, shader_ops, has_trans, has_alpha) =
+                pack_materials_only(scene, self.plan_has_transmissive, self.plan_has_alpha_mask);
+            if materials.len() == self.num_materials && !materials.is_empty() {
+                self.materials
+                    .as_mut_slice::<GpuMaterial>(self.num_materials)
+                    .copy_from_slice(&materials);
+            } else {
+                self.materials = ctx.device.new_buffer_from_slice(&materials)?;
+                self.num_materials = materials.len();
+            }
+            if shader_ops.len() * std::mem::size_of::<jolteon_ir::SvmOp>()
+                != self.shader_ops.len_bytes()
+            {
+                self.shader_ops = ctx.device.new_buffer_from_slice(&shader_ops)?;
+            }
+            self.has_transmissive = has_trans;
+            self.has_alpha_mask = has_alpha;
+            Ok(())
+        }
+
+        /// Update only the GPU environment & world-volume buffers from a newly baked [`BakedEnv`].
+        pub fn update_env(
+            &mut self,
+            ctx: &GpuContext,
+            scene: &Scene,
+            env: &BakedEnv,
+        ) -> Result<(), String> {
+            let packed = pack_env_only(scene, env);
+            self.env_header = ctx.device.new_buffer_from_slice(&[packed.env_header])?;
+            self.env_pixels = ctx.device.new_buffer_from_slice(&packed.env_pixels)?;
+            self.env_row_cdf = ctx.device.new_buffer_from_slice(&packed.env_row_cdf)?;
+            self.env_cond_cdf = ctx.device.new_buffer_from_slice(&packed.env_cond_cdf)?;
+            Ok(())
         }
 
         pub fn upload(
@@ -547,6 +653,11 @@ mod imp {
             tri_mats: Buffer,
             instances: Buffer,
             packed: PackedNonGeometryArrays,
+            dynamic_bindings: Vec<DynamicInstanceBinding>,
+            plan_has_transmissive: bool,
+            plan_has_alpha_mask: bool,
+            num_instances: usize,
+            num_materials: usize,
         ) -> Result<Self, String> {
             let materials = ctx.device.new_buffer_from_slice(&packed.materials)?;
             let tex_descs = ctx.device.new_buffer_from_slice(&packed.tex_descs)?;
@@ -579,7 +690,104 @@ mod imp {
                 has_transmissive: packed.has_transmissive,
                 has_alpha_mask: packed.has_alpha_mask,
                 has_area_lights: packed.has_area_lights,
+                dynamic_bindings,
+                plan_has_transmissive,
+                plan_has_alpha_mask,
+                num_instances,
+                num_materials,
             })
+        }
+    }
+
+    /// Reusable per-resolution GPU render buffers for the `Fast` RGBA8 hot path, avoiding
+    /// per-frame device/readback buffer allocations across video frames.
+    pub struct GpuFastScratch {
+        w: u32,
+        h: u32,
+        out_buf: Buffer,
+        history_buf: Buffer,
+        mv_buf: Buffer,
+        shadow_vis_a: Buffer,
+        shadow_vis_b: Buffer,
+        direct_unocc: Buffer,
+        sd_np1: Buffer,
+        sd_np2: Buffer,
+        fp_bufs: Vec<Buffer>,
+        pp_buf: Buffer,
+        rgba_buf: Buffer,
+    }
+
+    impl GpuFastScratch {
+        pub fn new(ctx: &GpuContext, w: u32, h: u32, taa_frames: u32) -> Result<Self, String> {
+            let n = pixel_count(w, h)?;
+            let out_buf = ctx
+                .device
+                .new_device_buffer(n * std::mem::size_of::<GpuPixelOut>())?;
+            let history_buf = ctx
+                .device
+                .new_device_buffer(n * std::mem::size_of::<[f32; 4]>())?;
+            let mv_buf = ctx
+                .device
+                .new_device_buffer(n * std::mem::size_of::<[f32; 2]>())?;
+            let shadow_vis_a = ctx.device.new_device_buffer(n * 8)?;
+            let shadow_vis_b = ctx.device.new_device_buffer(n * 8)?;
+            let direct_unocc = ctx.device.new_device_buffer(n * 8)?;
+            let sd_np1 = ctx.device.new_buffer_from_slice(&[GpuNeuralParams {
+                dims: [w, h, 1, 0],
+                jit_flags: [0.0; 4],
+            }])?;
+            let sd_np2 = ctx.device.new_buffer_from_slice(&[GpuNeuralParams {
+                dims: [w, h, 2, 1],
+                jit_flags: [0.0; 4],
+            }])?;
+            let frames = taa_frames.max(1) as usize;
+            let mut fp_bufs = Vec::with_capacity(frames);
+            for _ in 0..frames {
+                fp_bufs.push(
+                    ctx.device
+                        .new_buffer_empty(std::mem::size_of::<GpuFrameParams>())?,
+                );
+            }
+            let pp_buf = ctx
+                .device
+                .new_buffer_empty(std::mem::size_of::<GpuPostParams>())?;
+            let rgba_buf = ctx.device.new_readback_buffer(n * 4)?;
+            Ok(Self {
+                w,
+                h,
+                out_buf,
+                history_buf,
+                mv_buf,
+                shadow_vis_a,
+                shadow_vis_b,
+                direct_unocc,
+                sd_np1,
+                sd_np2,
+                fp_bufs,
+                pp_buf,
+                rgba_buf,
+            })
+        }
+
+        pub fn ensure_size(
+            &mut self,
+            ctx: &GpuContext,
+            w: u32,
+            h: u32,
+            taa_frames: u32,
+        ) -> Result<(), String> {
+            let frames = taa_frames.max(1) as usize;
+            if self.w != w || self.h != h {
+                *self = Self::new(ctx, w, h, taa_frames)?;
+            } else {
+                while self.fp_bufs.len() < frames {
+                    self.fp_bufs.push(
+                        ctx.device
+                            .new_buffer_empty(std::mem::size_of::<GpuFrameParams>())?,
+                    );
+                }
+            }
+            Ok(())
         }
     }
 
@@ -868,9 +1076,6 @@ mod imp {
         scene: &Scene,
         cfg: &RenderConfig,
     ) -> Result<RenderOutput, String> {
-        let pixel_count = pixel_count(cfg.width, cfg.height)?;
-        let prof = std::env::var_os("JOLTEON_PROFILE").is_some()
-            || std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some();
         let t0 = Instant::now();
         let baked_env = BakedEnv::build(&scene.env);
         let t_env = t0.elapsed().as_secs_f64() * 1000.0;
@@ -883,6 +1088,32 @@ mod imp {
             cfg.lod_level,
         )?;
         let t_upload = t_up0.elapsed().as_secs_f64() * 1000.0;
+        render_scene_gpu_inner(ctx, &gpu_scene, scene, cfg, t0, t_env, t_upload)
+    }
+
+    /// Render a path-traced, fast, or realtime frame using an already-resident [`GpuUploadedScene`],
+    /// skipping per-frame `BakedEnv` construction, mesh/texture upload, and BLAS builds.
+    pub fn render_scene_gpu_with_uploaded(
+        ctx: &GpuContext,
+        gpu_scene: &GpuUploadedScene,
+        scene: &Scene,
+        cfg: &RenderConfig,
+    ) -> Result<RenderOutput, String> {
+        render_scene_gpu_inner(ctx, gpu_scene, scene, cfg, Instant::now(), 0.0, 0.0)
+    }
+
+    fn render_scene_gpu_inner(
+        ctx: &GpuContext,
+        gpu_scene: &GpuUploadedScene,
+        scene: &Scene,
+        cfg: &RenderConfig,
+        t0: Instant,
+        t_env: f64,
+        t_upload: f64,
+    ) -> Result<RenderOutput, String> {
+        let pixel_count = pixel_count(cfg.width, cfg.height)?;
+        let prof = std::env::var_os("JOLTEON_PROFILE").is_some()
+            || std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some();
         let t_kern0 = Instant::now();
 
         let mut gpu_rr_applied = false;
@@ -1722,8 +1953,6 @@ mod imp {
         if cfg.engine != RenderEngineKind::Fast || cfg.auto_exposure {
             return Ok(render_scene_gpu(ctx, scene, cfg)?.rgba8);
         }
-        let prof = std::env::var_os("JOLTEON_PROFILE").is_some()
-            || std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some();
         let t0 = Instant::now();
         let baked_env = BakedEnv::build(&scene.env);
         let t_env = t0.elapsed().as_secs_f64() * 1000.0;
@@ -1736,34 +1965,45 @@ mod imp {
             cfg.lod_level,
         )?;
         let t_upload = t_up.elapsed().as_secs_f64() * 1000.0;
+        let mut scratch = GpuFastScratch::new(ctx, cfg.width, cfg.height, cfg.taa_frames)?;
+        render_scene_gpu_rgba8_inner(ctx, &gpu_scene, &mut scratch, scene, cfg, t0, t_env, t_upload)
+    }
 
+    /// Resident Fast RGBA8 frame path: reuses both the uploaded scene (meshes/BLAS/textures/env)
+    /// and per-resolution GPU scratch buffers across video frames.
+    pub fn render_scene_gpu_rgba8_with_uploaded(
+        ctx: &GpuContext,
+        gpu_scene: &GpuUploadedScene,
+        scratch: &mut GpuFastScratch,
+        scene: &Scene,
+        cfg: &RenderConfig,
+    ) -> Result<Vec<u8>, String> {
+        if cfg.engine != RenderEngineKind::Fast || cfg.auto_exposure {
+            return Ok(render_scene_gpu_with_uploaded(ctx, gpu_scene, scene, cfg)?.rgba8);
+        }
+        render_scene_gpu_rgba8_inner(ctx, gpu_scene, scratch, scene, cfg, Instant::now(), 0.0, 0.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_scene_gpu_rgba8_inner(
+        ctx: &GpuContext,
+        gpu_scene: &GpuUploadedScene,
+        scratch: &mut GpuFastScratch,
+        scene: &Scene,
+        cfg: &RenderConfig,
+        t0: Instant,
+        t_env: f64,
+        t_upload: f64,
+    ) -> Result<Vec<u8>, String> {
+        let prof = std::env::var_os("JOLTEON_PROFILE").is_some()
+            || std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some();
         let rw = cfg.width;
         let rh = cfg.height;
         let rt_cfg = *cfg;
         let n = pixel_count(rw, rh)?;
         let frames = cfg.taa_frames.max(1);
+        scratch.ensure_size(ctx, rw, rh, frames)?;
 
-        let out_buf = ctx
-            .device
-            .new_device_buffer(n * std::mem::size_of::<GpuPixelOut>())?;
-        let history_buf = ctx
-            .device
-            .new_device_buffer(n * std::mem::size_of::<[f32; 4]>())?;
-        let mv_buf = ctx
-            .device
-            .new_device_buffer(n * std::mem::size_of::<[f32; 2]>())?;
-        let shadow_vis_a = ctx.device.new_device_buffer(n * 8)?;
-        let shadow_vis_b = ctx.device.new_device_buffer(n * 8)?;
-        let direct_unocc = ctx.device.new_device_buffer(n * 8)?;
-        let sd_np1 = ctx.device.new_buffer_from_slice(&[GpuNeuralParams {
-            dims: [rw, rh, 1, 0],
-            jit_flags: [0.0; 4],
-        }])?;
-        let sd_np2 = ctx.device.new_buffer_from_slice(&[GpuNeuralParams {
-            dims: [rw, rh, 2, 1],
-            jit_flags: [0.0; 4],
-        }])?;
-        let mut fp_bufs: Vec<Buffer> = Vec::with_capacity(frames as usize);
         for f in 0..frames {
             let jit = if frames > 1 {
                 let phase = (f % 16) + 1;
@@ -1786,9 +2026,9 @@ mod imp {
                 taa_alpha,
                 true,
             );
-            fp_bufs.push(ctx.device.new_buffer_from_slice(&[fp])?);
+            scratch.fp_bufs[f as usize].as_mut_slice::<GpuFrameParams>(1)[0] = fp;
         }
-        let arg_sets: Vec<[Arg<'_>; 18]> = fp_bufs
+        let arg_sets: Vec<[Arg<'_>; 18]> = scratch.fp_bufs[..frames as usize]
             .iter()
             .map(|fb| {
                 [
@@ -1804,32 +2044,32 @@ mod imp {
                     Arg::Buffer(&gpu_scene.env_header),
                     Arg::Buffer(&gpu_scene.env_pixels),
                     Arg::Buffer(fb),
-                    Arg::Buffer(&out_buf),
-                    Arg::Buffer(&history_buf),
-                    Arg::Buffer(&mv_buf),
+                    Arg::Buffer(&scratch.out_buf),
+                    Arg::Buffer(&scratch.history_buf),
+                    Arg::Buffer(&scratch.mv_buf),
                     Arg::Buffer(&gpu_scene.shader_ops),
-                    Arg::Buffer(&shadow_vis_a),
-                    Arg::Buffer(&direct_unocc),
+                    Arg::Buffer(&scratch.shadow_vis_a),
+                    Arg::Buffer(&scratch.direct_unocc),
                 ]
             })
             .collect();
         let sd1_args: [Arg<'_>; 7] = [
-            Arg::Buffer(&sd_np1),
-            Arg::Buffer(&out_buf),
-            Arg::Buffer(&shadow_vis_a),
-            Arg::Buffer(&shadow_vis_b),
-            Arg::Buffer(&direct_unocc),
-            Arg::Buffer(&shadow_vis_a),
-            Arg::Buffer(&history_buf),
+            Arg::Buffer(&scratch.sd_np1),
+            Arg::Buffer(&scratch.out_buf),
+            Arg::Buffer(&scratch.shadow_vis_a),
+            Arg::Buffer(&scratch.shadow_vis_b),
+            Arg::Buffer(&scratch.direct_unocc),
+            Arg::Buffer(&scratch.shadow_vis_a),
+            Arg::Buffer(&scratch.history_buf),
         ];
         let sd2_args: [Arg<'_>; 7] = [
-            Arg::Buffer(&sd_np2),
-            Arg::Buffer(&out_buf),
-            Arg::Buffer(&shadow_vis_b),
-            Arg::Buffer(&shadow_vis_a),
-            Arg::Buffer(&direct_unocc),
-            Arg::Buffer(&shadow_vis_a),
-            Arg::Buffer(&history_buf),
+            Arg::Buffer(&scratch.sd_np2),
+            Arg::Buffer(&scratch.out_buf),
+            Arg::Buffer(&scratch.shadow_vis_b),
+            Arg::Buffer(&scratch.shadow_vis_a),
+            Arg::Buffer(&scratch.direct_unocc),
+            Arg::Buffer(&scratch.shadow_vis_a),
+            Arg::Buffer(&scratch.history_buf),
         ];
         let pso_rt = ctx.pso_realtime()?;
         let pso_sd = if gpu_scene.num_lights > 0 && cfg.denoise != DenoiseMode::Off {
@@ -1851,7 +2091,7 @@ mod imp {
         let dispatch_ms = t_disp.elapsed().as_secs_f64() * 1000.0;
 
         let pso_tone = ctx.pso_tonemap_cas()?;
-        let pp_buf = ctx.device.new_buffer_from_slice(&[GpuPostParams {
+        scratch.pp_buf.as_mut_slice::<GpuPostParams>(1)[0] = GpuPostParams {
             dims: [rw, rh, cfg.width, cfg.height],
             tone_opts: [
                 2.0f32.powf(cfg.exposure_ev),
@@ -1859,15 +2099,14 @@ mod imp {
                 if cfg.transparent_bg { 1.0 } else { 0.0 },
                 tonemap_to_u32(cfg.tonemap),
             ],
-        }])?;
-        let rgba_buf = ctx.device.new_readback_buffer(n * 4)?;
+        };
         let t_tone = Instant::now();
         ctx.queue.dispatch_2d_args_sync(
             pso_tone,
             &[
-                Arg::Buffer(&out_buf),
-                Arg::Buffer(&pp_buf),
-                Arg::Buffer(&rgba_buf),
+                Arg::Buffer(&scratch.out_buf),
+                Arg::Buffer(&scratch.pp_buf),
+                Arg::Buffer(&scratch.rgba_buf),
                 Arg::Buffer(&ctx.filmic_lut),
             ],
             cfg.width as usize,
@@ -1875,7 +2114,7 @@ mod imp {
         )?;
         let tonemap_ms = t_tone.elapsed().as_secs_f64() * 1000.0;
         let t_read = Instant::now();
-        let rgba8 = rgba_buf.as_slice::<u8>(n * 4).to_vec();
+        let rgba8 = scratch.rgba_buf.as_slice::<u8>(n * 4).to_vec();
         let readback_ms = t_read.elapsed().as_secs_f64() * 1000.0;
         if prof {
             eprintln!(
@@ -2134,12 +2373,57 @@ mod imp {
             Err("No GPU backend for this operating system".into())
         }
 
+        pub fn upload_scene_with_options(
+            _ctx: &GpuContext,
+            _scene: &Scene,
+            _env: &BakedEnv,
+            _include_hulls: bool,
+            _lod_level: u8,
+            _dynamic_objects: bool,
+        ) -> Result<Self, String> {
+            Err("No GPU backend for this operating system".into())
+        }
+
         pub fn upload(
             _ctx: &GpuContext,
             _scene: &Scene,
             _bvh: &SceneBvh,
             _env: &BakedEnv,
         ) -> Result<Self, String> {
+            Err("No GPU backend for this operating system".into())
+        }
+
+        pub fn update_instances(&mut self, _ctx: &GpuContext, _scene: &Scene) -> Result<(), String> {
+            Err("No GPU backend for this operating system".into())
+        }
+
+        pub fn update_materials(&mut self, _ctx: &GpuContext, _scene: &Scene) -> Result<(), String> {
+            Err("No GPU backend for this operating system".into())
+        }
+
+        pub fn update_env(
+            &mut self,
+            _ctx: &GpuContext,
+            _scene: &Scene,
+            _env: &BakedEnv,
+        ) -> Result<(), String> {
+            Err("No GPU backend for this operating system".into())
+        }
+    }
+
+    pub struct GpuFastScratch;
+    impl GpuFastScratch {
+        pub fn new(_ctx: &GpuContext, _w: u32, _h: u32, _taa_frames: u32) -> Result<Self, String> {
+            Err("No GPU backend for this operating system".into())
+        }
+
+        pub fn ensure_size(
+            &mut self,
+            _ctx: &GpuContext,
+            _w: u32,
+            _h: u32,
+            _taa_frames: u32,
+        ) -> Result<(), String> {
             Err("No GPU backend for this operating system".into())
         }
     }
@@ -2159,8 +2443,27 @@ mod imp {
         Err("No GPU backend for this operating system".into())
     }
 
+    pub fn render_scene_gpu_with_uploaded(
+        _ctx: &GpuContext,
+        _gpu_scene: &GpuUploadedScene,
+        _scene: &Scene,
+        _cfg: &RenderConfig,
+    ) -> Result<RenderOutput, String> {
+        Err("No GPU backend for this operating system".into())
+    }
+
     pub fn render_scene_gpu_rgba8(
         _ctx: &GpuContext,
+        _scene: &Scene,
+        _cfg: &RenderConfig,
+    ) -> Result<Vec<u8>, String> {
+        Err("No GPU backend for this operating system".into())
+    }
+
+    pub fn render_scene_gpu_rgba8_with_uploaded(
+        _ctx: &GpuContext,
+        _gpu_scene: &GpuUploadedScene,
+        _scratch: &mut GpuFastScratch,
         _scene: &Scene,
         _cfg: &RenderConfig,
     ) -> Result<Vec<u8>, String> {
@@ -2179,8 +2482,9 @@ mod imp {
 }
 
 pub use imp::{
-    render_realtime_step_gpu, render_scene_gpu, render_scene_gpu_rgba8, GpuContext,
-    GpuRealtimeSession, GpuUploadedScene, BACKEND_NAME,
+    render_realtime_step_gpu, render_scene_gpu, render_scene_gpu_rgba8,
+    render_scene_gpu_rgba8_with_uploaded, render_scene_gpu_with_uploaded, GpuContext,
+    GpuFastScratch, GpuRealtimeSession, GpuUploadedScene, BACKEND_NAME,
 };
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ pub use buffer::Buffer;
 pub(super) use compute::{Arg, CommandQueue, ComputePipeline, Library};
 
 use ash::{khr, vk};
-use std::{ffi::CStr, rc::Rc};
+use std::{ffi::CStr, sync::Arc};
 
 struct Instance {
     _loader: ash::Entry,
@@ -40,7 +40,12 @@ impl Drop for Context {
     }
 }
 
-pub(super) struct Device(Rc<Context>);
+// SAFETY: Vulkan device/queue handles in `Context` are externally synchronized by callers
+// (e.g. a process-wide Mutex around `GpuContext` + resident scene cache).
+unsafe impl Send for Context {}
+unsafe impl Sync for Context {}
+
+pub(super) struct Device(Arc<Context>);
 
 impl Device {
     pub(super) fn system_default() -> Result<Self, String> {
@@ -88,7 +93,7 @@ impl Device {
                     let queue = unsafe { raw.get_device_queue(family, 0) };
                     let memory = unsafe { instance.raw.get_physical_device_memory_properties(gpu) };
                     let accel = khr::acceleration_structure::Device::new(&instance.raw, &raw);
-                    return Ok(Self(Rc::new(Context {
+                    return Ok(Self(Arc::new(Context {
                         _instance: instance,
                         raw,
                         accel,

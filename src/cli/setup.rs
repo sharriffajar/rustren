@@ -59,19 +59,97 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
     });
 
     // Core required dependency: ffmpeg + ffprobe
-    match probe_command_version("ffmpeg", "-version") {
-        Some(v) => checks.push(DoctorCheck {
-            name: "ffmpeg",
+    let has_ffmpeg = match probe_command_version("ffmpeg", "-version") {
+        Some(v) => {
+            checks.push(DoctorCheck {
+                name: "ffmpeg",
+                status: "ok",
+                detail: v,
+                fix: None,
+            });
+            true
+        }
+        None => {
+            checks.push(DoctorCheck {
+                name: "ffmpeg",
+                status: "fail",
+                detail: "not found in PATH (required for MP4/WebM encoding)".into(),
+                fix: Some(
+                    "Install ffmpeg (apt install ffmpeg / brew install ffmpeg / winget install Gyan.FFmpeg)"
+                        .into(),
+                ),
+            });
+            false
+        }
+    };
+
+    if has_ffmpeg {
+        let enc = crate::encoder::detect_video_encoder();
+        let detail = if enc == "libx264" {
+            "libx264 (CPU software encoder; hardware encoder unavailable or disabled)".into()
+        } else {
+            format!("{enc} (hardware H.264 encoder ready)")
+        };
+        checks.push(DoctorCheck {
+            name: "video_encoder",
             status: "ok",
-            detail: v,
+            detail,
             fix: None,
-        }),
-        None => checks.push(DoctorCheck {
-            name: "ffmpeg",
-            status: "fail",
-            detail: "not found in PATH (required for MP4/WebM encoding)".into(),
-            fix: Some("Install ffmpeg (apt install ffmpeg / brew install ffmpeg / winget install Gyan.FFmpeg)".into()),
-        }),
+        });
+    }
+
+    // 3D GPU acceleration tier diagnostic (CPU-first baseline: fallback is always ok)
+    #[cfg(feature = "gpu")]
+    {
+        let requested = crate::scene3d::active_backend();
+        if requested == crate::scene3d::Scene3dBackend::Cpu {
+            checks.push(DoctorCheck {
+                name: "gpu_3d",
+                status: "ok",
+                detail: "tier3_cpu (jolteon-cpu; forced via --3d-backend cpu)".into(),
+                fix: None,
+            });
+        } else {
+            match crate::scene3d::gpu::probe_gpu() {
+                Ok(()) => {
+                    let dev = crate::scene3d::gpu::device_name()
+                        .unwrap_or_else(|| "unknown adapter".into());
+                    checks.push(DoctorCheck {
+                        name: "gpu_3d",
+                        status: "ok",
+                        detail: format!("tier1_rt ready: {dev} (jolteon-gpu)"),
+                        fix: None,
+                    });
+                }
+                Err(reason) => {
+                    let is_explicit_gpu = requested == crate::scene3d::Scene3dBackend::Gpu;
+                    checks.push(DoctorCheck {
+                        name: "gpu_3d",
+                        status: if is_explicit_gpu { "warn" } else { "ok" },
+                        detail: format!("tier3_cpu fallback (jolteon-cpu): {reason}"),
+                        fix: if is_explicit_gpu {
+                            Some(
+                                "Install a Vulkan 1.2+ ray-query / Metal RT driver, or use `--3d-backend auto` / `--3d-backend cpu`"
+                                    .into(),
+                            )
+                        } else {
+                            None
+                        },
+                    });
+                }
+            }
+        }
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        checks.push(DoctorCheck {
+            name: "gpu_3d",
+            status: "ok",
+            detail:
+                "tier3_cpu (pure-CPU build, jolteon-cpu; build with `--features gpu` for hardware 3D)"
+                    .into(),
+            fix: None,
+        });
     }
 
     match probe_command_version("ffprobe", "-version") {

@@ -88,12 +88,28 @@ pub struct MeshPackSlice {
     pub oid_slot: u32,
 }
 
+/// Per-instance binding metadata enabling fast TLAS-only + `GpuInstance` updates across animated
+/// frames without rebuilding any BLAS or re-uploading mesh vertices.
+#[derive(Clone, Copy, Debug)]
+pub struct DynamicInstanceBinding {
+    pub obj_idx: usize,
+    pub blas_index: u32,
+    pub vert_offset: u32,
+    pub tri_offset: u32,
+    pub visible_mask: u32,
+    pub opaque: bool,
+    pub inst_flags: u32,
+    pub packed_oid: u32,
+    pub mat_override: u32,
+}
+
 /// Precomputed layout plan for zero-copy BLAS/TLAS scene upload.
 pub struct InstancedScenePlan {
     pub meshes: Vec<BlasMeshDesc>,
     pub pack_slices: Vec<MeshPackSlice>,
     pub tlas_instances: Vec<TlasInstanceDesc>,
     pub gpu_instances: Vec<GpuInstance>,
+    pub dynamic_bindings: Vec<DynamicInstanceBinding>,
     pub total_verts: usize,
     pub total_tris: usize,
     pub has_transmissive: bool,
@@ -232,6 +248,13 @@ pub struct GpuPixelOut {
 }
 const _: () = assert!(std::mem::size_of::<GpuPixelOut>() == 64);
 
+pub struct PackedEnvArrays {
+    pub env_header: GpuEnvHeader,
+    pub env_pixels: Vec<[f32; 4]>,
+    pub env_row_cdf: Vec<f32>,
+    pub env_cond_cdf: Vec<f32>,
+}
+
 pub struct PackedNonGeometryArrays {
     pub materials: Vec<GpuMaterial>,
     pub shader_ops: Vec<jolteon_ir::SvmOp>,
@@ -274,6 +297,18 @@ pub fn plan_instanced_scene(
     include_hulls: bool,
     lod_level: u8,
 ) -> InstancedScenePlan {
+    plan_instanced_scene_ex(scene, include_hulls, lod_level, false)
+}
+
+/// Like [`plan_instanced_scene`], with `dynamic_objects = true` disabling world-space static BLAS
+/// coalescing and retaining hidden objects (with `mask = 0`) so transforms and visibility toggles
+/// can be updated via fast TLAS-only rebuilds while all BLASes remain resident.
+pub fn plan_instanced_scene_ex(
+    scene: &Scene,
+    include_hulls: bool,
+    lod_level: u8,
+    dynamic_objects: bool,
+) -> InstancedScenePlan {
     let mat_cap = scene.materials.len().saturating_sub(1) as u32;
     let mat_is_alpha: Vec<bool> = scene
         .materials
@@ -291,11 +326,14 @@ pub fn plan_instanced_scene(
         .map(|m| m.detail.is_collimated())
         .collect();
 
-    // 1. Collect visible objects and count per-mesh references to separate shared vs single-use meshes.
+    // 1. Collect eligible objects and count per-mesh references to separate shared vs single-use meshes.
     let mut visible_objs: Vec<usize> = Vec::with_capacity(scene.objects.len());
     let mut mesh_ref_count: Vec<u32> = vec![0; scene.meshes.len()];
     for (oi, obj) in scene.objects.iter().enumerate() {
-        if !obj.visible || (obj.is_collision_hull && !include_hulls) || obj.lod_level != lod_level {
+        if (!dynamic_objects && !obj.visible)
+            || (obj.is_collision_hull && !include_hulls)
+            || obj.lod_level != lod_level
+        {
             continue;
         }
         let Some(mesh) = scene.meshes.get(obj.mesh_idx) else {
@@ -344,7 +382,7 @@ pub fn plan_instanced_scene(
     };
 
     // 2. Bucket single-use objects by `(mask, has_normals, has_tangents)` to coalesce `>= 4` into static BLASes.
-    let can_pack_16 = mat_cap < 65_535 && visible_objs.len() * 2 < 65_535;
+    let can_pack_16 = !dynamic_objects && mat_cap < 65_535 && visible_objs.len() * 2 < 65_535;
     let mut static_buckets: std::collections::BTreeMap<(u32, bool, bool), Vec<usize>> =
         std::collections::BTreeMap::new();
     let mut obj_info: Vec<(usize, bool, bool, u32, bool, bool)> =
@@ -404,6 +442,11 @@ pub fn plan_instanced_scene(
     let mut pack_slices: Vec<MeshPackSlice> = Vec::new();
     let mut tlas_instances: Vec<TlasInstanceDesc> = Vec::with_capacity(visible_objs.len());
     let mut gpu_instances: Vec<GpuInstance> = Vec::with_capacity(visible_objs.len());
+    let mut dynamic_bindings: Vec<DynamicInstanceBinding> = if dynamic_objects {
+        Vec::with_capacity(visible_objs.len())
+    } else {
+        Vec::new()
+    };
     let mut total_verts = 0usize;
     let mut total_tris = 0usize;
     let mut any_alpha = false;
@@ -468,31 +511,46 @@ pub fn plan_instanced_scene(
             .map(|v| v.min(mat_cap))
             .unwrap_or(u32::MAX);
 
-        tlas_instances.push(TlasInstanceDesc {
-            transform: obj.transform,
-            blas_index: blas_idx as u32,
-            mask,
-            opaque: !inst_alpha,
-        });
-        gpu_instances.push(GpuInstance {
-            xform_r0: [m[0][0], m[1][0], m[2][0], m[3][0]],
-            xform_r1: [m[0][1], m[1][1], m[2][1], m[3][1]],
-            xform_r2: [m[0][2], m[1][2], m[2][2], m[3][2]],
-            nrm_r0: [
-                inv[0][0],
-                inv[0][1],
-                inv[0][2],
-                f32::from_bits(desc.vert_offset as u32),
-            ],
-            nrm_r1: [
-                inv[1][0],
-                inv[1][1],
-                inv[1][2],
-                f32::from_bits(desc.tri_offset as u32),
-            ],
-            nrm_r2: [inv[2][0], inv[2][1], inv[2][2], f32::from_bits(mat_ov)],
-            meta: [packed_oid, inst_flags, blas_idx as u32, mask],
-        });
+        if dynamic_objects {
+            dynamic_bindings.push(DynamicInstanceBinding {
+                obj_idx: oi,
+                blas_index: blas_idx as u32,
+                vert_offset: desc.vert_offset as u32,
+                tri_offset: desc.tri_offset as u32,
+                visible_mask: mask,
+                opaque: !inst_alpha,
+                inst_flags,
+                packed_oid,
+                mat_override: mat_ov,
+            });
+        }
+        if obj.visible {
+            tlas_instances.push(TlasInstanceDesc {
+                transform: obj.transform,
+                blas_index: blas_idx as u32,
+                mask,
+                opaque: !inst_alpha,
+            });
+            gpu_instances.push(GpuInstance {
+                xform_r0: [m[0][0], m[1][0], m[2][0], m[3][0]],
+                xform_r1: [m[0][1], m[1][1], m[2][1], m[3][1]],
+                xform_r2: [m[0][2], m[1][2], m[2][2], m[3][2]],
+                nrm_r0: [
+                    inv[0][0],
+                    inv[0][1],
+                    inv[0][2],
+                    f32::from_bits(desc.vert_offset as u32),
+                ],
+                nrm_r1: [
+                    inv[1][0],
+                    inv[1][1],
+                    inv[1][2],
+                    f32::from_bits(desc.tri_offset as u32),
+                ],
+                nrm_r2: [inv[2][0], inv[2][1], inv[2][2], f32::from_bits(mat_ov)],
+                meta: [packed_oid, inst_flags, blas_idx as u32, mask],
+            });
+        }
     }
 
     // 4. Emit one coalesced static world-space BLAS per bucket (`>= 4` single-use objects).
@@ -576,11 +634,63 @@ pub fn plan_instanced_scene(
         pack_slices,
         tlas_instances,
         gpu_instances,
+        dynamic_bindings,
         total_verts,
         total_tris,
         has_transmissive: any_trans,
         has_alpha_mask: any_alpha,
     }
+}
+
+/// Recompute per-frame TLAS instance descriptors and `GpuInstance` shading records for a resident
+/// dynamic scene without touching vertex buffers or BLASes.
+pub fn pack_dynamic_instances(
+    scene: &Scene,
+    bindings: &[DynamicInstanceBinding],
+) -> (Vec<TlasInstanceDesc>, Vec<GpuInstance>) {
+    let mut tlas = Vec::with_capacity(bindings.len());
+    let mut gpu = Vec::with_capacity(bindings.len());
+    for b in bindings {
+        let Some(obj) = scene.objects.get(b.obj_idx) else {
+            continue;
+        };
+        if !obj.visible {
+            continue;
+        }
+        let m = obj.transform.cols;
+        let inv = obj.inv_transform.cols;
+        tlas.push(TlasInstanceDesc {
+            transform: obj.transform,
+            blas_index: b.blas_index,
+            mask: b.visible_mask,
+            opaque: b.opaque,
+        });
+        gpu.push(GpuInstance {
+            xform_r0: [m[0][0], m[1][0], m[2][0], m[3][0]],
+            xform_r1: [m[0][1], m[1][1], m[2][1], m[3][1]],
+            xform_r2: [m[0][2], m[1][2], m[2][2], m[3][2]],
+            nrm_r0: [
+                inv[0][0],
+                inv[0][1],
+                inv[0][2],
+                f32::from_bits(b.vert_offset),
+            ],
+            nrm_r1: [
+                inv[1][0],
+                inv[1][1],
+                inv[1][2],
+                f32::from_bits(b.tri_offset),
+            ],
+            nrm_r2: [
+                inv[2][0],
+                inv[2][1],
+                inv[2][2],
+                f32::from_bits(b.mat_override),
+            ],
+            meta: [b.packed_oid, b.inst_flags, b.blas_index, b.visible_mask],
+        });
+    }
+    (tlas, gpu)
 }
 
 /// Fill unique local-space (instanced) and baked world-space (coalesced static) `GpuVertex`,
@@ -832,18 +942,13 @@ pub fn pack_scene_non_geometry_only(
     packed
 }
 
-/// Pack materials, power-CDF lights, and environment buffers without touching texture pixels
-/// (pairs with zero-copy `plan_texture_heap` + `pack_textures_into`).
-pub fn pack_scene_metadata_only(
+/// Pack only the material table and SVM bytecode (used for fast incremental emissive/material
+/// updates without re-uploading meshes, BLASes, textures, or environment maps).
+pub fn pack_materials_only(
     scene: &Scene,
-    env: &BakedEnv,
     plan_has_trans: bool,
     plan_has_alpha: bool,
-) -> PackedNonGeometryArrays {
-    let tex_descs = Vec::new();
-    let tex_pixels = Vec::new();
-
-    // 2. Materials
+) -> (Vec<GpuMaterial>, Vec<jolteon_ir::SvmOp>, bool, bool) {
     let mut has_transmissive = plan_has_trans;
     let mut has_alpha_mask = plan_has_alpha;
     let mut shader_ops = Vec::new();
@@ -995,6 +1100,86 @@ pub fn pack_scene_metadata_only(
     if shader_ops.is_empty() {
         shader_ops.push(jolteon_ir::SvmOp::default());
     }
+    (materials, shader_ops, has_transmissive, has_alpha_mask)
+}
+
+/// Pack only the baked HDRI/sky environment and world volume buffers for GPU upload.
+pub fn pack_env_only(scene: &Scene, env: &BakedEnv) -> PackedEnvArrays {
+    let mut sh_l2 = [[0.0f32; 4]; 9];
+    for i in 0..9 {
+        sh_l2[i] = [env.sh_l2[i].x, env.sh_l2[i].y, env.sh_l2[i].z, 0.0];
+    }
+    let skip_env_nee = matches!(scene.env.preset, jolteon_ir::EnvPreset::Solid(_))
+        || env.pixels.iter().all(|p| p.luminance() <= 1e-5);
+    let env_tw = if skip_env_nee {
+        0.0f32
+    } else {
+        env.total_weight
+    };
+    let mip0_offset = env.pixels.len() as u32;
+    let (mip0_w, mip0_h) = env
+        .spec_mips
+        .first()
+        .map_or((0, 0), |m| (m.0 as u32, m.1 as u32));
+    let num_mips = env.spec_mips.len() as u32;
+    let total_mip_px: usize = env.spec_mips.iter().map(|m| m.2.len()).sum();
+    let mut env_pixels: Vec<[f32; 4]> = Vec::with_capacity(env.pixels.len() + total_mip_px);
+    for c in &env.pixels {
+        env_pixels.push([c.x, c.y, c.z, 0.0]);
+    }
+    for (_, _, mip_pix) in &env.spec_mips {
+        for c in mip_pix {
+            env_pixels.push([c.x, c.y, c.z, 0.0]);
+        }
+    }
+    let vol = scene.volume;
+    let vol_col = vol.clamped_color();
+    let env_header = GpuEnvHeader {
+        sh_l2,
+        dims: [
+            env.width as u32,
+            env.height as u32,
+            env_tw.to_bits(),
+            env.rotation_rad.to_bits(),
+        ],
+        mip_info: [mip0_offset, mip0_w, mip0_h, num_mips],
+        _pad: [env.bg_blur.to_bits(), env.bg_exposure_scale.to_bits(), 0, 0],
+        vol_sigma: [vol_col.x, vol_col.y, vol_col.z, vol.density.max(0.0)],
+        vol_params: [
+            vol.clamped_anisotropy(),
+            vol.effective_max_distance(),
+            vol.height_falloff.max(0.0),
+            vol.height_base,
+        ],
+        vol_emit: [
+            vol.emission.x.max(0.0),
+            vol.emission.y.max(0.0),
+            vol.emission.z.max(0.0),
+            0.0,
+        ],
+    };
+    PackedEnvArrays {
+        env_header,
+        env_pixels,
+        env_row_cdf: env.row_cdf.clone(),
+        env_cond_cdf: env.cond_cdf.clone(),
+    }
+}
+
+/// Pack materials, power-CDF lights, and environment buffers without touching texture pixels
+/// (pairs with zero-copy `plan_texture_heap` + `pack_textures_into`).
+pub fn pack_scene_metadata_only(
+    scene: &Scene,
+    env: &BakedEnv,
+    plan_has_trans: bool,
+    plan_has_alpha: bool,
+) -> PackedNonGeometryArrays {
+    let tex_descs = Vec::new();
+    let tex_pixels = Vec::new();
+
+    // 2. Materials
+    let (materials, shader_ops, has_transmissive, has_alpha_mask) =
+        pack_materials_only(scene, plan_has_trans, plan_has_alpha);
 
     // 3. Lights with power-weighted CDF (suns weighted 20x, matching CPU LightSampler)
     let mut lights = Vec::with_capacity(scene.lights.len().max(1));
@@ -1116,59 +1301,11 @@ pub fn pack_scene_metadata_only(
     }
 
     // 4. Environment (base HDR + contiguous 5-mip prefiltered specular pyramid; disable redundant 2D CDF NEE for constant/black skies)
-    let mut sh_l2 = [[0.0f32; 4]; 9];
-    for i in 0..9 {
-        sh_l2[i] = [env.sh_l2[i].x, env.sh_l2[i].y, env.sh_l2[i].z, 0.0];
-    }
-    let skip_env_nee = matches!(scene.env.preset, jolteon_ir::EnvPreset::Solid(_))
-        || env.pixels.iter().all(|p| p.luminance() <= 1e-5);
-    let env_tw = if skip_env_nee {
-        0.0f32
-    } else {
-        env.total_weight
-    };
-    let mip0_offset = env.pixels.len() as u32;
-    let (mip0_w, mip0_h) = env
-        .spec_mips
-        .first()
-        .map_or((0, 0), |m| (m.0 as u32, m.1 as u32));
-    let num_mips = env.spec_mips.len() as u32;
-    let total_mip_px: usize = env.spec_mips.iter().map(|m| m.2.len()).sum();
-    let mut env_pixels: Vec<[f32; 4]> = Vec::with_capacity(env.pixels.len() + total_mip_px);
-    for c in &env.pixels {
-        env_pixels.push([c.x, c.y, c.z, 0.0]);
-    }
-    for (_, _, mip_pix) in &env.spec_mips {
-        for c in mip_pix {
-            env_pixels.push([c.x, c.y, c.z, 0.0]);
-        }
-    }
-    let vol = scene.volume;
-    let vol_col = vol.clamped_color();
-    let env_header = GpuEnvHeader {
-        sh_l2,
-        dims: [
-            env.width as u32,
-            env.height as u32,
-            env_tw.to_bits(),
-            env.rotation_rad.to_bits(),
-        ],
-        mip_info: [mip0_offset, mip0_w, mip0_h, num_mips],
-        _pad: [env.bg_blur.to_bits(), env.bg_exposure_scale.to_bits(), 0, 0],
-        vol_sigma: [vol_col.x, vol_col.y, vol_col.z, vol.density.max(0.0)],
-        vol_params: [
-            vol.clamped_anisotropy(),
-            vol.effective_max_distance(),
-            vol.height_falloff.max(0.0),
-            vol.height_base,
-        ],
-        vol_emit: [
-            vol.emission.x.max(0.0),
-            vol.emission.y.max(0.0),
-            vol.emission.z.max(0.0),
-            0.0,
-        ],
-    };
+    let packed_env = pack_env_only(scene, env);
+    let env_header = packed_env.env_header;
+    let env_pixels = packed_env.env_pixels;
+    let env_row_cdf = packed_env.env_row_cdf;
+    let env_cond_cdf = packed_env.env_cond_cdf;
 
     // 3b. World-space OBB Decals
     let mut decals: Vec<GpuDecal> = Vec::with_capacity(scene.decals.len().max(1));
@@ -1254,8 +1391,8 @@ pub fn pack_scene_metadata_only(
         num_decals,
         env_header,
         env_pixels,
-        env_row_cdf: env.row_cdf.clone(),
-        env_cond_cdf: env.cond_cdf.clone(),
+        env_row_cdf,
+        env_cond_cdf,
         has_transmissive,
         has_alpha_mask,
         has_area_lights,

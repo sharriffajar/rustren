@@ -3,16 +3,20 @@ use ash::vk;
 use std::{
     mem::{align_of, size_of, size_of_val},
     ptr::NonNull,
-    rc::Rc,
+    sync::Arc,
 };
 
 pub struct Buffer {
-    pub(super) ctx: Rc<Context>,
+    pub(super) ctx: Arc<Context>,
     pub(super) raw: vk::Buffer,
     memory: vk::DeviceMemory,
     mapped: Option<NonNull<u8>>,
     pub(super) len: usize,
 }
+
+// SAFETY: `Buffer` uniquely owns its Vulkan buffer, memory allocation, and host-coherent
+// mapping pointer; callers externally synchronize GPU access.
+unsafe impl Send for Buffer {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MemoryAccess {
@@ -167,8 +171,14 @@ unsafe impl PixelData for crate::upload::GpuFrameParams {}
 unsafe impl PixelData for crate::upload::GpuPostParams {}
 unsafe impl PixelData for crate::upload::GpuNeuralParams {}
 unsafe impl PixelData for crate::upload::GpuPixelOut {}
+unsafe impl PixelData for crate::upload::GpuInstance {}
+unsafe impl PixelData for crate::upload::GpuMaterial {}
 
 impl Buffer {
+    #[allow(dead_code)]
+    pub(crate) fn len_bytes(&self) -> usize {
+        self.len
+    }
     fn ptr<T: PixelData>(&self, count: usize) -> *mut T {
         let ptr = self.mapped.expect("host-visible buffer").as_ptr();
         assert!(count <= self.len / size_of::<T>() && ptr.align_offset(align_of::<T>()) == 0);
