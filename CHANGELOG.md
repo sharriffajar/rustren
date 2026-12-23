@@ -3,6 +3,19 @@
 All notable changes to `rustren` are documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.8.4-rc.1] - 2026-12-23
+
+### Added
+- **Remote GPU Offload & Colab Worker (`--remote`, `/jobs/bundle`, `/snapshot/bundle`)**: added zero-dependency scene+asset ZIP bundling (`src/remote.rs`, compiles cleanly on `--no-default-features` slim/Android builds), sandboxed server bundle endpoints (strict `RUSTREN_API_KEY` enforcement, traversal/symlink/zip-bomb guards, 100 MiB bundle cap), `--remote` / `--remote-key` flags on `render` and `snapshot`, `GET /health` GPU/encoder/limits reporting, `rustren doctor --json` remote worker probe, `--max-duration-secs 0` unlimited duration mode for private API-keyed workers, 1-click [`colab/rustren_gpu_worker.ipynb`](colab/rustren_gpu_worker.ipynb) (dynamic free port, 4K default, auto-fallback HTTPS tunnels), and an agent-first offload playbook in `SKILL.md` / `AGENT-QUICKSTART.md`.
+- **Zero-Config Headless Linux NVIDIA Vulkan ICD Auto-Discovery (`jolteon-gpu`)**: automatically discovers `libEGL_nvidia.so.0` and synthesizes an ephemeral ICD manifest with RAII cleanup when `/etc/vulkan/icd.d` is empty, enabling instant Tier 1 RT + `h264_nvenc` on stock Google Colab & Kaggle GPU containers with zero manual setup.
+- **`rustren inspect-glb <glb> [--json]`**: fast GLB/glTF node, material, triangle-count, and bounding-box inspector so agents author `scene3d` animations without guessing node names.
+- **Typed `DynamicTextSpec` in `schema.json` & SDKs**: formalized `counter` / `timecode` / `frame` / `date` schemas across `schema.json`, `sdk/python/rustren_sdk.py`, and `sdk/typescript/rustren_sdk.ts`.
+
+### Fixed
+- **9:16 Portrait `studio_cyclorama` Black Void**: raised cyclorama cove wall height, scaled area light geometry to match scene extent, and added overhead cyclorama fill so tall vertical/portrait cameras render smooth studio gradients with 0% black-void occlusion.
+- **Cut-Dip QA & 9:16 Safe-Zone Lint**: tightened `rustren qa` single-frame `blackdetect`, added `BEAT_CUT_BLACK_DIP` and 9:16 hero-graphic HUD safe-zone lint rules, surfaced issue codes in `qa` output, and upgraded `templates/agent-starter/generate_scene.py` to clean stale snapshots.
+- **Release CI Reliability**: decoupled `aarch64-apple-darwin` into an async `.github/workflows/release-macos.yml` workflow so macOS runner queue delays never block Linux/Windows/Android release publication.
+
 ## [0.8.3] - 2026-12-23
 
 ### Added

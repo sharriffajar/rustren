@@ -2,8 +2,8 @@
 name: rustren
 description: Render MP4 videos from declarative JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> draft -> render loop.
 metadata:
-  skill_version: "2.6.0"
-  rustren_version: "0.8.3"
+  skill_version: "2.7.0-rc.1"
+  rustren_version: "0.8.4-rc.1"
   schema_version: "1.2"
   renderer_version: "1.2"
 ---
@@ -167,6 +167,7 @@ Additional genre skills will be registered in `skills/manifest.json` as curated 
 
 ## Changelog
 
+- **2.7.0-rc.1** (rustren 0.8.4-rc.1, schema 1.2): added remote GPU offload (`--remote` on `render`/`snapshot`, sandboxed `/jobs/bundle` & `/snapshot/bundle`, `--max-duration-secs 0` unlimited private workers, `colab/rustren_gpu_worker.ipynb`, agent-first offload playbook), zero-config headless Linux NVIDIA EGL Vulkan ICD auto-discovery for stock Colab/Kaggle GPUs, `rustren inspect-glb`, 9:16 portrait `studio_cyclorama` lighting/cove fix, single-frame cut-dip QA/lint, and typed `DynamicTextSpec` SDK/schema support.
 - **2.6.0** (rustren 0.8.3, schema 1.2): added Tier 2 Vulkan 1.1+ compute Software-BVH (zero-extension SPIR-V 1.3 shaders for older/integrated GPUs without hardware ray tracing), persistent resident GPU 3D scene/TLAS/material cache, `rustren doctor` GPU/encoder diagnostics, hardened HW video encoder probes/fallback, 2.5D FX CPU loop optimizations, and trimmed binary/dependency footprint (-5.7 MB release binary, -73 crates).
 - **2.5.0** (rustren 0.8.2, schema 1.2): added optional native GPU 3D backend (`--features gpu` enabled in desktop release builds) with Vulkan/Metal ray-query rendering, runtime dynamic loading with automatic CPU fallback, CPU/GPU shading parity fixes, and a fast GPU RGBA8 render path.
 - **2.4.1** (rustren 0.8.1, schema 1.2): fixed Android/Termux `rustren update` linker64 path resolution + install writability pre-check, fixed portrait/narrow-FOV `studio_cyclorama` black-frame occlusion, and added `CYCLORAMA_TRANSPARENT_CONFLICT` lint warning.
