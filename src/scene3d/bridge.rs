@@ -406,21 +406,23 @@ impl Scene3dBridge {
             opts.camera_target,
             opts.frame_scene,
         );
+        let cyclorama = if opts.studio_cyclorama {
+            bridge.add_studio_cyclorama()
+        } else {
+            None
+        };
         if opts.add_studio_lights && bridge.scene.lights.is_empty() {
-            bridge.add_default_studio_lights();
-        }
-        if opts.studio_cyclorama {
-            bridge.add_studio_cyclorama();
+            bridge.add_default_studio_lights(cyclorama);
         }
         Ok(bridge)
     }
 
-    fn add_studio_cyclorama(&mut self) {
+    fn add_studio_cyclorama(&mut self) -> Option<(f32, f32)> {
         let b = self
             .scene
             .hero_bounds(self.config.include_collision_hulls, self.config.lod_level);
         if !b.is_valid() {
-            return;
+            return None;
         }
         let extent_len = b.extent().len().max(0.01);
         let base_size = (extent_len * 6.0).max(8.0);
@@ -434,8 +436,16 @@ impl Scene3dBridge {
         let cam_height = (cam.z - b.min.z).max(0.0);
         let margin = (extent_len * 0.5).max(0.5);
         let size_for_radius = (radial_dist + margin) * 2.0;
-        let size_for_wall = (cam_height + margin) / 0.42;
+        let prelim_outer_r = (base_size.max(size_for_radius)) * 0.5;
+        let half_fov_y = (self.scene.camera.fov_y_deg * 0.5).to_radians();
+        let cam_el = ((cam.z - self.scene.camera.target.z) / radial_dist.max(0.01)).atan();
+        let top_ray_pitch = (half_fov_y - cam_el).clamp(0.0, 1.2);
+        let top_ray_z = cam_height + (radial_dist + prelim_outer_r) * top_ray_pitch.tan() + margin;
+        let size_for_wall = (cam_height + margin).max(top_ray_z) / 0.50;
         let size = base_size.max(size_for_radius).max(size_for_wall);
+        let outer_r = (size * 0.5).max(1.0);
+        let cove_r = outer_r * 0.40;
+        let wall_top_z = (size * 0.50).max(cove_r + 0.5);
         let mesh = jolteon_cpu::fixtures::make_studio_cyclorama("studio_cyclorama", size);
         let mesh_idx = self.scene.add_mesh(mesh);
         let mat_idx = self.scene.add_material(jolteon_ir::Material::from_pbr(
@@ -457,9 +467,10 @@ impl Scene3dBridge {
         obj.casts_shadow = false;
         self.scene.add_object(obj);
         self.geometry_dirty = true;
+        Some((outer_r, wall_top_z))
     }
 
-    fn add_default_studio_lights(&mut self) {
+    fn add_default_studio_lights(&mut self, cyclorama: Option<(f32, f32)>) {
         let b = self
             .scene
             .hero_bounds(self.config.include_collision_hulls, self.config.lod_level);
@@ -467,7 +478,12 @@ impl Scene3dBridge {
             return;
         }
         let c = b.center();
-        let dist = (b.extent().len() * 2.6).max(3.5);
+        let base_dist = (b.extent().len() * 2.6).max(3.5);
+        // When a portrait/telephoto cyclorama expands beyond the hero-relative light radius,
+        // keep key/rim outside the `casts_shadow=false` bowl (power scales with dist^2 so hero
+        // irradiance stays invariant) and add a centered overhead studio softbox so every 360°
+        // wall azimuth stays smoothly illuminated with zero one-sided back-face black void.
+        let dist = cyclorama.map_or(base_dist, |(outer_r, _)| base_dist.max(outer_r * 1.15));
         let key_pos = c + Vec3::new(0.48, -0.58, 0.86).normalize() * dist;
         let rim_pos = c + Vec3::new(0.64, 0.72, 0.48).normalize() * dist;
         self.scene.lights.push(Light::area_rect(
@@ -488,6 +504,23 @@ impl Scene3dBridge {
             self.studio.rim_color,
             dist * dist * 105.0 * self.studio.rim_intensity,
         ));
+        if let Some((outer_r, wall_top_z)) = cyclorama {
+            let overhead_z = (wall_top_z * 0.88).max(dist * 0.82);
+            let fill_pos = Vec3::new(c.x, c.y, b.min.z + overhead_z);
+            let fill_scale = ((self.studio.key_intensity + self.studio.rim_intensity) * 0.5)
+                .clamp(0.4, 2.5);
+            let mut overhead = Light::area_rect(
+                "overhead_cyclorama_fill",
+                fill_pos,
+                c,
+                outer_r * 0.38,
+                outer_r * 0.38,
+                Vec3::new(0.88, 0.93, 1.0),
+                overhead_z * overhead_z * 14.0 * fill_scale,
+            );
+            overhead.feather = 0.65;
+            self.scene.lights.push(overhead);
+        }
         self.geometry_dirty = true;
     }
 
@@ -841,7 +874,6 @@ impl Scene3dBridge {
         })
     }
 
-    #[cfg(test)]
     pub fn animated(&self) -> bool {
         self.animator.as_ref().is_some_and(|a| a.is_animated())
     }
@@ -1367,8 +1399,8 @@ mod tests {
             "camera must be below cyclorama wall top"
         );
 
-        for az in [32.0, 77.0, 122.0] {
-            bridge.set_camera(az, 22.0, 0.72, 42.0, None, None, true);
+        for az in [-34.0, 32.0, 77.0, 122.0, -145.0] {
+            bridge.set_camera(az, 16.0, 0.78, 42.0, None, None, true);
             let frame = bridge.render_at(0.0).unwrap();
             let bright_pixels = frame
                 .rgba8
@@ -1378,6 +1410,28 @@ mod tests {
             assert!(
                 bright_pixels > 100,
                 "studio_cyclorama must not black out the subject at az={az}; bright_pixels={bright_pixels}"
+            );
+            // Verify upper backdrop wall (rows 15%..38%) never collapses into a crushed black void
+            // across any 360-degree portrait azimuth.
+            let (fw, fh) = (180usize, 320usize);
+            let y0 = (fh * 15) / 100;
+            let y1 = (fh * 38) / 100;
+            let mut band_total = 0usize;
+            let mut band_black = 0usize;
+            for y in y0..y1 {
+                for x in 0..fw {
+                    let i = (y * fw + x) * 4;
+                    band_total += 1;
+                    if frame.rgba8[i].max(frame.rgba8[i + 1]).max(frame.rgba8[i + 2]) < 10 {
+                        band_black += 1;
+                    }
+                }
+            }
+            let black_frac = band_black as f32 / band_total.max(1) as f32;
+            assert!(
+                black_frac < 0.05,
+                "portrait cyclorama upper wall collapsed into black void at az={az}: {:.1}% pixels < 10",
+                black_frac * 100.0
             );
         }
     }
@@ -1411,7 +1465,14 @@ mod tests {
         assert_eq!(cyc.pbr.base_color, [0.1, 0.2, 0.3]);
         assert!((cyc.pbr.specular_roughness - 0.9).abs() < 1e-6);
         assert_eq!(cyc.pbr.base_metalness, 0.0);
-        assert_eq!(bridge.scene.lights.len(), 2);
+        assert_eq!(bridge.scene.lights.len(), 3);
+        assert!(
+            bridge
+                .scene
+                .lights
+                .iter()
+                .any(|l| l.name == "overhead_cyclorama_fill")
+        );
         let key = bridge
             .scene
             .lights

@@ -314,6 +314,41 @@ impl GltfAnimator {
         !self.channels.is_empty()
     }
 
+    pub fn animation_duration_sec(&self) -> Option<f32> {
+        let mut max_t: Option<f32> = None;
+        for ch in &self.channels {
+            if let Some(&last) = ch.keys.last()
+                && last.is_finite()
+            {
+                max_t = Some(max_t.map_or(last, |cur| cur.max(last)));
+            }
+        }
+        max_t
+    }
+
+    /// Return `(node_idx, name, parent_name, has_mesh)` for every node in the glTF hierarchy.
+    pub fn node_entries(&self) -> Vec<(usize, String, Option<String>, bool)> {
+        let mut parents: Vec<Option<usize>> = vec![None; self.nodes.len()];
+        for (pi, node) in self.nodes.iter().enumerate() {
+            for &ci in &node.children {
+                if ci < parents.len() {
+                    parents[ci] = Some(pi);
+                }
+            }
+        }
+        self.nodes
+            .iter()
+            .enumerate()
+            .map(|(idx, node)| {
+                let parent_name = parents[idx]
+                    .and_then(|pi| self.nodes.get(pi))
+                    .map(|p| p.name.clone())
+                    .filter(|s| !s.is_empty());
+                (idx, node.name.clone(), parent_name, node.has_mesh)
+            })
+            .collect()
+    }
+
     pub fn object_count(&self) -> usize {
         self.object_nodes.len()
     }

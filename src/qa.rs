@@ -104,7 +104,7 @@ pub fn run_qa_silent(video_path: &Path) -> Result<QaReport> {
                 .arg(video_path)
                 .args([
                     "-vf",
-                    "blackdetect=d=0.1:pix_th=0.03,freezedetect=n=-60dB:d=2.0",
+                    "blackdetect=d=0.03:pix_th=0.06:pic_th=0.98,freezedetect=n=-60dB:d=2.0",
                     "-an",
                     "-f",
                     "null",

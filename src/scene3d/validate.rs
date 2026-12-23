@@ -1,5 +1,6 @@
 use super::bridge::{Scene3dBridge, Scene3dOptions};
-use crate::schema::{Layer, LayerKind, Scene, parse_hex_linear};
+use crate::animation::eval_property;
+use crate::schema::{AnimProperty, Layer, LayerKind, Scene, parse_hex_linear};
 use serde::Serialize;
 use std::path::Path;
 
@@ -31,13 +32,20 @@ pub struct Scene3dAudit {
 /// Run Jolteon's `--strict` render oracle over every `scene3d` layer in the scene.
 pub fn validate_scene3d_layers(scene: &Scene, base_dir: Option<&Path>) -> Vec<Scene3dAudit> {
     let mut out = Vec::new();
-    walk_layers(&scene.layers, "layers", base_dir, &mut out);
+    walk_layers(
+        &scene.layers,
+        "layers",
+        scene.canvas.duration_secs,
+        base_dir,
+        &mut out,
+    );
     out
 }
 
 fn walk_layers(
     layers: &[Layer],
     prefix: &str,
+    duration_secs: f32,
     base_dir: Option<&Path>,
     out: &mut Vec<Scene3dAudit>,
 ) {
@@ -146,29 +154,189 @@ fn walk_layers(
                     node_visible: node_visible.clone(),
                     node_emissive: node_emissive.clone(),
                 };
-                let audit = match Scene3dBridge::load(&resolved, opts)
-                    .and_then(|mut bridge| bridge.render_at(0.0))
-                {
-                    Ok(frame) => Scene3dAudit {
+                let t0 = layer.start_sec.clamp(0.0, duration_secs.max(0.0));
+                let t1 = layer
+                    .end_sec
+                    .unwrap_or(duration_secs)
+                    .clamp(t0, duration_secs.max(t0));
+                let has_motion = !layer.animations.is_empty()
+                    || !node_transforms.is_empty()
+                    || !node_visible.is_empty()
+                    || !node_emissive.is_empty();
+                let sample_times: Vec<f32> = if has_motion && (t1 - t0) > 0.05 {
+                    let span = t1 - t0;
+                    vec![t0 + span * 0.15, t0 + span * 0.50, t0 + span * 0.85]
+                } else {
+                    vec![t0]
+                };
+
+                let audit = match Scene3dBridge::load(&resolved, opts).and_then(|mut bridge| {
+                    let times = if sample_times.len() == 1 && bridge.animated() && (t1 - t0) > 0.05
+                    {
+                        let span = t1 - t0;
+                        vec![t0 + span * 0.15, t0 + span * 0.50, t0 + span * 0.85]
+                    } else {
+                        sample_times.clone()
+                    };
+                    let mut all_pass = true;
+                    let mut failures = Vec::new();
+                    let mut nan_count = 0u32;
+                    let mut clip_border_px = 0u32;
+                    let mut cam_clear_m = f32::INFINITY;
+                    let mut cam_inside = false;
+                    let mut y_p05 = f32::INFINITY;
+                    let mut y_p50_sum = 0.0f32;
+                    let mut y_p95 = 0.0f32;
+                    let mut black_pct = 0.0f32;
+                    let mut blown_pct = 0.0f32;
+                    let mut last_summary = String::new();
+                    let has_dist_anim = camera_dist.is_some()
+                        || layer
+                            .animations
+                            .iter()
+                            .any(|a| a.property == AnimProperty::CameraDist);
+                    let has_target_anim = camera_target.is_some()
+                        || layer.animations.iter().any(|a| {
+                            matches!(
+                                a.property,
+                                AnimProperty::CameraTargetX
+                                    | AnimProperty::CameraTargetY
+                                    | AnimProperty::CameraTargetZ
+                            )
+                        });
+                    let target_base = camera_target.unwrap_or([0.0; 3]);
+
+                    for &st in &times {
+                        let orbit_y = eval_property(
+                            &layer.animations,
+                            AnimProperty::RotateY,
+                            st,
+                            layer.rotate_y,
+                        );
+                        let orbit_x = eval_property(
+                            &layer.animations,
+                            AnimProperty::RotateX,
+                            st,
+                            layer.rotate_x,
+                        );
+                        let eff_az = eval_property(
+                            &layer.animations,
+                            AnimProperty::CameraAz,
+                            st,
+                            *camera_az,
+                        ) + orbit_y;
+                        let eff_el = (eval_property(
+                            &layer.animations,
+                            AnimProperty::CameraEl,
+                            st,
+                            *camera_el,
+                        ) + orbit_x)
+                            .clamp(-85.0, 85.0);
+                        let eff_fov = eval_property(
+                            &layer.animations,
+                            AnimProperty::CameraFov,
+                            st,
+                            *camera_fov,
+                        );
+                        let eff_dist = has_dist_anim.then(|| {
+                            eval_property(
+                                &layer.animations,
+                                AnimProperty::CameraDist,
+                                st,
+                                camera_dist.unwrap_or(0.0),
+                            )
+                        });
+                        let eff_target = has_target_anim.then(|| {
+                            [
+                                eval_property(
+                                    &layer.animations,
+                                    AnimProperty::CameraTargetX,
+                                    st,
+                                    target_base[0],
+                                ),
+                                eval_property(
+                                    &layer.animations,
+                                    AnimProperty::CameraTargetY,
+                                    st,
+                                    target_base[1],
+                                ),
+                                eval_property(
+                                    &layer.animations,
+                                    AnimProperty::CameraTargetZ,
+                                    st,
+                                    target_base[2],
+                                ),
+                            ]
+                        });
+                        bridge.set_camera(
+                            eff_az,
+                            eff_el,
+                            *camera_fill,
+                            eff_fov,
+                            eff_dist,
+                            eff_target,
+                            *frame_scene,
+                        );
+                        let frame = bridge.render_at(st)?;
+                        all_pass &= frame.audit.strict_pass;
+                        for f in &frame.audit.failures {
+                            let msg = if times.len() > 1 {
+                                format!("t={st:.2}s: {f}")
+                            } else {
+                                f.clone()
+                            };
+                            if !failures.contains(&msg) {
+                                failures.push(msg);
+                            }
+                        }
+                        nan_count = nan_count.saturating_add(frame.audit.nan_count);
+                        clip_border_px = clip_border_px.max(frame.audit.clip_border_px);
+                        cam_clear_m = cam_clear_m.min(frame.audit.cam_clear_m);
+                        cam_inside |= frame.audit.cam_inside;
+                        y_p05 = y_p05.min(frame.audit.y_p05);
+                        y_p50_sum += frame.audit.y_p50;
+                        y_p95 = y_p95.max(frame.audit.y_p95);
+                        black_pct = black_pct.max(frame.audit.black_pct);
+                        blown_pct = blown_pct.max(frame.audit.blown_pct);
+                        last_summary = frame.summary;
+                    }
+                    let n = times.len().max(1) as f32;
+                    let summary = if times.len() > 1 {
+                        format!(
+                            "{last_summary} (samples={} [{:.2}s..{:.2}s])",
+                            times.len(),
+                            times[0],
+                            times[times.len() - 1]
+                        )
+                    } else {
+                        last_summary
+                    };
+                    Ok(Scene3dAudit {
                         path: path.clone(),
                         src: src.clone(),
                         width: layer_w.round().max(1.0) as u32,
                         height: layer_h.round().max(1.0) as u32,
                         probe_width: probe_w,
                         probe_height: probe_h,
-                        strict_pass: frame.audit.strict_pass,
-                        failures: frame.audit.failures.clone(),
-                        nan_count: frame.audit.nan_count,
-                        clip_border_px: frame.audit.clip_border_px,
-                        cam_clear_m: frame.audit.cam_clear_m,
-                        cam_inside: frame.audit.cam_inside,
-                        y_p05: frame.audit.y_p05,
-                        y_p50: frame.audit.y_p50,
-                        y_p95: frame.audit.y_p95,
-                        black_pct: frame.audit.black_pct,
-                        blown_pct: frame.audit.blown_pct,
-                        summary: frame.summary,
-                    },
+                        strict_pass: all_pass,
+                        failures,
+                        nan_count,
+                        clip_border_px,
+                        cam_clear_m: if cam_clear_m.is_finite() {
+                            cam_clear_m
+                        } else {
+                            0.0
+                        },
+                        cam_inside,
+                        y_p05: if y_p05.is_finite() { y_p05 } else { 0.0 },
+                        y_p50: y_p50_sum / n,
+                        y_p95,
+                        black_pct,
+                        blown_pct,
+                        summary,
+                    })
+                }) {
+                    Ok(audit) => audit,
                     Err(e) => Scene3dAudit {
                         path: path.clone(),
                         src: src.clone(),
@@ -193,7 +361,13 @@ fn walk_layers(
                 out.push(audit);
             }
             LayerKind::Container { children, .. } => {
-                walk_layers(children, &format!("{path}.children"), base_dir, out);
+                walk_layers(
+                    children,
+                    &format!("{path}.children"),
+                    duration_secs,
+                    base_dir,
+                    out,
+                );
             }
             _ => {}
         }

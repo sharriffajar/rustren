@@ -425,3 +425,69 @@ pub(crate) fn cmd_diff(
     }
     Ok(())
 }
+
+pub(crate) fn cmd_inspect_glb(input: PathBuf, json: bool) -> Result<()> {
+    let error_format = if json {
+        ErrorFormat::Json
+    } else {
+        ErrorFormat::Text
+    };
+    require_input(&input, &error_format);
+    let report = match crate::scene3d::inspect::inspect_glb(&input) {
+        Ok(rep) => rep,
+        Err(e) => fail(&error_format, "inspect_glb_failed", &e, 1),
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    println!(
+        "rustren inspect-glb: {} ({} nodes, {} objects, {} tris, {} materials)",
+        report.file,
+        report.total_nodes,
+        report.total_objects,
+        report.total_triangles,
+        report.total_materials
+    );
+    if let Some(b) = &report.bounds {
+        println!(
+            "  bounds: size=[{:.3}, {:.3}, {:.3}] center=[{:.3}, {:.3}, {:.3}] min=[{:.3}, {:.3}, {:.3}] max=[{:.3}, {:.3}, {:.3}]",
+            b.size[0],
+            b.size[1],
+            b.size[2],
+            b.center[0],
+            b.center[1],
+            b.center[2],
+            b.min[0],
+            b.min[1],
+            b.min[2],
+            b.max[0],
+            b.max[1],
+            b.max[2]
+        );
+    }
+    if report.has_gltf_animations {
+        println!(
+            "  gltf_animations: yes (duration={:.3}s)",
+            report.animation_duration_sec.unwrap_or(0.0)
+        );
+    }
+    println!("  nodes (for node_transforms / node_visible / node_emissive):");
+    for n in &report.nodes {
+        let parent = n
+            .parent
+            .as_deref()
+            .map(|p| format!(" parent={p}"))
+            .unwrap_or_default();
+        let mats = if n.materials.is_empty() {
+            String::new()
+        } else {
+            format!(" mats=[{}]", n.materials.join(","))
+        };
+        println!(
+            "    - {}{} (mesh={}, objs={}, tris={}){}",
+            n.name, parent, n.has_mesh, n.object_count, n.triangles, mats
+        );
+    }
+    Ok(())
+}

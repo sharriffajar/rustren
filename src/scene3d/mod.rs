@@ -6,6 +6,7 @@ pub mod cache;
 pub mod gltf_anim;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+pub mod inspect;
 pub mod profile;
 pub mod validate;
 

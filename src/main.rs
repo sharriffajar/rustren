@@ -212,6 +212,9 @@ fn main() -> Result<()> {
                 error_format,
             )?;
         }
+        Commands::InspectGlb { input, json } => {
+            cli::inspect::cmd_inspect_glb(input, json)?;
+        }
         #[cfg(feature = "server")]
         Commands::Serve {
             host,

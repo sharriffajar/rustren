@@ -289,9 +289,9 @@ pub fn make_plane(name: &str, size: f32) -> Mesh {
 pub fn make_studio_cyclorama(name: &str, size: f32) -> Mesh {
     let segments: u32 = 128;
     let outer_r = (size * 0.5).max(1.0);
-    let cove_r = outer_r * 0.30;
+    let cove_r = outer_r * 0.40;
     let floor_r = outer_r - cove_r;
-    let wall_top_z = (size * 0.42).max(cove_r + 0.5);
+    let wall_top_z = (size * 0.50).max(cove_r + 0.5);
 
     // Profile rings: (radius, z, radial_normal, z_normal), moving outward/upward.
     let mut profile: Vec<(f32, f32, f32, f32)> = Vec::new();

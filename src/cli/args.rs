@@ -199,6 +199,14 @@ pub(crate) enum Commands {
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
     },
+    /// Inspect a `.glb`/`.gltf` 3D asset: list node names (for `node_transforms`/`node_visible`/`node_emissive`), materials, triangles, and bounds
+    InspectGlb {
+        /// Path to the `.glb`/`.gltf` 3D model file
+        input: PathBuf,
+        /// Emit machine-readable JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     /// Print supported renderer and schema capabilities as JSON
     Capabilities,
     /// List built-in copy-ready scene examples, or print one to stdout
@@ -509,5 +517,17 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn parses_inspect_glb_options() {
+        let cli = Cli::try_parse_from(["rustren", "inspect-glb", "model.glb", "--json"]).unwrap();
+        match cli.command {
+            Commands::InspectGlb { input, json } => {
+                assert_eq!(input, PathBuf::from("model.glb"));
+                assert!(json);
+            }
+            _ => panic!("expected inspect-glb command"),
+        }
     }
 }

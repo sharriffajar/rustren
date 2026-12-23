@@ -918,3 +918,28 @@ fn gate_fix_rewrites_layer_ids_and_handles_invalid_json() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn inspect_glb_cli_reports_nodes_and_bounds() {
+    let gyro = std::path::Path::new("examples/showreel/assets/showreel_gyro.glb");
+    if !gyro.exists() {
+        return;
+    }
+    let out = run(&["inspect-glb", gyro.to_str().unwrap(), "--json"]);
+    assert_eq!(exit_code(&out), 0, "{} {}", stdout(&out), stderr(&out));
+    let payload: serde_json::Value =
+        serde_json::from_str(&stdout(&out)).expect("inspect-glb --json stdout must be JSON");
+    assert_eq!(payload["ok"], true);
+    assert!(payload["total_triangles"].as_u64().unwrap_or(0) > 0);
+    let nodes = payload["nodes"].as_array().expect("nodes array");
+    let names: Vec<&str> = nodes
+        .iter()
+        .filter_map(|n| n.get("name").and_then(|v| v.as_str()))
+        .collect();
+    for expected in ["outer_ring", "mid_ring", "inner_rotor", "energy_core"] {
+        assert!(
+            names.contains(&expected),
+            "inspect-glb missing node '{expected}' in {names:?}"
+        );
+    }
+}

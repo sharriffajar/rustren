@@ -45,21 +45,49 @@ pub fn collect_lint_warnings_structured(scene: &Scene) -> Vec<LintWarning> {
     let (top_safe, bot_safe) = (ctx.canvas_h * 0.15, ctx.canvas_h * 0.78);
     if is_portrait {
         for (i, layer) in scene.layers.iter().enumerate() {
-            if let LayerKind::Text { y, .. } | LayerKind::Caption { y, .. } = &layer.kind
-                && (*y < top_safe || *y > bot_safe)
-            {
-                let path = format!("layers[{i}]");
-                push_group(
-                    &mut groups,
-                    "SAFE_ZONE_9_16",
-                    &path,
-                    format!(
-                        "{path} text at y={y:.0} is outside 9:16 safe band [{top_safe:.0}..{bot_safe:.0}] (risks TikTok/Reels HUD occlusion)"
-                    ),
-                );
+            let path = format!("layers[{i}]");
+            match &layer.kind {
+                LayerKind::Text { y, .. } | LayerKind::Caption { y, .. } => {
+                    if *y < top_safe || *y > bot_safe {
+                        push_group(
+                            &mut groups,
+                            "SAFE_ZONE_9_16",
+                            &path,
+                            format!(
+                                "{path} text at y={y:.0} is outside 9:16 safe band [{top_safe:.0}..{bot_safe:.0}] (risks TikTok/Reels HUD occlusion)"
+                            ),
+                        );
+                    }
+                }
+                LayerKind::Rect { .. }
+                | LayerKind::Image { .. }
+                | LayerKind::Svg { .. }
+                | LayerKind::Lottie { .. }
+                | LayerKind::Container { .. } => {
+                    if let Some((_lx, ly, lw, lh)) = static_layer_bounds(layer) {
+                        let is_full_backdrop = lw >= ctx.canvas_w * 0.9 && lh >= ctx.canvas_h * 0.9;
+                        let entirely_in_hud = ly + lh <= top_safe || ly >= bot_safe;
+                        if !is_full_backdrop && lw > 0.0 && lh > 0.0 && entirely_in_hud {
+                            push_group(
+                                &mut groups,
+                                "SAFE_ZONE_9_16",
+                                &path,
+                                format!(
+                                    "{path} graphic (y={ly:.0}..{:.0}) sits inside 9:16 HUD danger zone outside [{top_safe:.0}..{bot_safe:.0}]",
+                                    ly + lh
+                                ),
+                            );
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
+
+    // Beat-cut simultaneous opacity=0 check: detect cut boundaries where all active foreground
+    // layers start at opacity <= 0.05 simultaneously, producing a 1-frame dead black dip.
+    check_beat_cut_black_dips(scene, &ctx, &mut groups);
 
     for (i, track) in scene.audio.iter().enumerate() {
         if track.trim_end_sec.is_none() {
@@ -261,7 +289,10 @@ fn fix_for(code: &str) -> Option<String> {
             "set transparent: false to acknowledge the opaque studio cyclorama backdrop, or disable studio_cyclorama to keep alpha compositing"
         }
         "SAFE_ZONE_9_16" => {
-            "place 9:16 readable text within the 15%-78% vertical safe band (avoid the top 15% and bottom 22% HUD zones); prefer the 25%-70% center band for hero copy and keep decorative shapes in the outer bands"
+            "place 9:16 readable text and hero graphics within the 15%-78% vertical safe band (avoid the top 15% and bottom 22% HUD zones); prefer the 25%-70% center band for hero copy"
+        }
+        "BEAT_CUT_BLACK_DIP" => {
+            "avoid fading all foreground layers from opacity 0 simultaneously at a beat cut; use hard cuts (opacity 1 with slide/scale), overlap outgoing layers by ~0.1s, or start the incoming card/backdrop at opacity >= 0.35"
         }
         _ => return None,
     };
@@ -561,6 +592,101 @@ fn inline_svg_missing_viewbox(src: &str) -> bool {
         .any(|(idx, _)| idx > 0 && open_tag.as_bytes()[idx - 1].is_ascii_whitespace())
 }
 
+fn is_full_canvas_backdrop(layer: &Layer, ctx: &LintCtx) -> bool {
+    if let LayerKind::Rect {
+        x,
+        y,
+        width,
+        height,
+        ..
+    } = &layer.kind
+    {
+        return *x <= 1.0
+            && *y <= 1.0
+            && *width >= ctx.canvas_w - 2.0
+            && *height >= ctx.canvas_h - 2.0;
+    }
+    false
+}
+
+fn layer_base_opacity(layer: &Layer) -> f32 {
+    match &layer.kind {
+        LayerKind::Rect { opacity, .. }
+        | LayerKind::Text { opacity, .. }
+        | LayerKind::Image { opacity, .. }
+        | LayerKind::Video { opacity, .. }
+        | LayerKind::Svg { opacity, .. }
+        | LayerKind::Lottie { opacity, .. }
+        | LayerKind::Caption { opacity, .. }
+        | LayerKind::Scene3d { opacity, .. }
+        | LayerKind::Vector2d { opacity, .. }
+        | LayerKind::Web { opacity, .. }
+        | LayerKind::Container { opacity, .. } => *opacity,
+    }
+}
+
+fn check_beat_cut_black_dips(scene: &Scene, ctx: &LintCtx, groups: &mut WarningGroups) {
+    let mut cut_times: Vec<f32> = Vec::new();
+    for layer in &scene.layers {
+        let t = layer.start_sec;
+        if t > 0.05
+            && t < ctx.duration_secs - 0.05
+            && !is_full_canvas_backdrop(layer, ctx)
+            && !cut_times.iter().any(|&c| (c - t).abs() < 0.02)
+        {
+            cut_times.push(t);
+        }
+    }
+    cut_times.sort_by(f32::total_cmp);
+
+    for t_cut in cut_times {
+        let mut starting_here = 0usize;
+        let mut active_foreground = 0usize;
+        let mut any_visible = false;
+        let mut first_idx = 0usize;
+
+        for (i, layer) in scene.layers.iter().enumerate() {
+            let end = layer.end_sec.unwrap_or(ctx.duration_secs);
+            if t_cut < layer.start_sec - 1e-4 || t_cut >= end - 1e-4 {
+                continue;
+            }
+            if is_full_canvas_backdrop(layer, ctx) {
+                continue;
+            }
+            active_foreground += 1;
+            if (layer.start_sec - t_cut).abs() < 0.02 {
+                if starting_here == 0 {
+                    first_idx = i;
+                }
+                starting_here += 1;
+            }
+            let base_op = layer_base_opacity(layer);
+            let eff_op = crate::animation::eval_property(
+                &layer.animations,
+                AnimProperty::Opacity,
+                t_cut,
+                base_op,
+            );
+            if eff_op > 0.05 {
+                any_visible = true;
+                break;
+            }
+        }
+
+        if starting_here >= 2 && active_foreground > 0 && !any_visible {
+            let path = format!("layers[{first_idx}]");
+            push_group(
+                groups,
+                "BEAT_CUT_BLACK_DIP",
+                &path,
+                format!(
+                    "beat cut at t={t_cut:.2}s starts {starting_here} foreground layers with all active layers at opacity <= 0.05 (causes a 1-frame dead black dip)"
+                ),
+            );
+        }
+    }
+}
+
 fn static_layer_bounds(layer: &Layer) -> Option<(f32, f32, f32, f32)> {
     match &layer.kind {
         LayerKind::Rect {
@@ -634,5 +760,42 @@ fn static_layer_bounds(layer: &Layer) -> Option<(f32, f32, f32, f32)> {
             ..
         } => Some((*x, *y, *w, *font_size * 1.2)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lint_flags_beat_cut_black_dip_and_9_16_hud_graphics() {
+        let raw = r##"{
+            "schema_version": "1.2",
+            "canvas": { "width": 1080, "height": 1920, "fps": 24, "duration_secs": 4.0, "background": "#0A0E17" },
+            "layers": [
+                { "type": "rect", "name": "bg", "x": 0, "y": 0, "width": 1080, "height": 1920, "color": "#0A0E17" },
+                { "type": "rect", "name": "hud_bar", "x": 200, "y": 1560, "width": 680, "height": 40, "color": "#38BDF8", "start_sec": 0.0, "end_sec": 1.98 },
+                {
+                    "type": "rect", "name": "b2_card", "x": 100, "y": 500, "width": 880, "height": 400, "color": "#1E293B",
+                    "start_sec": 2.0, "end_sec": 4.0,
+                    "animations": [{ "property": "opacity", "from": 0.0, "to": 1.0, "start_sec": 2.0, "end_sec": 2.3 }]
+                },
+                {
+                    "type": "text", "name": "b2_title", "x": 140, "y": 600, "content": "BEAT 2", "font_size": 48, "color": "#FFFFFF",
+                    "start_sec": 2.0, "end_sec": 4.0,
+                    "animations": [{ "property": "opacity", "from": 0.0, "to": 1.0, "start_sec": 2.0, "end_sec": 2.3 }]
+                }
+            ]
+        }"##;
+        let scene: Scene = serde_json::from_str(raw).unwrap();
+        let warnings = collect_lint_warnings_structured(&scene);
+        assert!(
+            warnings.iter().any(|w| w.code == "BEAT_CUT_BLACK_DIP"),
+            "expected BEAT_CUT_BLACK_DIP warning, got: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.code == "SAFE_ZONE_9_16" && w.path == "layers[1]"),
+            "expected SAFE_ZONE_9_16 warning on bottom HUD graphic, got: {warnings:?}"
+        );
     }
 }

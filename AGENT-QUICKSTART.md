@@ -4,15 +4,21 @@ Read this first. Open deep docs only when blocked: [AGENTS.md](AGENTS.md),
 [SKILL.md](SKILL.md), [SCHEMA.md](SCHEMA.md), [schema.json](schema.json),
 [REFERENCE.md](REFERENCE.md). Do not crawl them up front (~189 KB).
 
-## 1. Start a new video (copy template, edit generator)
+## 1. Start a new video (scaffold first, stay compact)
 
 ```bash
 python3 templates/agent-starter/generate_scene.py out/<project>
-# edit out/<project>/generate_scene.py, then run:
-python3 out/<project>/generate_scene.py
+# edit out/<project>/generate_scene.py (keep v1 compact, ~150-300 lines; reach first snapshot in <=60s!), then run:
+python3 out/<project>/generate_scene.py --check --t 0.5,2.5,5.0
 ```
 
-The template copies itself + bundled Allo fonts (`assets/fonts/`) into `out/<project>/` and writes `scene.json`. Never hand-edit generated JSON; edit the project's `generate_scene.py` and rerun it.
+The template copies itself + bundled Allo fonts (`assets/fonts/`) into `out/<project>/` and writes `scene.json`. Do **not** rewrite a massive 600–800 line script from scratch before seeing your first snapshot, and never hand-edit generated JSON.
+
+Before writing any `scene3d` `node_transforms` / `node_visible` / `node_emissive`, inspect the GLB directly instead of digging through source files or examples:
+
+```bash
+rustren inspect-glb path/to/model.glb --json
+```
 
 ## 2. Fast loop (one-command gate + snapshots)
 
@@ -37,7 +43,9 @@ ffmpeg -y -i out/<project>/preview/preview_draft.mp4 \
   -vf "fps=4,scale=240:-1,tile=4x4" -frames:v 1 out/<project>/preview/contact_sheet.png
 ```
 
-Inspect the contact sheet spanning **0s to the end** (every loop cycle). First motion draft should exist early (target ≤40% of task budget) — do not spend minutes auditing static frames first.
+Inspect the contact sheet spanning **0s to the end** (every loop cycle) plus full-res snapshots at dense-text/3D timestamps. First motion draft should exist early (target ≤40% of task budget) — do not spend minutes auditing static frames first.
+
+**Independent Visual Critic (mandatory when subagents are available):** delegate inspection of full-res snapshots + `contact_sheet.png` to a **fresh read-only visual QA subagent** returning text-only defects (avoids loading bulk PNGs into your main context AND eliminates self-review confirmation bias). **Fix every visible defect before reporting done** — never log a visible defect (e.g., a dead black cut tile, 3D-to-card touch, low-contrast axis ticks) as a footnote instead of fixing it.
 
 ## 4. Final + one-command verification
 
@@ -70,9 +78,11 @@ node scripts/agent-loop-bench.mjs --phase-log out/<project>/phases.jsonl --phase
 - **Detailed** (new video/motion/multi-layer): validate + layout + 2–3 snapshots + `--draft` + full-duration contact sheet + final verify. First working draft ≤20 min, escalate at 60 min.
 - Tool-loop gate: `node scripts/agent-loop-bench.mjs` (defaults 2000 ms brief / 5000 ms detailed; tight local 1000/3000 ms). These measure CLI subprocess time only — never cite them as agent wall-clock.
 
-## 7. Non-negotiables
+## 7. Non-negotiables & Top Gotchas (no source-code spelunking needed)
 
-- Strict JSON; layer property is `name` (not `id`); timestamps use `-t`/`--t` (not `--time`).
-- List fonts in root `"fonts"` and set `"font_family"` on every text layer; use bundled fonts.
-- Draft settings only during iteration (`--draft` / `snapshot`); no full-quality render until final is requested.
-- No claim of done without actual exit codes/results; no push/version bump without explicit approval.
+- **Strict JSON**: layer property is `name` (not `id`); timestamps use `-t`/`--t` (not `--time`); list bundled fonts in root `"fonts"` and set `"font_family"` on every text layer.
+- **9:16 Safe Zone (`1080×1920`)**: keep **both text AND hero graphics** inside `y ∈ [15%..78%]` (`[288..1497]` px, `≥25px` margin preferred), `font_size ≥ 26` (body `≥ 28`), and small-label contrast `≥ 4.5:1` (WCAG AA).
+- **Zero dead-black beat cuts (`BEAT_CUT_BLACK_DIP`)**: never fade ALL foreground layers from `opacity: 0` simultaneously at a beat boundary (creates a 1-frame dead black tile caught by `lint` and `qa`). Use hard cuts with slide/scale, overlap outgoing beat by `~0.1s`, or start incoming card/headline at `opacity ≥ 0.35`.
+- **Clipen `vector2d` stroke rule**: non-text primitives (`rect`, `circle`, `polyline`) inherit a **1px black stroke** by default — ALWAYS append `| no_stroke()` on fill-only shapes! Use `polyline([...], closed=true)` for filled polygons. Sync chart readout numbers with animated bar growth (avoid showing final values before bars finish growing).
+- **`scene3d` in 9:16 portrait**: run `rustren inspect-glb <model.glb> --json` for exact node names & bounds; pair `studio_cyclorama: true` with `transparent: false` (`CYCLORAMA_TRANSPARENT_CONFLICT`); use `frame_scene: true` + `camera_fill: 0.65..0.72` and verify **≥40px visual clearance** between 3D silhouette and CTA/header cards across the full orbit (`layout` excludes `scene3d` from bbox overlap checks!).
+- **Draft-first & honesty**: draft settings only during iteration (`--draft` / `snapshot`); no full-quality render until final is requested; no claim of done without actual exit codes/results; no push/version bump without explicit approval.

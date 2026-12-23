@@ -37,7 +37,7 @@ Never burn time on full renders, polish, or reading huge docs before checking a 
    - Start with `python3 templates/agent-starter/generate_scene.py out/<project> --check --t 0.2,1.0` (or write/edit a scene directly).
    - Run the 1-process gate and save full-res PNGs in the same invocation:
      `rustren gate scene.json --allow-warnings --t 0.5,3,6 --save-snapshots preview --error-format json` (or `generate_scene.py --check --t 0.5,3,6`; add `--fix` only as an explicit opt-in). It returns full `warnings`, `scene3d`, `layout_issues`, and `snapshots` paths without reloading assets or re-rendering. Do **not** use a contact sheet (`--sheet`) as the agent's debugging target; sheets are only for presenting to the user.
-   - Inspect each individual full-res snapshot; for diagrams/charts/dense labels this is the only way to catch fine line/text overlaps that thumbnails hide.
+   - Inspect each individual full-res snapshot; for diagrams/charts/dense labels this is the only way to catch fine line/text overlaps that thumbnails hide. When subagents are available, delegate bulk full-res PNG + contact-sheet inspection to a **fresh read-only visual QA subagent** returning text-only defects (prevents context bloat and author confirmation bias); fix every visible defect rather than documenting it as a caveat.
    - **Text-only / non-vision agents:** when PNG inspection is unavailable, run `rustren validate scene.json --strict --error-format json` and `rustren layout scene.json --samples 5 --diagnose --issues-only`; resolve all reported errors/non-backdrop overlaps before Phase 2.
 2. **Phase 2 — Motion Draft (`--draft`):**
    - Run `rustren render scene.json -o preview.mp4 --draft` (480p / ≤12fps / CRF 28 / ultrafast, grain auto-stripped) to check motion and pacing in seconds.
@@ -77,14 +77,15 @@ rustren qa out.mp4 --json
 | `gate <file>` | Schema + lint + blank probes + saved snapshots (1 process!) | `--allow-warnings`, `--t 0.5,3`, `--save-snapshots <dir_or.png>`, `--fix`, `--frames N`, `--max-video-cache-mb <N>`, `--video <mp4>`, `--error-format json` |
 | `snapshot <file>` | Render PNG(s) at timestamps | `--t 0.5,3,6` (required), `-o` (`--sheet` only for user presentation) |
 | `layout <file>` | Computed boxes/diagnostics as JSON | `--t 0.5,3`, `--samples N`, `--diagnose`, `--issues-only` |
+| `inspect-glb <glb>` | List GLB node names, materials, triangles & bounds (no render) | `--json` |
 | `render <file>` | Produce MP4 | `-o`, `--draft`, `--final`, `--crf`, `--preset`, `--composition` |
 | `build <manifest>` | Multi-segment cached build | `-o`, `--draft`, `--final`, `--no-cache` |
 | `examples` | List/print built-in working scenes | `<name>`, `--tag <tag>` |
 | `capabilities` | Machine-readable engine features | none |
 | `qa <video>` | Black/frozen frame & loudness smoke test | `--json` |
 | `diff <a> <b>` | Pixel MAE or `--structural` JSON diff | `-t`, `--structural` |
-| `doctor` | Verify binary, ffmpeg & skills | `--json` |
-| `init [dir]` | Scaffold starter project (`2d`, `html`, `three`) | `--template`, `--force` |
+| `doctor` | Verify binary, ffmpeg, GPU/encoder & skills | `--json` |
+| `init [dir]` | Scaffold starter project (`2d`) | `--template`, `--force` |
 | `update` | Self-update prebuilt binary, runtime & skills | `--check`, `--version`, `--force`, `--json` |
 
 > **Update notices:** If MCP (`initialize`, `get_scene_summary`, `validate_scene`, `check_update`) or CLI reports `update_available`, briefly let the user know they can upgrade with `rustren update`. Never self-update without explicit user approval.
@@ -136,14 +137,14 @@ Validate early with `rustren validate scene.json`.
 4. **`line_height` is a multiplier** (e.g., `1.35`), NOT pixels. Text inside a container needs `max_width`.
 5. **Fade whole groups:** Set `"cascade_opacity": true` on containers to fade children together.
 6. **Fonts must be bundled:** list local fonts in root `"fonts"` and set `"font_family"` on every text layer; system fallback fonts wrap/overlap differently on other machines.
-7. **`scene3d` axes:** `node_transforms` deltas use glTF Y-up local axes (Sculta Z-up world delta `(dx, dy, dz)` becomes `(dx, dz, -dy)`); node/camera animations follow the layer timeline clock.
+7. **`scene3d` axes & portrait cyclorama:** Run `rustren inspect-glb <model.glb> --json` for exact node names. `node_transforms` deltas use glTF Y-up local axes (Sculta Z-up world delta `(dx, dy, dz)` becomes `(dx, dz, -dy)`). Pair `studio_cyclorama: true` with `transparent: false`; in 9:16 portrait use `camera_fill: 0.65..0.72` and keep ≥40px clearance from CTA/header cards.
 8. **`vector2d` timing:** Clipen receives `t` / `progress` and `vars.<key>`; compute animated/path positions directly from them (avoid sparse spline `curve_through` over linear vars). Clipen `text()` has no implicit stroke: use `| fill(...)`, or `| stroke(...)` explicitly; `outlines=false` starts `fill=none`.
    - `polyline([...], closed=true)` is required for `| fill(...)` to render (repeating the first vertex alone does not close the path).
    - Non-text primitives (`circle`, `rect`, `polyline`, etc.) inherit an implicit black stroke when only `| fill(...)` is used; append `| no_stroke()` for fill-only shapes.
 9. **`audio[]`:** Always set `"trim_end_sec"` `<= canvas.duration_secs`.
 10. **Inline SVG:** Use `"type": "svg"` with `src` containing an SVG that includes `viewBox="0 0 W H"`.
 11. **Modular rigs & Lottie:** Split moving parts into nested containers with `pivot_x`/`pivot_y`; never hand-edit raw Lottie JSON (control curated `.json` via `progress` and `color_overrides`).
-12. **9:16 safe zone:** Keep body text `>= 28px` and primary content within 15%–78% vertical height.
+12. **9:16 safe zone & zero dead cuts:** Keep body text `>= 28px` (lint floor `26px`) and **both text and hero graphics** within `15%–78%` vertical height (`288..1497` at 1920h). Never fade ALL foreground layers from `opacity: 0` simultaneously at a beat cut (triggers `BEAT_CUT_BLACK_DIP` & `qa` `black_segments`).
 
 ## 6. Genre Skills
 

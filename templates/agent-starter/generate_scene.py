@@ -241,6 +241,23 @@ def run_draft(target, scene_path):
         )
         return sheet_proc.returncode
     print(f"wrote {draft_path} and {sheet}", file=sys.stderr)
+    qa_proc = subprocess.run(
+        [_rustren_binary(), "qa", str(draft_path), "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if qa_proc.returncode == 0 and qa_proc.stdout.strip().startswith("{"):
+        try:
+            qa = json.loads(qa_proc.stdout)
+            blacks = len(qa.get("black_segments", []))
+            freezes = len(qa.get("freeze_segments", []))
+            print(
+                f"draft qa: verdict={qa.get('verdict')} black_segments={blacks} freeze_segments={freezes}",
+                file=sys.stderr,
+            )
+        except json.JSONDecodeError:
+            pass
     return 0
 
 
