@@ -267,3 +267,56 @@ pub(crate) fn render_scene_gpu_rgba8_cached(
         Ok((rgba8, report))
     })
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use jolteon_gpu::_linux_headless_icd::{
+        collect_nvidia_egl_icd_candidates, format_nvidia_icd_manifest, should_attempt_auto_icd,
+    };
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    #[test]
+    fn linux_headless_nvidia_auto_icd_helpers_work_and_respect_overrides() {
+        assert!(should_attempt_auto_icd(false, false, false, true));
+        assert!(!should_attempt_auto_icd(true, false, false, true));
+        assert!(!should_attempt_auto_icd(false, true, false, true));
+        assert!(!should_attempt_auto_icd(false, false, true, true));
+        assert!(!should_attempt_auto_icd(false, false, false, false));
+
+        let manifest =
+            format_nvidia_icd_manifest(Path::new("/usr/lib64-nvidia/libEGL_nvidia.so.0"))
+                .expect("standard headless path should produce ICD JSON");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&manifest).expect("synthesized ICD manifest must be valid JSON");
+        assert_eq!(parsed["file_format_version"], "1.0.1");
+        assert_eq!(
+            parsed["ICD"]["library_path"],
+            "/usr/lib64-nvidia/libEGL_nvidia.so.0"
+        );
+        assert_eq!(parsed["ICD"]["api_version"], "1.3.0");
+        assert!(format_nvidia_icd_manifest(Path::new("")).is_none());
+        assert!(
+            format_nvidia_icd_manifest(Path::new("/tmp/bad\"path/libEGL_nvidia.so.0")).is_none()
+        );
+
+        let root =
+            std::env::temp_dir().join(format!("rustren_icd_scan_test_{}", std::process::id()));
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        let lib_a = dir_a.join("libEGL_nvidia.so.0");
+        let lib_b = dir_b.join("libEGL_nvidia.so.0");
+        std::fs::write(&lib_a, b"").unwrap();
+        std::fs::write(&lib_b, b"").unwrap();
+        let ld = std::env::join_paths([&dir_a, &dir_a]).unwrap();
+        let found = collect_nvidia_egl_icd_candidates(
+            Some(OsStr::new(&ld)),
+            &[dir_a.as_path(), dir_b.as_path()],
+        );
+        assert_eq!(found, vec![lib_a, lib_b]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

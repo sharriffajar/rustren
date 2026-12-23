@@ -41,6 +41,9 @@ fn halton(mut idx: u32, base: u32) -> f32 {
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod vulkan;
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use vulkan::linux_headless_icd as _linux_headless_icd;
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod imp {
