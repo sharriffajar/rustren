@@ -421,7 +421,7 @@ Headless, programmatic MP4 video rendering API. Submit a JSON scene description 
 
 ## Server Limits
 - Max resolution: `{max_w}x{max_h}` @ `{max_fps}` fps
-- Max duration: `{max_dur}s`
+- Max duration: `{max_dur}`
 - Workers: `{workers}` | Rate limit: `{rl}` req/min | Video TTL: `{ttl}s`
 - Local filesystem paths in scenes: `{local_paths}` (use `https://` URLs or inline SVG/Canvas/Text layers when `false`)
 
@@ -472,7 +472,11 @@ curl -sS -H "Authorization: Bearer $API_KEY" "{base_url}/jobs/$JOB_ID/video" -o 
         max_w = limits.max_width,
         max_h = limits.max_height,
         max_fps = limits.max_fps,
-        max_dur = limits.max_duration_secs,
+        max_dur = if limits.max_duration_secs <= 0.0 {
+            "unlimited".to_string()
+        } else {
+            format!("{}s", limits.max_duration_secs)
+        },
         workers = state.config.workers,
         rl = state.config.rate_limit_per_min,
         ttl = state.config.ttl_secs,
@@ -488,6 +492,7 @@ async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         .filter(|j| matches!(j.status, JobStatus::Queued | JobStatus::Processing))
         .count();
     let (gpu_3d, video_encoder) = cached_worker_capabilities();
+    let limits = &state.config.limits;
     Json(serde_json::json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
@@ -496,6 +501,13 @@ async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         "total_tracked_jobs": jobs.len(),
         "gpu_3d": gpu_3d,
         "video_encoder": video_encoder,
+        "limits": {
+            "max_duration_secs": if limits.max_duration_secs <= 0.0 { None } else { Some(limits.max_duration_secs) },
+            "max_width": limits.max_width,
+            "max_height": limits.max_height,
+            "max_pixels": limits.max_pixels,
+            "max_fps": limits.max_fps,
+        },
     }))
 }
 
@@ -1075,15 +1087,19 @@ pub async fn run_server(config: ServeConfig) -> anyhow::Result<()> {
             .await
             .unwrap_or_else(|_| ("unknown".to_string(), "libx264".to_string()));
 
+    let dur_label = if config.limits.max_duration_secs <= 0.0 {
+        "unlimited".to_string()
+    } else {
+        format!("{}s", config.limits.max_duration_secs)
+    };
     let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
     println!(
-        "rustren: listening on http://{addr} (workers={}, ttl={}s, max={}x{}@{}fps/{}s, local_paths={}, gpu_3d={gpu_3d}, encoder={video_encoder})",
+        "rustren: listening on http://{addr} (workers={}, ttl={}s, max={}x{}@{}fps/{dur_label}, local_paths={}, gpu_3d={gpu_3d}, encoder={video_encoder})",
         config.workers,
         config.ttl_secs,
         config.limits.max_width,
         config.limits.max_height,
         config.limits.max_fps,
-        config.limits.max_duration_secs,
         config.limits.allow_local_paths
     );
     let listener = tokio::net::TcpListener::bind(addr).await?;

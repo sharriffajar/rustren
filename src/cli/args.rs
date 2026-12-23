@@ -262,7 +262,7 @@ pub(crate) enum Commands {
         /// Allow local filesystem paths in asset src (unsafe for public VPS)
         #[arg(long, default_value_t = false)]
         allow_local_paths: bool,
-        /// Maximum allowed video duration in seconds
+        /// Maximum allowed video duration in seconds (0 = unlimited for private/Colab workers)
         #[arg(long, default_value_t = 60.0)]
         max_duration_secs: f32,
         /// Maximum allowed canvas width in px

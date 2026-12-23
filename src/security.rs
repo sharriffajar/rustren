@@ -276,9 +276,9 @@ pub fn validate_scene_for_service(scene: &Scene, limits: &ServiceLimits) -> Resu
             scene.canvas.duration_secs
         );
     }
-    if scene.canvas.duration_secs > limits.max_duration_secs {
+    if limits.max_duration_secs > 0.0 && scene.canvas.duration_secs > limits.max_duration_secs {
         bail!(
-            "Canvas duration_secs ({:.2}s) exceeds server/VPS limit ({:.2}s); run `rustren render` locally for longer videos",
+            "Canvas duration_secs ({:.2}s) exceeds server/VPS limit ({:.2}s); pass `--max-duration-secs 0` on a private worker or run `rustren render` locally for longer videos",
             scene.canvas.duration_secs,
             limits.max_duration_secs
         );
@@ -540,5 +540,21 @@ mod tests {
         )
         .unwrap();
         assert!(validate_scene_for_service(&neg_blur, &limits).is_err());
+    }
+
+    #[test]
+    fn test_service_limits_zero_max_duration_means_unlimited() {
+        let long_scene: Scene = serde_json::from_str(
+            r##"{"canvas":{"width":1920,"height":1080,"fps":30,"duration_secs":600.0},"layers":[{"type":"rect","x":0,"y":0,"width":10,"height":10,"color":"#FFFFFF"}]}"##,
+        )
+        .unwrap();
+        // Default 60s VPS limit still rejects 600s scene
+        assert!(validate_scene_for_service(&long_scene, &ServiceLimits::default()).is_err());
+        // Private worker `--max-duration-secs 0` allows arbitrary positive finite durations
+        let unlimited = ServiceLimits {
+            max_duration_secs: 0.0,
+            ..ServiceLimits::default()
+        };
+        assert!(validate_scene_for_service(&long_scene, &unlimited).is_ok());
     }
 }
