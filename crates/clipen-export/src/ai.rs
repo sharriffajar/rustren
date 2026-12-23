@@ -5,19 +5,22 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
-use clipen_geom::{
-    path::DEFAULT_CUBIC_TOL, Affine2, CubicBez, LineSeg, Path2D, Segment, Subpath, Vec2,
-};
+#[cfg(feature = "exporters")]
+use clipen_geom::path::DEFAULT_CUBIC_TOL;
+use clipen_geom::{Affine2, CubicBez, LineSeg, Path2D, Segment, Subpath, Vec2};
 use clipen_scene::{
     Artboard, Color, CoordSystem, Document, FillRule, GradientInterp, GradientStop, OriginMode,
     Paint, Shape, StrokeStyle, Units,
 };
+#[cfg(feature = "exporters")]
 use clipen_topo::{build_arrowhead, CapStyle, JoinStyle};
 
 use crate::inflate::inflate_zlib;
+#[cfg(feature = "exporters")]
 use crate::pdf_shading::ShadingTable;
 
 /// Options for `.ai` export.
+#[cfg(feature = "exporters")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AiOptions {
     pub crop_marks: bool,
@@ -49,6 +52,7 @@ impl std::error::Error for AiImportError {}
 /// `.ai` file with Illustrator XMP metadata, named `/OCG` layers, `/ExtGState` 16 blend modes &
 /// alpha, native `/ShadingType 2` & `/ShadingType 3` vector gradients, multi-fill/multi-stroke
 /// appearance stacks, arrowheads, and exact cubic Beziers.
+#[cfg(feature = "exporters")]
 pub fn export_ai(doc: &Document, opts: AiOptions) -> Vec<u8> {
     let artboards = doc.all_artboards();
 
@@ -368,6 +372,7 @@ pub fn export_ai(doc: &Document, opts: AiOptions) -> Vec<u8> {
 
 /// Export a [`Document`] as classic Adobe Illustrator 8 PostScript `.ai`
 /// (universally imported by MoI3D, Rhino, Cinema 4D, Blender, and Illustrator).
+#[cfg(feature = "exporters")]
 pub fn export_ai8(doc: &Document) -> String {
     let ab = &doc.artboard;
     let pt_scale = ab.units.to_pt();
@@ -1166,6 +1171,7 @@ fn cmyk_to_rgb(c: f64, m: f64, y: f64, k: f64) -> Color {
     Color::rgb(r, g, b)
 }
 
+#[cfg(feature = "exporters")]
 fn emit_pdf_path(path: &Path2D, out: &mut String) {
     for sp in &path.subpaths {
         let Some(start) = sp.start() else {
@@ -1194,7 +1200,7 @@ fn emit_pdf_path(path: &Path2D, out: &mut String) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "exporters"))]
 mod tests {
     use super::*;
     use clipen_geom::{circle, rect};

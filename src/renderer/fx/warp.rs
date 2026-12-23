@@ -33,20 +33,28 @@ pub(in crate::renderer) fn apply_wave_warp(
 
     WAVE_SCRATCH_BUF.with(|cell| {
         let mut src_buf = cell.borrow_mut();
-        src_buf.clear();
-        src_buf.extend_from_slice(pm.data());
-        let src: &[u8] = &src_buf;
-        let dst = pm.data_mut();
+        let needed = pm.data().len();
+        if src_buf.len() < needed {
+            src_buf.resize(needed, 0);
+        }
+        src_buf[..needed].copy_from_slice(pm.data());
+        let (_, src_u32, _) = unsafe { src_buf[..needed].align_to::<u32>() };
+        let (_, dst_u32, _) = unsafe { pm.data_mut().align_to_mut::<u32>() };
         let k = std::f32::consts::TAU / spec.wavelength;
         let phase = spec.phase + spec.speed * time_sec;
-        let row_bytes = w * 4;
 
         #[inline(always)]
-        fn lerp_rgba(p0: &[u8], p1: &[u8], w0: u32, w1: u32, out: &mut [u8]) {
-            out[0] = ((p0[0] as u32 * w0 + p1[0] as u32 * w1 + 128) >> 8) as u8;
-            out[1] = ((p0[1] as u32 * w0 + p1[1] as u32 * w1 + 128) >> 8) as u8;
-            out[2] = ((p0[2] as u32 * w0 + p1[2] as u32 * w1 + 128) >> 8) as u8;
-            out[3] = ((p0[3] as u32 * w0 + p1[3] as u32 * w1 + 128) >> 8) as u8;
+        fn lerp_u32(p0: u32, p1: u32, w0: u32, w1: u32) -> u32 {
+            if p0 == p1 {
+                return p0;
+            }
+            let rb = (((p0 & 0x00FF_00FF) * w0 + (p1 & 0x00FF_00FF) * w1 + 0x0080_0080) >> 8)
+                & 0x00FF_00FF;
+            let ga = (((p0 >> 8) & 0x00FF_00FF) * w0
+                + ((p1 >> 8) & 0x00FF_00FF) * w1
+                + 0x0080_0080)
+                & 0xFF00_FF00;
+            rb | ga
         }
 
         #[inline(always)]
@@ -71,19 +79,17 @@ pub(in crate::renderer) fn apply_wave_warp(
                     .collect();
 
                 for y in 0..h {
-                    let row_off = y * row_bytes;
-                    let src_row = &src[row_off..row_off + row_bytes];
-                    let dst_row = &mut dst[row_off..row_off + row_bytes];
-                    if src_row.iter().all(|&b| b == 0) {
+                    let src_row = &src_u32[y * w..(y + 1) * w];
+                    let dst_row = &mut dst_u32[y * w..(y + 1) * w];
+                    if src_row.iter().all(|&p| p == 0) {
                         dst_row.fill(0);
                         continue;
                     }
-                    for (x, entry) in x_lut.iter().enumerate() {
-                        let d = &mut dst_row[x * 4..x * 4 + 4];
+                    for (dst_px, entry) in dst_row.iter_mut().zip(x_lut.iter()) {
                         if let Some(&(x0, x1, w0, w1)) = entry.as_ref() {
-                            lerp_rgba(&src_row[x0 * 4..], &src_row[x1 * 4..], w0, w1, d);
+                            *dst_px = lerp_u32(src_row[x0], src_row[x1], w0, w1);
                         } else {
-                            d.fill(0);
+                            *dst_px = 0;
                         }
                     }
                 }
@@ -92,31 +98,32 @@ pub(in crate::renderer) fn apply_wave_warp(
                 let wi = w as isize;
                 let last_x = w - 1;
                 for y in 0..h {
-                    let row_off = y * row_bytes;
-                    let src_row = &src[row_off..row_off + row_bytes];
-                    let dst_row = &mut dst[row_off..row_off + row_bytes];
-                    if src_row.iter().all(|&b| b == 0) {
+                    let src_row = &src_u32[y * w..(y + 1) * w];
+                    let dst_row = &mut dst_u32[y * w..(y + 1) * w];
+                    if src_row.iter().all(|&p| p == 0) {
                         dst_row.fill(0);
                         continue;
                     }
                     // Shift is constant across the row, so fractional weights (w0, w1) are identical
-                    // for every pixel in the row.
+                    // for every pixel in the row. Clip valid x range once per row to keep inner loop branchless.
                     let shift = spec.amplitude * (k * (oy + y as i32) as f32 + phase).sin();
                     let neg_shift = -shift;
                     let base_floor = neg_shift.floor() as isize;
                     let frac = neg_shift - base_floor as f32;
                     let w1 = (frac * 256.0).round() as u32;
                     let w0 = 256 - w1;
-                    for x in 0..w {
-                        let d = &mut dst_row[x * 4..x * 4 + 4];
-                        let sx0 = x as isize + base_floor;
-                        if sx0 >= 0 && sx0 < wi {
-                            let i0 = sx0 as usize;
-                            let i1 = (i0 + 1).min(last_x);
-                            lerp_rgba(&src_row[i0 * 4..], &src_row[i1 * 4..], w0, w1, d);
-                        } else {
-                            d.fill(0);
-                        }
+                    let x_start = (-base_floor).clamp(0, wi) as usize;
+                    let x_end = (wi - base_floor).clamp(0, wi) as usize;
+                    if x_start > 0 {
+                        dst_row[..x_start].fill(0);
+                    }
+                    if x_end < w {
+                        dst_row[x_end..].fill(0);
+                    }
+                    for (x, dst_px) in dst_row.iter_mut().enumerate().take(x_end).skip(x_start) {
+                        let i0 = (x as isize + base_floor) as usize;
+                        let i1 = (i0 + 1).min(last_x);
+                        *dst_px = lerp_u32(src_row[i0], src_row[i1], w0, w1);
                     }
                 }
             }
@@ -129,13 +136,14 @@ pub(in crate::renderer) fn apply_wave_warp(
                     .collect();
 
                 for (y, entry) in y_lut.iter().enumerate() {
-                    let dst_row = &mut dst[y * row_bytes..(y + 1) * row_bytes];
+                    let dst_row = &mut dst_u32[y * w..(y + 1) * w];
                     if let Some(&(y0, y1, w0, w1)) = entry.as_ref() {
-                        let r0 = &src[y0 * row_bytes..(y0 + 1) * row_bytes];
-                        let r1 = &src[y1 * row_bytes..(y1 + 1) * row_bytes];
-                        for x in 0..w {
-                            let o = x * 4;
-                            lerp_rgba(&r0[o..], &r1[o..], w0, w1, &mut dst_row[o..o + 4]);
+                        let r0 = &src_u32[y0 * w..(y0 + 1) * w];
+                        let r1 = &src_u32[y1 * w..(y1 + 1) * w];
+                        for ((dst_px, &p0), &p1) in
+                            dst_row.iter_mut().zip(r0.iter()).zip(r1.iter())
+                        {
+                            *dst_px = lerp_u32(p0, p1, w0, w1);
                         }
                     } else {
                         dst_row.fill(0);
@@ -143,26 +151,31 @@ pub(in crate::renderer) fn apply_wave_warp(
                 }
             }
             WaveAxisSpec::Y => {
-                let shifts: Vec<f32> = (0..w)
-                    .map(|x| spec.amplitude * (k * (ox + x as i32) as f32 + phase).sin())
+                // Vertical shift is constant per column: precompute `(base_y, w0, w1)` once per column
+                // instead of calling `sample_1d_params` `w * h` times.
+                let hi = h as isize;
+                let last_y = h - 1;
+                let col_lut: Vec<(isize, u32, u32)> = (0..w)
+                    .map(|x| {
+                        let neg_shift =
+                            -(spec.amplitude * (k * (ox + x as i32) as f32 + phase).sin());
+                        let base_y = neg_shift.floor() as isize;
+                        let w1 = ((neg_shift - base_y as f32) * 256.0).round() as u32;
+                        (base_y, 256 - w1, w1)
+                    })
                     .collect();
 
                 for y in 0..h {
-                    let dst_row = &mut dst[y * row_bytes..(y + 1) * row_bytes];
-                    let yf = y as f32;
-                    for (x, &shift) in shifts.iter().enumerate() {
-                        let o = x * 4;
-                        let d = &mut dst_row[o..o + 4];
-                        if let Some((y0, y1, w0, w1)) = sample_1d_params(yf - shift, h) {
-                            lerp_rgba(
-                                &src[y0 * row_bytes + o..],
-                                &src[y1 * row_bytes + o..],
-                                w0,
-                                w1,
-                                d,
-                            );
+                    let yi = y as isize;
+                    let dst_row = &mut dst_u32[y * w..(y + 1) * w];
+                    for (x, &(base_y, w0, w1)) in col_lut.iter().enumerate() {
+                        let sy0 = yi + base_y;
+                        if sy0 >= 0 && sy0 < hi {
+                            let i0 = sy0 as usize;
+                            let i1 = (i0 + 1).min(last_y);
+                            dst_row[x] = lerp_u32(src_u32[i0 * w + x], src_u32[i1 * w + x], w0, w1);
                         } else {
-                            d.fill(0);
+                            dst_row[x] = 0;
                         }
                     }
                 }

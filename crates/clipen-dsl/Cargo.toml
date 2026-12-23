@@ -11,7 +11,8 @@ clipen-geom = { path = "../clipen-geom" }
 clipen-topo = { path = "../clipen-topo" }
 clipen-scene = { path = "../clipen-scene" }
 clipen-text = { path = "../clipen-text" }
-clipen-export = { path = "../clipen-export" }
+clipen-export = { path = "../clipen-export", default-features = false }
 
 [dev-dependencies]
+clipen-export = { path = "../clipen-export", features = ["exporters"] }
 clipen-render = { path = "../clipen-render" }

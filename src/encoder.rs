@@ -87,26 +87,53 @@ pub fn compute_vcpu_partition(total_cpus: usize) -> (usize, usize) {
 /// NVENC minimum-dimension failures on some NVIDIA GPUs.
 const HW_PROBE_COLOR_SOURCE: &str = "color=c=black:s=256x256:d=0.04";
 
+fn build_hw_probe_command(encoder: &str) -> Command {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        HW_PROBE_COLOR_SOURCE,
+        "-frames:v",
+        "1",
+    ]);
+    // Probe with the exact codec/preset/quality flags used during real encoding so
+    // partial or outdated drivers that reject `-preset p4` / `-cq` / `-global_quality`
+    // fall back cleanly to `libx264` during probing rather than failing mid-render.
+    attach_video_encoder_args(&mut cmd, encoder, 23, "medium", false);
+    cmd.args(["-f", "null", "-"]);
+    cmd
+}
+
+fn build_vaapi_probe_command(device: &str) -> Command {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-vaapi_device",
+        device,
+        "-f",
+        "lavfi",
+        "-i",
+        HW_PROBE_COLOR_SOURCE,
+        "-vf",
+        "format=nv12,hwupload",
+        "-frames:v",
+        "1",
+    ]);
+    attach_video_encoder_args(&mut cmd, "h264_vaapi", 23, "medium", false);
+    cmd.args(["-f", "null", "-"]);
+    cmd
+}
+
 /// Probe whether an FFmpeg hardware video encoder actually works on this host
-/// by encoding a single tiny black frame to null.
+/// by encoding a single tiny black frame to null with real production flags.
 fn probe_hw_encoder(encoder: &str) -> bool {
-    Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            HW_PROBE_COLOR_SOURCE,
-            "-frames:v",
-            "1",
-            "-c:v",
-            encoder,
-            "-f",
-            "null",
-            "-",
-        ])
+    build_hw_probe_command(encoder)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -114,33 +141,14 @@ fn probe_hw_encoder(encoder: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Probe whether a Linux VAAPI H.264 encoder works on `/dev/dri/renderD128`.
+/// Probe whether a Linux VAAPI H.264 encoder works on `/dev/dri/renderD128`
+/// with real production flags.
 fn probe_hw_encoder_vaapi() -> bool {
     let device = "/dev/dri/renderD128";
     if !Path::new(device).exists() {
         return false;
     }
-    Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-vaapi_device",
-            device,
-            "-f",
-            "lavfi",
-            "-i",
-            HW_PROBE_COLOR_SOURCE,
-            "-vf",
-            "format=nv12,hwupload",
-            "-frames:v",
-            "1",
-            "-c:v",
-            "h264_vaapi",
-            "-f",
-            "null",
-            "-",
-        ])
+    build_vaapi_probe_command(device)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -399,6 +407,22 @@ fn spawn_ffmpeg_pipe(
     })
 }
 
+/// Hardware H.264 encoders (NVENC/QSV/VAAPI/AMF/VideoToolbox) require even
+/// dimensions and a minimum frame size (~64px) for `yuv420p`/`nv12` surfaces.
+/// Fall back cleanly to `libx264` on odd or tiny streams so renders never fail.
+fn resolve_video_encoder_for_stream(
+    detected: &'static str,
+    width: u32,
+    height: u32,
+) -> &'static str {
+    if detected != "libx264"
+        && (!width.is_multiple_of(2) || !height.is_multiple_of(2) || width < 64 || height < 64)
+    {
+        return "libx264";
+    }
+    detected
+}
+
 impl FfmpegPipe {
     pub fn spawn(
         width: u32,
@@ -418,7 +442,7 @@ impl FfmpegPipe {
         } else {
             "rgba"
         };
-        let vcodec = detect_video_encoder();
+        let vcodec = resolve_video_encoder_for_stream(detect_video_encoder(), width, height);
 
         let mut cmd = Command::new("ffmpeg");
         cmd.args(["-y", "-hide_banner", "-loglevel", "warning"]);
@@ -441,20 +465,36 @@ impl FfmpegPipe {
         attach_audio_inputs(&mut cmd, audio_tracks)?;
 
         if let Some(filter_complex) = build_audio_filter_complex(audio_tracks, audio_mastering) {
-            cmd.args([
-                "-filter_complex",
-                &filter_complex,
-                "-map",
-                "0:v",
-                "-map",
-                "[aout]",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-            ]);
-        }
-        if vcodec == "h264_vaapi" {
+            if vcodec == "h264_vaapi" {
+                // Keep video upload inside `-filter_complex` rather than mixing `-vf` + `-filter_complex`.
+                let combined = format!("[0:v]format=nv12,hwupload[vvaapi];{filter_complex}");
+                cmd.args([
+                    "-filter_complex",
+                    &combined,
+                    "-map",
+                    "[vvaapi]",
+                    "-map",
+                    "[aout]",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                ]);
+            } else {
+                cmd.args([
+                    "-filter_complex",
+                    &filter_complex,
+                    "-map",
+                    "0:v",
+                    "-map",
+                    "[aout]",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                ]);
+            }
+        } else if vcodec == "h264_vaapi" {
             cmd.args(["-vf", "format=nv12,hwupload"]);
         }
 
@@ -485,7 +525,7 @@ impl FfmpegPipe {
         preset: &str,
     ) -> Result<Self> {
         validate_encode_params(crf, preset)?;
-        let vcodec = detect_video_encoder();
+        let vcodec = resolve_video_encoder_for_stream(detect_video_encoder(), width, height);
 
         let mut cmd = Command::new("ffmpeg");
         cmd.args(["-y", "-hide_banner", "-loglevel", "warning"]);
@@ -1037,6 +1077,61 @@ mod tests {
 
         assert_eq!(amf_quality_for_preset("medium"), "balanced");
         assert_eq!(amf_quality_for_preset("veryslow"), "quality");
+    }
+
+    #[test]
+    fn test_hw_probe_commands_use_real_codec_flags_and_stream_fallback_guards_odd_dims() {
+        for (encoder, expected_pair) in [
+            ("h264_nvenc", ["-preset", "p4"]),
+            ("h264_qsv", ["-global_quality", "23"]),
+            ("h264_amf", ["-rc", "cqp"]),
+            ("h264_videotoolbox", ["-q:v", "65"]),
+        ] {
+            let cmd = build_hw_probe_command(encoder);
+            let args: Vec<String> = cmd
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            assert!(args.windows(2).any(|w| w == ["-c:v", encoder]));
+            assert!(
+                args.windows(2).any(|w| w == expected_pair),
+                "{encoder} probe must include real encode flags {expected_pair:?}, got {args:?}"
+            );
+        }
+
+        let vaapi = build_vaapi_probe_command("/dev/dri/renderD128");
+        let vargs: Vec<String> = vaapi
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(vargs.windows(2).any(|w| w == ["-c:v", "h264_vaapi"]));
+        assert!(vargs.windows(2).any(|w| w == ["-qp", "23"]));
+        assert!(vargs.windows(2).any(|w| w == ["-vf", "format=nv12,hwupload"]));
+
+        // Partial driver cascade: all HW probes fail -> clean libx264 fallback; only VAAPI passes -> h264_vaapi.
+        let all_listed = "h264_nvenc h264_amf h264_qsv h264_videotoolbox h264_vaapi";
+        assert_eq!(
+            detect_video_encoder_with("auto", all_listed, |_| false, || true),
+            "h264_vaapi"
+        );
+        assert_eq!(
+            detect_video_encoder_with("auto", all_listed, |_| false, || false),
+            "libx264"
+        );
+
+        // Odd or tiny streams always fall back to libx264; even >=64px streams keep HW encoder.
+        assert_eq!(
+            resolve_video_encoder_for_stream("h264_nvenc", 1920, 1080),
+            "h264_nvenc"
+        );
+        assert_eq!(
+            resolve_video_encoder_for_stream("h264_nvenc", 321, 180),
+            "libx264"
+        );
+        assert_eq!(
+            resolve_video_encoder_for_stream("h264_vaapi", 32, 32),
+            "libx264"
+        );
     }
 
     #[test]

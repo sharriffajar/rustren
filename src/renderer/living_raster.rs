@@ -70,6 +70,59 @@ pub(crate) fn find_alpha_bounds(pm: &Pixmap) -> Option<(usize, usize, usize, usi
     }
 }
 
+#[inline(always)]
+fn lerp_rgba_2tap_u32(p0: u32, p1: u32, inv_fx: u32, fx: u32) -> u32 {
+    if p0 == p1 {
+        return p0;
+    }
+    // Packed 2-channel SWAR: each 16-bit lane holds max 255*256 + 128 = 65408 < 65536 (exact, zero overflow).
+    let rb = (((p0 & 0x00FF_00FF) * inv_fx + (p1 & 0x00FF_00FF) * fx + 0x0080_0080) >> 8)
+        & 0x00FF_00FF;
+    let ga = (((p0 >> 8) & 0x00FF_00FF) * inv_fx
+        + ((p1 >> 8) & 0x00FF_00FF) * fx
+        + 0x0080_0080)
+        & 0xFF00_FF00;
+    rb | ga
+}
+
+#[inline(always)]
+fn lerp_rgba_4tap_u32(
+    p00: u32,
+    p10: u32,
+    p01: u32,
+    p11: u32,
+    w00: u32,
+    w10: u32,
+    w01: u32,
+    w11: u32,
+) -> u32 {
+    if p00 == p10 && p00 == p01 && p00 == p11 {
+        return p00;
+    }
+    // Packed 2-channel u64 SWAR: each 32-bit half holds max 255*65536 + 32768 < 2^24 (bit-exact, zero overflow).
+    let w00 = w00 as u64;
+    let w10 = w10 as u64;
+    let w01 = w01 as u64;
+    let w11 = w11 as u64;
+    let rb = ((((p00 & 0xFF) as u64) | ((((p00 >> 16) & 0xFF) as u64) << 32)) * w00
+        + (((p10 & 0xFF) as u64) | ((((p10 >> 16) & 0xFF) as u64) << 32)) * w10
+        + (((p01 & 0xFF) as u64) | ((((p01 >> 16) & 0xFF) as u64) << 32)) * w01
+        + (((p11 & 0xFF) as u64) | ((((p11 >> 16) & 0xFF) as u64) << 32)) * w11
+        + 0x0000_8000_0000_8000)
+        >> 16;
+    let ga = (((((p00 >> 8) & 0xFF) as u64) | (((p00 >> 24) as u64) << 32)) * w00
+        + ((((p10 >> 8) & 0xFF) as u64) | (((p10 >> 24) as u64) << 32)) * w10
+        + ((((p01 >> 8) & 0xFF) as u64) | (((p01 >> 24) as u64) << 32)) * w01
+        + ((((p11 >> 8) & 0xFF) as u64) | (((p11 >> 24) as u64) << 32)) * w11
+        + 0x0000_8000_0000_8000)
+        >> 16;
+    let r = (rb & 0xFF) as u32;
+    let b = ((rb >> 32) & 0xFF) as u32;
+    let g = (ga & 0xFF) as u32;
+    let a = ((ga >> 32) & 0xFF) as u32;
+    r | (g << 8) | (b << 16) | (a << 24)
+}
+
 /// Rigidity-masked procedural UV warp (replaces CPU skeletal mesh rigging for
 /// swaying curtains, drifting hair/cloth, rustling foliage, and breathing motion).
 ///
@@ -122,8 +175,8 @@ pub fn apply_rigidity_uv_warp(
         let mut wx_table = wx_cell.borrow_mut();
         if has_y_warp {
             wx_table.resize(w, 0.0);
-            for x in x0..=x1 {
-                wx_table[x] = (freq_t + (x as f32) * inv_wl_tau + phase).cos() * amp_y;
+            for (x, slot) in wx_table.iter_mut().enumerate().take(x1 + 1).skip(x0) {
+                *slot = (freq_t + (x as f32) * inv_wl_tau + phase).cos() * amp_y;
             }
         }
 
@@ -137,9 +190,9 @@ pub fn apply_rigidity_uv_warp(
                 let mh_m1 = mh.saturating_sub(1);
                 mx_table.resize(w, 0);
                 let scale_x = mw_m1 as f32 / wf;
-                for x in x0..=x1 {
+                for (x, slot) in mx_table.iter_mut().enumerate().take(x1 + 1).skip(x0) {
                     let mx = ((x as f32) * scale_x).round() as usize;
-                    mx_table[x] = mx.min(mw_m1) * 4;
+                    *slot = mx.min(mw_m1) * 4;
                 }
                 (m.as_raw().as_slice(), mw * 4, mh_m1, mh_m1 as f32 / hf)
             });
@@ -147,162 +200,170 @@ pub fn apply_rigidity_uv_warp(
             // Copy only the active rows [y0..=y1] into thread-local scratch buffer
             UV_WARP_SCRATCH.with(|scratch_cell| {
                 let mut src_buf = scratch_cell.borrow_mut();
-                let needed = (y1 - y0 + 1) * w * 4;
-                if src_buf.len() < needed {
-                    src_buf.resize(needed, 0);
+                let active_rows = y1 - y0 + 1;
+                let needed_px = active_rows * w;
+                let needed_bytes = needed_px * 4;
+                if src_buf.len() < needed_bytes {
+                    src_buf.resize(needed_bytes, 0);
                 }
                 let src_start = y0 * w * 4;
-                src_buf[..needed].copy_from_slice(&pm.data()[src_start..src_start + needed]);
-                let src_bytes = &src_buf[..needed];
-                let dst = pm.data_mut();
+                src_buf[..needed_bytes]
+                    .copy_from_slice(&pm.data()[src_start..src_start + needed_bytes]);
+                let (_, src_u32, _) = unsafe { src_buf[..needed_bytes].align_to::<u32>() };
+                let (_, dst_u32, _) = unsafe { pm.data_mut().align_to_mut::<u32>() };
+                debug_assert_eq!(src_u32.len(), needed_px);
+                debug_assert_eq!(dst_u32.len(), w * h);
                 let y0_f = y0 as f32;
-                let y1_f = y1 as f32;
                 let max_local_y = y1 - y0;
+                let max_local_y_f = max_local_y as f32;
+                let w_m1 = w - 1;
                 const INV_255: f32 = 1.0 / 255.0;
 
                 if !has_y_warp {
-                    // Fast 1D horizontal-only linear interpolation path (2 taps instead of 4)
+                    // Fast 1D horizontal-only SWAR linear interpolation path (2 taps instead of 4)
                     for y in y0..=y1 {
                         let yf = y as f32;
                         let wy_amp = (freq_t + yf * inv_wl_tau + phase).sin() * amp_x;
                         if wy_amp.abs() < 1e-3 {
                             continue;
                         }
-                        let mask_row = mask_info.map(|(raw, stride, mh_m1, scale_y)| {
+                        let src_row = &src_u32[(y - y0) * w..(y - y0 + 1) * w];
+                        let dst_row = &mut dst_u32[y * w..(y + 1) * w];
+
+                        if let Some((raw, stride, mh_m1, scale_y)) = mask_info {
                             let my = (yf * scale_y).round() as usize;
                             let row_off = my.min(mh_m1) * stride;
-                            &raw[row_off..row_off + stride]
-                        });
-                        let src_row = (y - y0) * w * 4;
-                        let dst_row = y * w * 4;
-
-                        for x in x0..=x1 {
-                            let weight = if let Some(mrow) = mask_row {
+                            let mrow = &raw[row_off..row_off + stride];
+                            let wy_scaled = wy_amp * INV_255;
+                            for x in x0..=x1 {
                                 let r_val = mrow[mx_table[x]];
                                 if r_val == 0 {
                                     continue;
                                 }
-                                r_val as f32 * INV_255
-                            } else {
-                                1.0
-                            };
-
-                            let su = ((x as f32) + weight * wy_amp).clamp(0.0, wf);
-                            let sx0 = su as usize;
-                            let sx1 = (sx0 + 1).min(w - 1);
-
-                            let i0 = src_row + sx0 * 4;
-                            let i1 = src_row + sx1 * 4;
-                            let out_i = dst_row + x * 4;
-
-                            if (src_bytes[i0 + 3] | src_bytes[i1 + 3]) == 0 {
-                                dst[out_i..out_i + 4].fill(0);
-                                continue;
+                                let su = ((x as f32) + (r_val as f32) * wy_scaled).clamp(0.0, wf);
+                                let sx0 = su as usize;
+                                let sx1 = (sx0 + 1).min(w_m1);
+                                let p0 = src_row[sx0];
+                                let p1 = src_row[sx1];
+                                if ((p0 | p1) & 0xFF00_0000) == 0 {
+                                    dst_row[x] = 0;
+                                    continue;
+                                }
+                                let fx = ((su - sx0 as f32) * 256.0 + 0.5) as u32;
+                                dst_row[x] = lerp_rgba_2tap_u32(p0, p1, 256 - fx, fx);
                             }
-
-                            let fx = ((su - sx0 as f32) * 256.0 + 0.5) as u32;
-                            let inv_fx = 256 - fx;
-                            dst[out_i] =
-                                ((src_bytes[i0] as u32 * inv_fx + src_bytes[i1] as u32 * fx + 128)
-                                    >> 8) as u8;
-                            dst[out_i + 1] = ((src_bytes[i0 + 1] as u32 * inv_fx
-                                + src_bytes[i1 + 1] as u32 * fx
-                                + 128)
-                                >> 8) as u8;
-                            dst[out_i + 2] = ((src_bytes[i0 + 2] as u32 * inv_fx
-                                + src_bytes[i1 + 2] as u32 * fx
-                                + 128)
-                                >> 8) as u8;
-                            dst[out_i + 3] = ((src_bytes[i0 + 3] as u32 * inv_fx
-                                + src_bytes[i1 + 3] as u32 * fx
-                                + 128)
-                                >> 8) as u8;
+                        } else {
+                            for x in x0..=x1 {
+                                let su = ((x as f32) + wy_amp).clamp(0.0, wf);
+                                let sx0 = su as usize;
+                                let sx1 = (sx0 + 1).min(w_m1);
+                                let p0 = src_row[sx0];
+                                let p1 = src_row[sx1];
+                                if ((p0 | p1) & 0xFF00_0000) == 0 {
+                                    dst_row[x] = 0;
+                                    continue;
+                                }
+                                let fx = ((su - sx0 as f32) * 256.0 + 0.5) as u32;
+                                dst_row[x] = lerp_rgba_2tap_u32(p0, p1, 256 - fx, fx);
+                            }
                         }
                     }
                     return;
                 }
 
-                // 2D fixed-point bilinear path (16-bit weights: fx_i, fy_i in 0..=256)
+                // 2D SWAR fixed-point bilinear path (hoisted mask branch + u32 pixel loads/stores)
+                let wx_slice: &[f32] = &wx_table;
                 for y in y0..=y1 {
                     let yf = y as f32;
+                    let local_yf = (y - y0) as f32;
                     let wy_amp = (freq_t + yf * inv_wl_tau + phase).sin() * amp_x;
-                    let mask_row = mask_info.map(|(raw, stride, mh_m1, scale_y)| {
+                    let dst_row = &mut dst_u32[y * w..(y + 1) * w];
+
+                    if let Some((raw, stride, mh_m1, scale_y)) = mask_info {
                         let my = (yf * scale_y).round() as usize;
                         let row_off = my.min(mh_m1) * stride;
-                        &raw[row_off..row_off + stride]
-                    });
-                    let dst_row = y * w * 4;
-
-                    for x in x0..=x1 {
-                        let weight = if let Some(mrow) = mask_row {
-                            let r_val = mrow[mx_table[x]];
+                        let mrow = &raw[row_off..row_off + stride];
+                        let mx_slice: &[usize] = &mx_table;
+                        for x in x0..=x1 {
+                            let r_val = mrow[mx_slice[x]];
                             if r_val == 0 {
                                 continue;
                             }
-                            r_val as f32 * INV_255
-                        } else {
-                            1.0
-                        };
+                            let weight = r_val as f32 * INV_255;
+                            let su = ((x as f32) + weight * wy_amp).clamp(0.0, wf);
+                            let sv_local =
+                                (local_yf + weight * wx_slice[x]).clamp(0.0, max_local_y_f);
 
-                        let su = ((x as f32) + weight * wy_amp).clamp(0.0, wf);
-                        let sv = (yf + weight * wx_table[x]).clamp(y0_f, y1_f);
+                            let sx0 = su as usize;
+                            let sy0_local = sv_local as usize;
+                            let sx1 = (sx0 + 1).min(w_m1);
+                            let sy1_local = (sy0_local + 1).min(max_local_y);
 
-                        let sx0 = su as usize;
-                        let sy0_local = (sv - y0_f) as usize;
-                        let sx1 = (sx0 + 1).min(w - 1);
-                        let sy1_local = (sy0_local + 1).min(max_local_y);
+                            let r0 = sy0_local * w;
+                            let r1 = sy1_local * w;
+                            let p00 = src_u32[r0 + sx0];
+                            let p10 = src_u32[r0 + sx1];
+                            let p01 = src_u32[r1 + sx0];
+                            let p11 = src_u32[r1 + sx1];
+                            if ((p00 | p10 | p01 | p11) & 0xFF00_0000) == 0 {
+                                dst_row[x] = 0;
+                                continue;
+                            }
 
-                        let i00 = (sy0_local * w + sx0) * 4;
-                        let i10 = (sy0_local * w + sx1) * 4;
-                        let i01 = (sy1_local * w + sx0) * 4;
-                        let i11 = (sy1_local * w + sx1) * 4;
-
-                        let out_i = dst_row + x * 4;
-                        if (src_bytes[i00 + 3]
-                            | src_bytes[i10 + 3]
-                            | src_bytes[i01 + 3]
-                            | src_bytes[i11 + 3])
-                            == 0
-                        {
-                            dst[out_i..out_i + 4].fill(0);
-                            continue;
+                            let fx = ((su - sx0 as f32) * 256.0 + 0.5) as u32;
+                            let fy = ((sv_local - sy0_local as f32) * 256.0 + 0.5) as u32;
+                            let inv_fx = 256 - fx;
+                            let inv_fy = 256 - fy;
+                            dst_row[x] = lerp_rgba_4tap_u32(
+                                p00,
+                                p10,
+                                p01,
+                                p11,
+                                inv_fx * inv_fy,
+                                fx * inv_fy,
+                                inv_fx * fy,
+                                fx * fy,
+                            );
                         }
+                    } else {
+                        for x in x0..=x1 {
+                            let su = ((x as f32) + wy_amp).clamp(0.0, wf);
+                            let sv_local = (local_yf + wx_slice[x]).clamp(0.0, max_local_y_f);
 
-                        let fx = ((su - sx0 as f32) * 256.0 + 0.5) as u32;
-                        let fy = (((sv - y0_f) - sy0_local as f32) * 256.0 + 0.5) as u32;
-                        let inv_fx = 256 - fx;
-                        let inv_fy = 256 - fy;
-                        let w00 = inv_fx * inv_fy;
-                        let w10 = fx * inv_fy;
-                        let w01 = inv_fx * fy;
-                        let w11 = fx * fy;
+                            let sx0 = su as usize;
+                            let sy0_local = sv_local as usize;
+                            let sx1 = (sx0 + 1).min(w_m1);
+                            let sy1_local = (sy0_local + 1).min(max_local_y);
 
-                        dst[out_i] = ((src_bytes[i00] as u32 * w00
-                            + src_bytes[i10] as u32 * w10
-                            + src_bytes[i01] as u32 * w01
-                            + src_bytes[i11] as u32 * w11
-                            + 32768)
-                            >> 16) as u8;
-                        dst[out_i + 1] = ((src_bytes[i00 + 1] as u32 * w00
-                            + src_bytes[i10 + 1] as u32 * w10
-                            + src_bytes[i01 + 1] as u32 * w01
-                            + src_bytes[i11 + 1] as u32 * w11
-                            + 32768)
-                            >> 16) as u8;
-                        dst[out_i + 2] = ((src_bytes[i00 + 2] as u32 * w00
-                            + src_bytes[i10 + 2] as u32 * w10
-                            + src_bytes[i01 + 2] as u32 * w01
-                            + src_bytes[i11 + 2] as u32 * w11
-                            + 32768)
-                            >> 16) as u8;
-                        dst[out_i + 3] = ((src_bytes[i00 + 3] as u32 * w00
-                            + src_bytes[i10 + 3] as u32 * w10
-                            + src_bytes[i01 + 3] as u32 * w01
-                            + src_bytes[i11 + 3] as u32 * w11
-                            + 32768)
-                            >> 16) as u8;
+                            let r0 = sy0_local * w;
+                            let r1 = sy1_local * w;
+                            let p00 = src_u32[r0 + sx0];
+                            let p10 = src_u32[r0 + sx1];
+                            let p01 = src_u32[r1 + sx0];
+                            let p11 = src_u32[r1 + sx1];
+                            if ((p00 | p10 | p01 | p11) & 0xFF00_0000) == 0 {
+                                dst_row[x] = 0;
+                                continue;
+                            }
+
+                            let fx = ((su - sx0 as f32) * 256.0 + 0.5) as u32;
+                            let fy = ((sv_local - sy0_local as f32) * 256.0 + 0.5) as u32;
+                            let inv_fx = 256 - fx;
+                            let inv_fy = 256 - fy;
+                            dst_row[x] = lerp_rgba_4tap_u32(
+                                p00,
+                                p10,
+                                p01,
+                                p11,
+                                inv_fx * inv_fy,
+                                fx * inv_fy,
+                                inv_fx * fy,
+                                fx * fy,
+                            );
+                        }
                     }
                 }
+                let _ = y0_f;
             });
         });
     });
@@ -322,7 +383,24 @@ fn div255_round(v: u32) -> u32 {
 }
 
 #[inline(always)]
-fn modulate_pixel(
+fn modulate_pixel_no_emit(
+    px: PremultipliedColorU8,
+    lr_q8: u32,
+    lg_q8: u32,
+    lb_q8: u32,
+) -> PremultipliedColorU8 {
+    let a = px.alpha() as u32;
+    if a == 0 {
+        return px;
+    }
+    let out_r = ((px.red() as u32 * lr_q8 + 128) >> 8).min(a) as u8;
+    let out_g = ((px.green() as u32 * lg_q8 + 128) >> 8).min(a) as u8;
+    let out_b = ((px.blue() as u32 * lb_q8 + 128) >> 8).min(a) as u8;
+    PremultipliedColorU8::from_rgba(out_r, out_g, out_b, a as u8).unwrap_or(px)
+}
+
+#[inline(always)]
+fn modulate_pixel_with_emit(
     px: PremultipliedColorU8,
     lr_q8: u32,
     lg_q8: u32,
@@ -335,20 +413,19 @@ fn modulate_pixel(
     if a == 0 {
         return px;
     }
-    let (out_r, out_g, out_b) = if (er_u8 | eg_u8 | eb_u8) == 0 {
-        (
-            ((px.red() as u32 * lr_q8 + 128) >> 8).min(a) as u8,
-            ((px.green() as u32 * lg_q8 + 128) >> 8).min(a) as u8,
-            ((px.blue() as u32 * lb_q8 + 128) >> 8).min(a) as u8,
-        )
-    } else {
-        (
-            (((px.red() as u32 * lr_q8 + 128) >> 8) + div255_round(er_u8 * a)).min(a) as u8,
-            (((px.green() as u32 * lg_q8 + 128) >> 8) + div255_round(eg_u8 * a)).min(a) as u8,
-            (((px.blue() as u32 * lb_q8 + 128) >> 8) + div255_round(eb_u8 * a)).min(a) as u8,
-        )
-    };
+    let out_r = (((px.red() as u32 * lr_q8 + 128) >> 8) + div255_round(er_u8 * a)).min(a) as u8;
+    let out_g = (((px.green() as u32 * lg_q8 + 128) >> 8) + div255_round(eg_u8 * a)).min(a) as u8;
+    let out_b = (((px.blue() as u32 * lb_q8 + 128) >> 8) + div255_round(eb_u8 * a)).min(a) as u8;
     PremultipliedColorU8::from_rgba(out_r, out_g, out_b, a as u8).unwrap_or(px)
+}
+
+/// Fast Quake-style single-iteration Newton-Raphson reciprocal square root (~12-bit -> ~23-bit exact).
+#[inline(always)]
+fn fast_rsqrt(x: f32) -> f32 {
+    let half_x = 0.5 * x;
+    let y = f32::from_bits(0x5f37_5a86u32.wrapping_sub(x.to_bits() >> 1));
+    let y = y * (1.5 - half_x * y * y);
+    y * (1.5 - half_x * y * y)
 }
 
 /// Half-res 2D normal & emission relighting pass.
@@ -457,6 +534,8 @@ pub fn apply_2d_normal_relight(
             });
 
             let pixels = pm.pixels_mut();
+            let mut row_lights: Vec<(f32, f32, f32, f32, f32, f32, f32, f32)> =
+                Vec::with_capacity(lights.len());
 
             // Process in 2x2 tiles for ~4x fewer sqrt/div lighting evaluations while keeping full-res albedo/alpha
             let mut y = y0;
@@ -464,6 +543,23 @@ pub fn apply_2d_normal_relight(
                 let has_y1 = y < y1;
                 let y_sample = if has_y1 { y as f32 + 0.5 } else { y as f32 };
                 let ny_uv = y_sample * inv_hf;
+
+                // Hoist row-invariant light terms (dy, dy^2, dy^2 + lz^2) out of the inner x loop
+                row_lights.clear();
+                for light in &lights {
+                    let dy = light.ly - ny_uv;
+                    let dy_sq = dy * dy;
+                    row_lights.push((
+                        light.lx,
+                        dy,
+                        light.lz,
+                        dy_sq + light.lz_sq,
+                        1.0 + dy_sq * light.inv_radius_sq,
+                        light.inv_radius_sq,
+                        light.r,
+                        light.g,
+                    ));
+                }
 
                 let nm_row = nm_info.map(|(raw, stride, nh_m1, sy)| {
                     let my = (y_sample * sy).round().min(nh_m1 as f32) as usize;
@@ -517,37 +613,38 @@ pub fn apply_2d_normal_relight(
                             let x_n = nrow[off] as f32 * INV_127_5 - 1.0;
                             let y_n = nrow[off + 1] as f32 * INV_127_5 - 1.0;
                             let z_n = (nrow[off + 2] as f32 * INV_127_5 - 1.0).max(0.1);
-                            let inv_n = 1.0 / (x_n * x_n + y_n * y_n + z_n * z_n).sqrt().max(1e-4);
+                            let inv_n = fast_rsqrt((x_n * x_n + y_n * y_n + z_n * z_n).max(1e-8));
                             let nx = x_n * inv_n;
                             let ny = y_n * inv_n;
                             let nz = z_n * inv_n;
 
-                            for light in &lights {
-                                let dx = light.lx - nx_uv;
-                                let dy = light.ly - ny_uv;
-                                let dot_raw = nx * dx + ny * dy + nz * light.lz;
+                            for (idx_l, &(lx, dy, lz, dy2_lz2, base_atten, inv_r2, r_l, g_l)) in
+                                row_lights.iter().enumerate()
+                            {
+                                let dx = lx - nx_uv;
+                                let dot_raw = nx * dx + ny * dy + nz * lz;
                                 if dot_raw > 0.0 {
-                                    let d2 = dx * dx + dy * dy;
-                                    let atten = 1.0 / (1.0 + d2 * light.inv_radius_sq);
-                                    let inv_len = 1.0 / (d2 + light.lz_sq).sqrt().max(1e-4);
-                                    let contrib = dot_raw * inv_len * atten;
-                                    lr += light.r * contrib;
-                                    lg += light.g * contrib;
-                                    lb += light.b * contrib;
+                                    let dx2 = dx * dx;
+                                    let inv_len = fast_rsqrt((dx2 + dy2_lz2).max(1e-8));
+                                    let contrib =
+                                        (dot_raw * inv_len) / (base_atten + dx2 * inv_r2);
+                                    lr += r_l * contrib;
+                                    lg += g_l * contrib;
+                                    lb += lights[idx_l].b * contrib;
                                 }
                             }
                         } else {
-                            // Flat normal (0, 0, 1): skip normal decoding and normalization sqrt
-                            for light in &lights {
-                                let dx = light.lx - nx_uv;
-                                let dy = light.ly - ny_uv;
-                                let d2 = dx * dx + dy * dy;
-                                let atten = 1.0 / (1.0 + d2 * light.inv_radius_sq);
-                                let inv_len = 1.0 / (d2 + light.lz_sq).sqrt().max(1e-4);
-                                let contrib = light.lz * inv_len * atten;
-                                lr += light.r * contrib;
-                                lg += light.g * contrib;
-                                lb += light.b * contrib;
+                            // Flat normal (0, 0, 1): skip normal decoding and normalization
+                            for (idx_l, &(lx, _dy, lz, dy2_lz2, base_atten, inv_r2, r_l, g_l)) in
+                                row_lights.iter().enumerate()
+                            {
+                                let dx = lx - nx_uv;
+                                let dx2 = dx * dx;
+                                let inv_len = fast_rsqrt((dx2 + dy2_lz2).max(1e-8));
+                                let contrib = (lz * inv_len) / (base_atten + dx2 * inv_r2);
+                                lr += r_l * contrib;
+                                lg += g_l * contrib;
+                                lb += lights[idx_l].b * contrib;
                             }
                         }
                     }
@@ -563,17 +660,36 @@ pub fn apply_2d_normal_relight(
                         (0, 0, 0)
                     };
 
-                    if p00.alpha() != 0 {
-                        pixels[idx00] = modulate_pixel(p00, lr_q8, lg_q8, lb_q8, er, eg, eb);
-                    }
-                    if has_x1 && p10.alpha() != 0 {
-                        pixels[idx00 + 1] = modulate_pixel(p10, lr_q8, lg_q8, lb_q8, er, eg, eb);
-                    }
-                    if has_y1 && p01.alpha() != 0 {
-                        pixels[row1 + x] = modulate_pixel(p01, lr_q8, lg_q8, lb_q8, er, eg, eb);
-                    }
-                    if has_x1 && has_y1 && p11.alpha() != 0 {
-                        pixels[row1 + x + 1] = modulate_pixel(p11, lr_q8, lg_q8, lb_q8, er, eg, eb);
+                    if (er | eg | eb) == 0 {
+                        if p00.alpha() != 0 {
+                            pixels[idx00] = modulate_pixel_no_emit(p00, lr_q8, lg_q8, lb_q8);
+                        }
+                        if has_x1 && p10.alpha() != 0 {
+                            pixels[idx00 + 1] = modulate_pixel_no_emit(p10, lr_q8, lg_q8, lb_q8);
+                        }
+                        if has_y1 && p01.alpha() != 0 {
+                            pixels[row1 + x] = modulate_pixel_no_emit(p01, lr_q8, lg_q8, lb_q8);
+                        }
+                        if has_x1 && has_y1 && p11.alpha() != 0 {
+                            pixels[row1 + x + 1] = modulate_pixel_no_emit(p11, lr_q8, lg_q8, lb_q8);
+                        }
+                    } else {
+                        if p00.alpha() != 0 {
+                            pixels[idx00] =
+                                modulate_pixel_with_emit(p00, lr_q8, lg_q8, lb_q8, er, eg, eb);
+                        }
+                        if has_x1 && p10.alpha() != 0 {
+                            pixels[idx00 + 1] =
+                                modulate_pixel_with_emit(p10, lr_q8, lg_q8, lb_q8, er, eg, eb);
+                        }
+                        if has_y1 && p01.alpha() != 0 {
+                            pixels[row1 + x] =
+                                modulate_pixel_with_emit(p01, lr_q8, lg_q8, lb_q8, er, eg, eb);
+                        }
+                        if has_x1 && has_y1 && p11.alpha() != 0 {
+                            pixels[row1 + x + 1] =
+                                modulate_pixel_with_emit(p11, lr_q8, lg_q8, lb_q8, er, eg, eb);
+                        }
                     }
 
                     x += 2;
