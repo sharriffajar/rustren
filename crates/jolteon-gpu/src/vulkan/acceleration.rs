@@ -1,4 +1,5 @@
 use super::buffer::MemoryAccess;
+use super::sw_bvh::SwAccelerationStructure;
 use super::{Buffer, CommandQueue, Context, Device};
 use crate::upload::{BlasMeshDesc, GpuVertex, TlasInstanceDesc};
 use ash::vk;
@@ -11,29 +12,50 @@ struct Structure {
 
 impl Drop for Structure {
     fn drop(&mut self) {
-        unsafe {
-            self.backing
-                .ctx
-                .accel
-                .destroy_acceleration_structure(self.raw, None);
+        if let Some(accel) = self.backing.ctx.accel.as_ref() {
+            unsafe {
+                accel.destroy_acceleration_structure(self.raw, None);
+            }
         }
     }
 }
 
-pub struct AccelerationStructure {
+struct HwAccelerationStructure {
     top: Structure,
     // Traversal through the TLAS still references all BLASes after the build completes.
     _bottoms: Vec<Structure>,
     blas_addrs: Vec<u64>,
 }
 
+enum AccelInner {
+    Hardware(HwAccelerationStructure),
+    Software(SwAccelerationStructure),
+}
+
+pub struct AccelerationStructure(AccelInner);
+
 impl AccelerationStructure {
-    pub(super) fn handle(&self) -> vk::AccelerationStructureKHR {
-        self.top.raw
+    pub(super) fn hw_handle(&self) -> Option<vk::AccelerationStructureKHR> {
+        match &self.0 {
+            AccelInner::Hardware(hw) => Some(hw.top.raw),
+            AccelInner::Software(_) => None,
+        }
     }
+
+    pub(super) fn sw_buffer(&self) -> Option<&Buffer> {
+        match &self.0 {
+            AccelInner::Hardware(_) => None,
+            AccelInner::Software(sw) => Some(sw.buffer()),
+        }
+    }
+
     pub(super) fn context(&self) -> &Arc<Context> {
-        &self.top.backing.ctx
+        match &self.0 {
+            AccelInner::Hardware(hw) => &hw.top.backing.ctx,
+            AccelInner::Software(sw) => sw.context(),
+        }
     }
+
     /// Rebuild only the top-level acceleration structure (TLAS) from updated instance transforms
     /// and visibility masks while reusing all resident bottom-level acceleration structures (BLAS).
     pub(crate) fn rebuild_tlas(
@@ -42,16 +64,28 @@ impl AccelerationStructure {
         queue: &CommandQueue,
         instances: &[TlasInstanceDesc],
     ) -> Result<(), String> {
-        if instances.is_empty() {
-            return Err("Vulkan HW-BVH: empty instance list for TLAS rebuild".into());
+        match &mut self.0 {
+            AccelInner::Hardware(hw) => {
+                if instances.is_empty() {
+                    return Err("Vulkan HW-BVH: empty instance list for TLAS rebuild".into());
+                }
+                let new_top = device.build_tlas_structure(queue, &hw.blas_addrs, instances)?;
+                hw.top = new_top;
+                Ok(())
+            }
+            AccelInner::Software(sw) => sw.rebuild_tlas(device, instances),
         }
-        let new_top = device.build_tlas_structure(queue, &self.blas_addrs, instances)?;
-        self.top = new_top;
-        Ok(())
     }
 }
 
 impl Device {
+    fn accel_dev(&self) -> Result<&ash::khr::acceleration_structure::Device, String> {
+        self.0
+            .accel
+            .as_ref()
+            .ok_or_else(|| "Vulkan hardware acceleration structure not enabled on Tier 2 device".into())
+    }
+
     fn build_structure(
         &self,
         queue: &CommandQueue,
@@ -59,6 +93,7 @@ impl Device {
         geometry: vk::AccelerationStructureGeometryKHR<'_>,
         count: u32,
     ) -> Result<Structure, String> {
+        let accel = self.accel_dev()?;
         let geometries = [geometry];
         let info = vk::AccelerationStructureBuildGeometryInfoKHR::default()
             .ty(kind)
@@ -67,7 +102,7 @@ impl Device {
             .geometries(&geometries);
         let mut sizes = vk::AccelerationStructureBuildSizesInfoKHR::default();
         unsafe {
-            self.0.accel.get_acceleration_structure_build_sizes(
+            accel.get_acceleration_structure_build_sizes(
                 vk::AccelerationStructureBuildTypeKHR::DEVICE,
                 &info,
                 &[count],
@@ -84,7 +119,7 @@ impl Device {
             .ty(kind)
             .buffer(backing.raw)
             .size(sizes.acceleration_structure_size);
-        let raw = unsafe { self.0.accel.create_acceleration_structure(&create, None) }
+        let raw = unsafe { accel.create_acceleration_structure(&create, None) }
             .map_err(|e| e.to_string())?;
         let structure = Structure { raw, backing };
         let align = self.0.scratch_alignment;
@@ -106,9 +141,7 @@ impl Device {
         let ranges = [vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(count)];
         queue.submit(|cmd| {
             unsafe {
-                self.0
-                    .accel
-                    .cmd_build_acceleration_structures(cmd, &[info], &[&ranges]);
+                accel.cmd_build_acceleration_structures(cmd, &[info], &[&ranges]);
                 let barrier = vk::MemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::ACCELERATION_STRUCTURE_WRITE_KHR)
                     .dst_access_mask(vk::AccessFlags::ACCELERATION_STRUCTURE_READ_KHR);
@@ -136,9 +169,15 @@ impl Device {
         meshes: &[BlasMeshDesc],
         instances: &[TlasInstanceDesc],
     ) -> Result<AccelerationStructure, String> {
+        if self.0.accel.is_none() {
+            return Ok(AccelerationStructure(AccelInner::Software(
+                SwAccelerationStructure::build(self, verts, indices, meshes, instances)?,
+            )));
+        }
         if meshes.is_empty() || instances.is_empty() {
             return Err("Vulkan HW-BVH: empty mesh or instance list".into());
         }
+        let accel = self.accel_dev()?;
         let input = vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
             | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
         let vbuf = self.initialized(verts, input)?;
@@ -180,7 +219,7 @@ impl Device {
                 tri_count,
             )?;
             let addr = unsafe {
-                self.0.accel.get_acceleration_structure_device_address(
+                accel.get_acceleration_structure_device_address(
                     &vk::AccelerationStructureDeviceAddressInfoKHR::default()
                         .acceleration_structure(blas.raw),
                 )
@@ -190,11 +229,13 @@ impl Device {
         }
 
         let top = self.build_tlas_structure(queue, &blas_addrs, instances)?;
-        Ok(AccelerationStructure {
-            top,
-            _bottoms: bottoms,
-            blas_addrs,
-        })
+        Ok(AccelerationStructure(AccelInner::Hardware(
+            HwAccelerationStructure {
+                top,
+                _bottoms: bottoms,
+                blas_addrs,
+            },
+        )))
     }
 
     fn build_tlas_structure(

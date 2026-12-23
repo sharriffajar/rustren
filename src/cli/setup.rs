@@ -114,10 +114,16 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
                 Ok(()) => {
                     let dev = crate::scene3d::gpu::device_name()
                         .unwrap_or_else(|| "unknown adapter".into());
+                    let detail = match crate::scene3d::gpu::gpu_tier() {
+                        Some(jolteon_gpu::GpuTier::Tier2ComputeBvh) => {
+                            format!("tier2_compute_bvh ready: {dev} (jolteon-gpu compute SW-BVH)")
+                        }
+                        _ => format!("tier1_rt ready: {dev} (jolteon-gpu)"),
+                    };
                     checks.push(DoctorCheck {
                         name: "gpu_3d",
                         status: "ok",
-                        detail: format!("tier1_rt ready: {dev} (jolteon-gpu)"),
+                        detail,
                         fix: None,
                     });
                 }
@@ -129,7 +135,7 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
                         detail: format!("tier3_cpu fallback (jolteon-cpu): {reason}"),
                         fix: if is_explicit_gpu {
                             Some(
-                                "Install a Vulkan 1.2+ ray-query / Metal RT driver, or use `--3d-backend auto` / `--3d-backend cpu`"
+                                "Install a Vulkan 1.1+ / Metal RT driver, or use `--3d-backend auto` / `--3d-backend cpu`"
                                     .into(),
                             )
                         } else {

@@ -166,6 +166,7 @@ impl Device {
 /// can be read as initialized values of this type.
 pub(crate) unsafe trait PixelData: Copy {}
 unsafe impl PixelData for u8 {}
+unsafe impl PixelData for u32 {}
 unsafe impl PixelData for u64 {}
 unsafe impl PixelData for crate::upload::GpuFrameParams {}
 unsafe impl PixelData for crate::upload::GpuPostParams {}

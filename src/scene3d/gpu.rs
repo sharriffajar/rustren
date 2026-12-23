@@ -200,6 +200,10 @@ pub(crate) fn device_name() -> Option<String> {
     with_gpu_state(|state| Ok(state.ctx.device_name().to_string())).ok()
 }
 
+pub(crate) fn gpu_tier() -> Option<jolteon_gpu::GpuTier> {
+    with_gpu_state(|state| Ok(state.ctx.tier())).ok()
+}
+
 pub(crate) fn evict_scene(scene_id: u64) {
     let mut guard = GPU_RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(GpuSlot::Ready(state)) = guard.as_mut() {

@@ -1,6 +1,24 @@
 //! Optional native GPU renderer. Metal and Vulkan share scene packing, shader
 //! arithmetic, render passes, neural weights and the CPU image-quality audit.
 
+/// Active GPU acceleration tier for `jolteon-gpu`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuTier {
+    /// Tier 1: Hardware ray tracing (`VK_KHR_ray_query` on Vulkan 1.2+ or Metal 3 RT).
+    Tier1HwRt,
+    /// Tier 2: Pure Vulkan 1.1+ compute Software-BVH (no hardware RT cores required).
+    Tier2ComputeBvh,
+}
+
+impl GpuTier {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tier1HwRt => "tier1_rt",
+            Self::Tier2ComputeBvh => "tier2_compute_bvh",
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod metal_ffi;
 #[cfg(any(target_os = "macos", test))]
@@ -291,6 +309,17 @@ mod imp {
 
         pub fn device_name(&self) -> &str {
             &self.device_name
+        }
+
+        pub fn tier(&self) -> crate::GpuTier {
+            self.device.tier()
+        }
+
+        fn tier_suffix(&self) -> &'static str {
+            match self.device.tier() {
+                crate::GpuTier::Tier1HwRt => "",
+                crate::GpuTier::Tier2ComputeBvh => "+swbvh",
+            }
         }
 
         /// Pre-warm the exact compute pipelines needed for `cfg` (safe to call on the background
@@ -1731,7 +1760,8 @@ mod imp {
                         );
                     }
                     let mut summary = audit.format_summary(scene, cfg);
-                    let backend_tag = format!(" {BACKEND_NAME}({}+sr):", ctx.device_name());
+                    let backend_tag =
+                        format!(" {BACKEND_NAME}({}{}+sr):", ctx.device_name(), ctx.tier_suffix());
                     summary = summary.replacen(" cpu:", &backend_tag, 1);
                     return Ok(RenderOutput {
                         buffers: rb,
@@ -1929,7 +1959,11 @@ mod imp {
         }
         let mut summary = audit.format_summary(scene, cfg);
         let suffix = if gpu_rr_applied { "+rr" } else { "" };
-        let backend_tag = format!(" {BACKEND_NAME}({}{suffix}):", ctx.device_name());
+        let backend_tag = format!(
+            " {BACKEND_NAME}({}{}{suffix}):",
+            ctx.device_name(),
+            ctx.tier_suffix()
+        );
         summary = summary.replacen(" cpu:", &backend_tag, 1);
 
         Ok(RenderOutput {
@@ -2358,6 +2392,9 @@ mod imp {
         }
         pub fn device_name(&self) -> &str {
             "none"
+        }
+        pub fn tier(&self) -> crate::GpuTier {
+            crate::GpuTier::Tier1HwRt
         }
     }
 

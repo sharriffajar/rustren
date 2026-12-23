@@ -3,7 +3,7 @@ bool hw_closest(RaytracingAccelerationStructure accel, bool has_alpha_mask,
                 StructuredBuffer<GpuVertex> verts, StructuredBuffer<uint> tri_indices,
                 StructuredBuffer<uint> tri_mats, StructuredBuffer<GpuInstance> instances,
                 StructuredBuffer<GpuMaterial> mats,
-                StructuredBuffer<GpuTexDesc> descs, StructuredBuffer<uint8_t> pixels,
+                StructuredBuffer<GpuTexDesc> descs, StructuredBuffer<uint> pixels,
                 float3 origin, float3 direction, float t_min, float t_max,
                 out HitInfo best, bool shadow_ray = false, uint ray_mask = MASK_ALL_VISIBLE) {
     RayDesc ray = {origin, t_min, direction, t_max};
@@ -35,7 +35,7 @@ bool hw_occluded(RaytracingAccelerationStructure accel, bool has_alpha_mask,
                  StructuredBuffer<GpuVertex> verts, StructuredBuffer<uint> tri_indices,
                  StructuredBuffer<uint> tri_mats, StructuredBuffer<GpuInstance> instances,
                  StructuredBuffer<GpuMaterial> mats,
-                 StructuredBuffer<GpuTexDesc> descs, StructuredBuffer<uint8_t> pixels,
+                 StructuredBuffer<GpuTexDesc> descs, StructuredBuffer<uint> pixels,
                  float3 origin, float3 direction, float t_min, float t_max,
                  uint ray_mask = MASK_ALL_SHADOW) {
     RayDesc ray = {origin, t_min, direction, t_max};

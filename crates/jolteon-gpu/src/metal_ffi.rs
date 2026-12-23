@@ -305,6 +305,10 @@ impl MetalDevice {
         unsafe { nsstring_to_rust(msg0_id(self.raw, sel("name"))) }
     }
 
+    pub fn tier(&self) -> crate::GpuTier {
+        crate::GpuTier::Tier1HwRt
+    }
+
     pub fn supports_raytracing(&self) -> bool {
         let f: extern "C" fn(Id, Sel) -> u8 =
             unsafe { std::mem::transmute(objc_msgSend as *const c_void) };

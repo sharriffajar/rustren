@@ -683,8 +683,11 @@ impl Scene3dBridge {
                 let render_ms = (total_ms - report.sync_ms).max(0.0);
                 if std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some() {
                     let device = super::gpu::device_name().unwrap_or_else(|| "unknown".into());
+                    let tier = super::gpu::gpu_tier()
+                        .map(|t| t.as_str())
+                        .unwrap_or("unknown");
                     eprintln!(
-                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({device}) engine={:?} {}x{} spp={} gpu_sync={} bvh_or_load_ms={:.2} ibl_setup_ms={ibl_ms:.2} render_pixels_ms={render_ms:.2}",
+                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({tier}:{device}) engine={:?} {}x{} spp={} gpu_sync={} bvh_or_load_ms={:.2} ibl_setup_ms={ibl_ms:.2} render_pixels_ms={render_ms:.2}",
                         self.config.engine,
                         self.config.width,
                         self.config.height,
@@ -740,8 +743,11 @@ impl Scene3dBridge {
                 let render_ms = (total_ms - report.sync_ms).max(0.0);
                 if std::env::var_os("RUSTREN_SCENE3D_PROFILE").is_some() {
                     let device = super::gpu::device_name().unwrap_or_else(|| "unknown".into());
+                    let tier = super::gpu::gpu_tier()
+                        .map(|t| t.as_str())
+                        .unwrap_or("unknown");
                     eprintln!(
-                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({device}) engine={:?} {}x{} spp={} gpu_sync={} bvh_or_load_ms={:.2} ibl_setup_ms={ibl_ms:.2} render_pixels_ms={render_ms:.2}",
+                        "[scene3d-profile-trace] t={time_sec:.3}s backend=gpu({tier}:{device}) engine={:?} {}x{} spp={} gpu_sync={} bvh_or_load_ms={:.2} ibl_setup_ms={ibl_ms:.2} render_pixels_ms={render_ms:.2}",
                         self.config.engine,
                         self.config.width,
                         self.config.height,
@@ -1603,5 +1609,66 @@ mod tests {
             assert_eq!(bridge.gpu_cache_hits, 1);
             assert_eq!(bridge.gpu_tlas_rebuilds, 0);
         }
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn gpu_backend_matches_cpu_radiometry_and_passes_strict_oracle() {
+        if super::super::gpu::probe_gpu().is_err() {
+            return;
+        }
+        let make_opts = |backend: Scene3dBackend| Scene3dOptions {
+            width: 96,
+            height: 64,
+            transparent: false,
+            backend,
+            engine: RenderEngineKind::Fast,
+            spp: 2,
+            taa_frames: 1,
+            csm_cascades: Some(1),
+            strict: true,
+            studio_cyclorama: true,
+            studio_preset: "dark_studio".into(),
+            ..Default::default()
+        };
+        let mut gpu_bridge = Scene3dBridge::load(&cube_path(), make_opts(Scene3dBackend::Gpu))
+            .expect("GPU bridge must load when probe_gpu succeeded");
+        let mut cpu_bridge = Scene3dBridge::load(&cube_path(), make_opts(Scene3dBackend::Cpu))
+            .expect("CPU bridge must load");
+
+        let gpu_frame = gpu_bridge.render_at(0.0).unwrap();
+        let cpu_frame = cpu_bridge.render_at(0.0).unwrap();
+
+        assert_eq!(gpu_frame.audit.nan_count, 0);
+        assert!(
+            gpu_frame.audit.clip_border_px <= 8,
+            "GPU hero clipped border: {}",
+            gpu_frame.audit.clip_border_px
+        );
+        assert!(
+            gpu_frame.summary.contains("strict=PASS"),
+            "GPU strict oracle must pass, got:\n{}",
+            gpu_frame.summary
+        );
+        if super::super::gpu::gpu_tier() == Some(jolteon_gpu::GpuTier::Tier2ComputeBvh) {
+            assert!(
+                gpu_frame.summary.contains("+swbvh"),
+                "Tier 2 summary must report +swbvh tag, got:\n{}",
+                gpu_frame.summary
+            );
+        }
+
+        let mae: f64 = gpu_frame
+            .rgba8
+            .iter()
+            .zip(cpu_frame.rgba8.iter())
+            .map(|(&a, &b)| (f64::from(a) - f64::from(b)).abs())
+            .sum::<f64>()
+            / (gpu_frame.rgba8.len() as f64);
+        assert!(
+            mae < 12.0,
+            "GPU vs CPU radiometric MAE too high: {mae:.3}/255 (tier={:?})",
+            super::super::gpu::gpu_tier()
+        );
     }
 }

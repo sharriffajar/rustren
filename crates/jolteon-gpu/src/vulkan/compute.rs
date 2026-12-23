@@ -30,8 +30,17 @@ impl Device {
         _: &Library,
         name: &'static str,
     ) -> Result<ComputePipeline, String> {
-        let (code, count, rays) =
-            kernels::lookup(name).ok_or_else(|| format!("unknown compute kernel {name}"))?;
+        let lookup_name = if self.0.tier == crate::GpuTier::Tier2ComputeBvh {
+            match name {
+                "kernel_realtime" => "kernel_realtime_swbvh",
+                "kernel_pathtrace" => "kernel_pathtrace_swbvh",
+                _ => name,
+            }
+        } else {
+            name
+        };
+        let (code, count, rays) = kernels::lookup(lookup_name)
+            .ok_or_else(|| format!("unknown compute kernel {lookup_name}"))?;
         let dev = &self.0.raw;
         let bindings: Vec<_> = (0..count)
             .map(|i| {
@@ -270,7 +279,13 @@ impl CommandQueue {
                         Arg::Accel(a)
                             if pso.rays && index == 0 && Arc::ptr_eq(&self.ctx, a.context()) =>
                         {
-                            let handles = [a.handle()];
+                            let Some(handle) = a.hw_handle() else {
+                                return Err(
+                                    "Vulkan HW ray-query pass requires hardware acceleration structure"
+                                        .into(),
+                                );
+                            };
+                            let handles = [handle];
                             let mut as_write =
                                 vk::WriteDescriptorSetAccelerationStructureKHR::default()
                                     .acceleration_structures(&handles);
@@ -282,6 +297,26 @@ impl CommandQueue {
                                         )
                                         .descriptor_count(1)
                                         .push_next(&mut as_write)],
+                                    &[],
+                                );
+                            }
+                        }
+                        Arg::Accel(a)
+                            if !pso.rays && index == 0 && Arc::ptr_eq(&self.ctx, a.context()) =>
+                        {
+                            let Some(b) = a.sw_buffer() else {
+                                return Err(
+                                    "Vulkan Tier 2 SW-BVH pass requires software BVH buffer".into(),
+                                );
+                            };
+                            let info = [vk::DescriptorBufferInfo::default()
+                                .buffer(b.raw)
+                                .range(b.len as u64)];
+                            unsafe {
+                                dev.update_descriptor_sets(
+                                    &[write
+                                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                                        .buffer_info(&info)],
                                     &[],
                                 );
                             }
