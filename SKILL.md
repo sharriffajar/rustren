@@ -22,11 +22,16 @@ metadata:
 > Full enforceable protocol and measured budgets: [AGENTS.md](AGENTS.md) §9. Existing mandatory gates in §1 and §4 remain unchanged.
 
 - **Bootstrap:** read [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md) first; scaffold with `templates/agent-starter/generate_scene.py`; open deep docs only when blocked.
-- **Brief loop** (policy target ≤10 min, escalate at 20 min): one command — `rustren gate scene.json --allow-warnings --t 0.5,3 --save-snapshots preview --error-format json` (or `python3 out/<project>/generate_scene.py --check --t 0.5,3`); no full render.
-- **Detailed loop** (first working draft ≤20 min, escalate at 60 min): the same 1-process gate covers schema/lint/layout/blank probes + full-res snapshots; inspect saved PNGs (2–3 dense-text/transition frames), then `--draft` for motion + full-duration contact sheet (0s to end) before claiming preview clean. Use `--fix` only as an explicit opt-in.
+- **Brief loop** (policy target ≤10 min, escalate at 20 min): one command — `rustren gate scene.json --allow-warnings --t 0.5,3 --save-snapshots preview --error-format json` (or `python3 out/<project>/generate_scene.py --check --t 0.5,3`); no full render. Add `--remote` to offload frame/snapshot probes when a GPU worker is available.
+- **Detailed loop** (first working draft ≤20 min, escalate at 60 min): the same 1-process gate covers schema/lint/layout/blank probes + full-res snapshots; inspect saved PNGs (2–3 dense-text/transition frames), then `--draft` for motion + full-duration contact sheet (0s to end) before claiming preview clean. Use `--fix` only as an explicit opt-in. For small revisions, prefer targeted `edit_file` edits instead of full-file `write_file` rewrites.
 - **Final + verify:** after final render run `node scripts/verify-final.mjs out.mp4 --json-out verify.json` (combined `rustren qa --json` + `ffprobe`); skip final re-snapshots when the draft contact sheet was already inspected clean. Report **≤1 page / ≤10 bullets**, evidence-first, last.
-- **Phase timing:** `node scripts/agent-loop-bench.mjs --phase-log <path> --phase-start`, `--phase-mark <first_asset|snapshot|draft|final|qa>`, `--phase-end` (auto JSON timestamps; no mtime reconstruction).
 - **Order, limits, stops:** validate/check early → snapshots/`--draft` before prose → full-duration QA before claiming done; max **3 visual/rework loops** (automated metric-fix attempts capped at 1–2, §1.4); stop/escalate on repeated failure, budget overrun, or missing assets/permissions.
+
+### Optional benchmark harness only (not for regular user video requests)
+
+These commands measure/benchmark the agent loop itself; do not run them during ordinary video authoring.
+
+- **Phase timing:** `node scripts/agent-loop-bench.mjs --phase-log <path> --phase-start`, `--phase-mark <first_asset|snapshot|draft|final|qa>`, `--phase-end` (auto JSON timestamps; no mtime reconstruction).
 - **CLI gate budgets** (harness-measured subprocess time only; baseline brief ~41–60 ms, detailed ~113–211 ms): tight local 1000 ms brief / 3000 ms detailed; harness defaults 2000/5000 ms. Run `node scripts/agent-loop-bench.mjs`, `node --test tests/agent-loop-bench.test.mjs`, and `node --test tests/verify-final.test.mjs`.
 
 ## 1. Mandatory 3-Phase Iteration Gate
@@ -74,9 +79,9 @@ rustren qa out.mp4 --json
 | Command | Purpose | Key flags |
 |---|---|---|
 | `validate <file>` | Schema + lint check (no render) | `--fix --in-place`, `--error-format json`, `--check-assets` |
-| `gate <file>` | Schema + lint + blank probes + saved snapshots (1 process!) | `--allow-warnings`, `--t 0.5,3`, `--save-snapshots <dir_or.png>`, `--fix`, `--frames N`, `--max-video-cache-mb <N>`, `--video <mp4>`, `--error-format json` |
+| `gate <file>` | Schema + lint + blank probes + saved snapshots (1 process!) | `--allow-warnings`, `--t 0.5,3`, `--save-snapshots <dir_or.png>`, `--fix`, `--frames N`, `--max-video-cache-mb <N>`, `--video <mp4>`, `--remote [url]`, `--remote-key`, `--error-format json` |
 | `snapshot <file>` | Render PNG(s) at timestamps | `--t 0.5,3,6` (required), `-o`, `--remote [url]`, `--remote-key` (`--sheet` only for user presentation) |
-| `layout <file>` | Computed boxes/diagnostics as JSON | `--t 0.5,3`, `--samples N`, `--diagnose`, `--issues-only` |
+| `layout <file>` | Computed boxes/diagnostics as JSON (`subject_screen_bbox` for `scene3d`, `ink_bbox` for `vector2d`, canvas pixels) | `--t 0.5,3`, `--samples N`, `--diagnose`, `--issues-only` |
 | `inspect-glb <glb>` | List GLB node names, materials, triangles & bounds (no render) | `--json` |
 | `render <file>` | Produce MP4 | `-o`, `--draft`, `--final`, `--crf`, `--preset`, `--composition`, `--remote [url]`, `--remote-key` |
 | `build <manifest>` | Multi-segment cached build | `-o`, `--draft`, `--final`, `--no-cache` |
@@ -145,6 +150,7 @@ Validate early with `rustren validate scene.json`.
 10. **Inline SVG:** Use `"type": "svg"` with `src` containing an SVG that includes `viewBox="0 0 W H"`.
 11. **Modular rigs & Lottie:** Split moving parts into nested containers with `pivot_x`/`pivot_y`; never hand-edit raw Lottie JSON (control curated `.json` via `progress` and `color_overrides`).
 12. **9:16 safe zone & zero dead cuts:** Keep body text `>= 28px` (lint floor `26px`) and **both text and hero graphics** within `15%–78%` vertical height (`288..1497` at 1920h). Never fade ALL foreground layers from `opacity: 0` simultaneously at a beat cut (triggers `BEAT_CUT_BLACK_DIP` & `qa` `black_segments`).
+13. **Layout bbox telemetry:** `layout --error-format json` exposes `subject_screen_bbox` (`scene3d` posed subject projected through the active camera) and `ink_bbox` (`vector2d` non-transparent raster pixels) as `[x0, y0, x1, y1]` in canvas pixels; use them to verify framing/overlap without guessing from layer boxes.
 
 ## 6. Remote GPU Offload (Colab Worker — Agent Playbook)
 
@@ -154,7 +160,7 @@ Use this playbook when authoring on a CPU-only host (VPS, laptop without Vulkan/
 2. **Path A — User-hosted Colab (default):**
    - Give the user the 1-click worker URL: `https://colab.research.google.com/github/sharriffajar/rustren/blob/main/colab/rustren_gpu_worker.ipynb`
    - Ask them to choose **T4 GPU** runtime, run **Cell 1**, and paste back the printed JSON handoff block (`rustren_remote` + `api_key`).
-   - Export `RUSTREN_REMOTE` and `RUSTREN_API_KEY` in the shell session only (**never** commit or write `api_key` into repo or scene files), confirm reachability with `rustren doctor --json`, then append `--remote` to `rustren snapshot` and `rustren render`.
+   - Export `RUSTREN_REMOTE` and `RUSTREN_API_KEY` in the shell session only (**never** commit or write `api_key` into repo or scene files), confirm reachability with `rustren doctor --json`, then append `--remote` to `rustren gate` and `rustren snapshot` and `rustren render`. `gate --remote` keeps schema/lint/local-asset checks and `layout` diagnostics local while offloading frame/snapshot probes.
    - `--remote` automatically packs `scene.json` (with `include`s expanded) + all local fonts/GLBs/images/audio into a sandboxed ZIP (`<=100 MiB`), uploads to `/jobs/bundle` or `/snapshot/bundle`, polls, and downloads the rendered PNG/MP4 locally.
 3. **Path B — Authenticated `colab` CLI on host:** If `colab` CLI is available and signed in, you may spin up a temporary T4 worker (`rustren serve --api-key ...` on a free localhost port + HTTPS tunnel via `pinggy` / `serveo.net` / `cloudflared`), run `--remote` renders, and **MUST stop the Colab VM (`colab stop`) immediately after**.
 4. **Always verify locally:** Run `rustren qa out.mp4 --json` (or `node scripts/verify-final.mjs out.mp4`) on the downloaded MP4 before claiming completion.

@@ -19,7 +19,13 @@ from pathlib import Path
 
 SCRIPT_PATH = Path(__file__).resolve()
 IS_TEMPLATE = SCRIPT_PATH.parent.name == "agent-starter" and SCRIPT_PATH.parent.parent.name == "templates"
-FONT_NAMES = ["Allo-Regular.otf", "Allo-Bold.otf"]
+FONT_NAMES = [
+    "Allo-Regular.otf",
+    "Allo-Medium.otf",
+    "Allo-SemiBold.otf",
+    "Allo-Bold.otf",
+    "Allo-Black.otf",
+]
 
 
 def find_font_source(name):
@@ -317,9 +323,11 @@ def main(argv):
             continue
         source = find_font_source(name)
         if source is None:
-            raise FileNotFoundError(
-                f"bundled font not found: {name} (run from the rustren repo checkout)"
-            )
+            if name in ("Allo-Regular.otf", "Allo-Bold.otf"):
+                raise FileNotFoundError(
+                    f"bundled font not found: {name} (run from the rustren repo checkout)"
+                )
+            continue
         shutil.copy2(source, destination)
 
     target_generator = target / "generate_scene.py"

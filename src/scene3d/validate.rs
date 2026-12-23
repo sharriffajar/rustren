@@ -1,4 +1,4 @@
-use super::bridge::{Scene3dBridge, Scene3dOptions};
+use super::bridge::{Scene3dBridge, Scene3dOptions, map_uv_bbox_to_canvas};
 use crate::animation::eval_property;
 use crate::schema::{AnimProperty, Layer, LayerKind, Scene, parse_hex_linear};
 use serde::Serialize;
@@ -15,6 +15,8 @@ pub struct Scene3dAudit {
     /// Resolution used for the validation probe render.
     pub probe_width: u32,
     pub probe_height: u32,
+    /// Projected subject bbox in canvas pixels, clamped to layer/canvas rect.
+    pub subject_screen_bbox: Option<[f32; 4]>,
     pub strict_pass: bool,
     pub failures: Vec<String>,
     pub nan_count: u32,
@@ -36,6 +38,8 @@ pub fn validate_scene3d_layers(scene: &Scene, base_dir: Option<&Path>) -> Vec<Sc
         &scene.layers,
         "layers",
         scene.canvas.duration_secs,
+        scene.canvas.width as f32,
+        scene.canvas.height as f32,
         base_dir,
         &mut out,
     );
@@ -46,6 +50,8 @@ fn walk_layers(
     layers: &[Layer],
     prefix: &str,
     duration_secs: f32,
+    canvas_w: f32,
+    canvas_h: f32,
     base_dir: Option<&Path>,
     out: &mut Vec<Scene3dAudit>,
 ) {
@@ -53,8 +59,11 @@ fn walk_layers(
         let path = format!("{prefix}[{i}]");
         match &layer.kind {
             LayerKind::Scene3d {
+                x,
+                y,
                 width,
                 height,
+                scale: layer_scale,
                 src,
                 transparent,
                 spp,
@@ -190,6 +199,7 @@ fn walk_layers(
                     let mut black_pct = 0.0f32;
                     let mut blown_pct = 0.0f32;
                     let mut last_summary = String::new();
+                    let mut subject_screen_bbox: Option<[f32; 4]> = None;
                     let has_dist_anim = camera_dist.is_some()
                         || layer
                             .animations
@@ -277,6 +287,38 @@ fn walk_layers(
                             eff_target,
                             *frame_scene,
                         );
+                        if let Some(uv) = bridge.subject_screen_bbox_at(st) {
+                            let s = eval_property(
+                                &layer.animations,
+                                AnimProperty::Scale,
+                                st,
+                                *layer_scale,
+                            );
+                            let eff_w =
+                                eval_property(&layer.animations, AnimProperty::Width, st, layer_w)
+                                    * s;
+                            let eff_h =
+                                eval_property(&layer.animations, AnimProperty::Height, st, layer_h)
+                                    * s;
+                            let lx = eval_property(&layer.animations, AnimProperty::X, st, *x);
+                            let ly = eval_property(&layer.animations, AnimProperty::Y, st, *y);
+                            let (af_x, af_y) = layer.anchor.factors();
+                            let ax = lx - af_x * eff_w;
+                            let ay = ly - af_y * eff_h;
+                            if let Some(bbox) =
+                                map_uv_bbox_to_canvas(uv, ax, ay, eff_w, eff_h, canvas_w, canvas_h)
+                            {
+                                subject_screen_bbox = Some(match subject_screen_bbox {
+                                    Some(prev) => [
+                                        prev[0].min(bbox[0]),
+                                        prev[1].min(bbox[1]),
+                                        prev[2].max(bbox[2]),
+                                        prev[3].max(bbox[3]),
+                                    ],
+                                    None => bbox,
+                                });
+                            }
+                        }
                         let frame = bridge.render_at(st)?;
                         all_pass &= frame.audit.strict_pass;
                         for f in &frame.audit.failures {
@@ -318,6 +360,7 @@ fn walk_layers(
                         height: layer_h.round().max(1.0) as u32,
                         probe_width: probe_w,
                         probe_height: probe_h,
+                        subject_screen_bbox,
                         strict_pass: all_pass,
                         failures,
                         nan_count,
@@ -344,6 +387,7 @@ fn walk_layers(
                         height: layer_h.round().max(1.0) as u32,
                         probe_width: probe_w,
                         probe_height: probe_h,
+                        subject_screen_bbox: None,
                         strict_pass: false,
                         failures: vec![format!("render failed: {e}")],
                         nan_count: 0,
@@ -365,6 +409,8 @@ fn walk_layers(
                     children,
                     &format!("{path}.children"),
                     duration_secs,
+                    canvas_w,
+                    canvas_h,
                     base_dir,
                     out,
                 );

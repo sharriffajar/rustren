@@ -35,6 +35,10 @@ pub struct LayerLayoutInfo {
     pub clipped_by_canvas: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_measured: Option<TextMeasureInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_screen_bbox: Option<[f32; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ink_bbox: Option<[f32; 4]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<LayerLayoutInfo>,
 }
@@ -384,6 +388,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(rx, ry, w, h),
                 clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
                 text_measured: None,
+                subject_screen_bbox: None,
+                ink_bbox: None,
                 children: Vec::new(),
             }
         }
@@ -442,6 +448,8 @@ fn inspect_layer_layout(
                     height: mh,
                     line_count,
                 }),
+                subject_screen_bbox: None,
+                ink_bbox: None,
                 children: Vec::new(),
             }
         }
@@ -480,6 +488,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(ix, iy, w, h),
                 clipped_by_canvas: boxes_clipped_by_canvas(ix, iy, w, h),
                 text_measured: None,
+                subject_screen_bbox: None,
+                ink_bbox: None,
                 children: Vec::new(),
             }
         }
@@ -510,6 +520,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(rx, ry, w, h),
                 clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
                 text_measured: None,
+                subject_screen_bbox: None,
+                ink_bbox: None,
                 children: Vec::new(),
             }
         }
@@ -542,6 +554,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(rx, ry, w, h),
                 clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
                 text_measured: None,
+                subject_screen_bbox: None,
+                ink_bbox: None,
                 children: Vec::new(),
             }
         }
@@ -580,6 +594,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(vx, vy, w, h),
                 clipped_by_canvas: boxes_clipped_by_canvas(vx, vy, w, h),
                 text_measured: None,
+                subject_screen_bbox: None,
+                ink_bbox: None,
                 children: Vec::new(),
             }
         }
@@ -623,6 +639,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(sx, sy, w, h),
                 clipped_by_canvas: boxes_clipped_by_canvas(sx, sy, w, h),
                 text_measured: None,
+                subject_screen_bbox: None,
+                ink_bbox: None,
                 children: Vec::new(),
             }
         }
@@ -710,6 +728,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(cx, cy, cw, ch),
                 clipped_by_canvas: boxes_clipped_by_canvas(cx, cy, cw, ch),
                 text_measured: None,
+                subject_screen_bbox: None,
+                ink_bbox: None,
                 children: child_infos,
             }
         }
@@ -730,6 +750,14 @@ fn inspect_layer_layout(
             let h = eval_property(&layer.animations, AnimProperty::Height, local_t, base_h) * s;
             let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
                 * parent_opacity;
+            let ink_bbox = super::media::vector2d_ink_bbox(
+                layer,
+                scene_duration,
+                local_t,
+                assets,
+                layout_override,
+                parent_opacity,
+            )?;
             LayerLayoutInfo {
                 path: path.to_string(),
                 name: layer.name.clone(),
@@ -742,6 +770,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(rx, ry, w, h),
                 clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
                 text_measured: None,
+                subject_screen_bbox: None,
+                ink_bbox,
                 children: Vec::new(),
             }
         }
@@ -750,6 +780,7 @@ fn inspect_layer_layout(
             y,
             width,
             height,
+            src,
             opacity,
             scale,
             ..
@@ -762,6 +793,30 @@ fn inspect_layer_layout(
             let h = eval_property(&layer.animations, AnimProperty::Height, local_t, base_h) * s;
             let op = eval_property(&layer.animations, AnimProperty::Opacity, local_t, *opacity)
                 * parent_opacity;
+            let subject_screen_bbox = if op > 0.0 && w > 0.0 && h > 0.0 {
+                let (ax, ay) = apply_anchor(rx, ry, w, h, layer.anchor);
+                let x0 = ax as i32;
+                let y0 = ay as i32;
+                let region_w = ((ax + w) as i32 - x0).max(1) as u32;
+                let region_h = ((ay + h) as i32 - y0).max(1) as u32;
+                assets
+                    .scene3d_paths
+                    .get(src)
+                    .and_then(|path| {
+                        crate::scene3d::bridge::layer_subject_screen_uv(
+                            layer, path, local_t, region_w, region_h,
+                        )
+                        .ok()
+                        .flatten()
+                    })
+                    .and_then(|uv| {
+                        crate::scene3d::bridge::map_uv_bbox_to_canvas(
+                            uv, ax, ay, w, h, canvas_w, canvas_h,
+                        )
+                    })
+            } else {
+                None
+            };
             LayerLayoutInfo {
                 path: path.to_string(),
                 name: layer.name.clone(),
@@ -774,6 +829,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(rx, ry, w, h),
                 clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
                 text_measured: None,
+                subject_screen_bbox,
+                ink_bbox: None,
                 children: Vec::new(),
             }
         }
@@ -806,6 +863,8 @@ fn inspect_layer_layout(
                 in_canvas: boxes_intersect_canvas(rx, ry, w, h),
                 clipped_by_canvas: boxes_clipped_by_canvas(rx, ry, w, h),
                 text_measured: None,
+                subject_screen_bbox: None,
+                ink_bbox: None,
                 children: Vec::new(),
             }
         }

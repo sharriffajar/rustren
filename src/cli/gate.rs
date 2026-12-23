@@ -237,6 +237,8 @@ pub(crate) fn cmd_gate(
     save_snapshots: Option<PathBuf>,
     do_fix: bool,
     max_video_cache_mb: Option<u64>,
+    remote: Option<String>,
+    remote_key: Option<String>,
 ) -> Result<()> {
     if do_fix && !is_json_input(&input) {
         fail(
@@ -316,6 +318,34 @@ pub(crate) fn cmd_gate(
             Some(times)
         }
     });
+    let probe_times: Vec<f32> = if let Some(times) = explicit_times {
+        times
+    } else {
+        let n = frames.max(1) as usize;
+        let fps = scene.canvas.fps.max(1) as f32;
+        let duration = scene.canvas.duration_secs.max(1.0 / fps);
+        let last_t = (duration - 1.0 / fps).max(0.0);
+        (0..n)
+            .map(|i| (duration * (i as f32 + 0.5) / n as f32).min(last_t))
+            .collect()
+    };
+    let remote_worker: Option<(crate::remote::RemoteTarget, crate::remote::BundlePackResult)> =
+        if let Some(remote_opt) = remote {
+            let target = match crate::remote::resolve_remote_target(
+                Some(remote_opt.as_str()),
+                remote_key.as_deref(),
+            ) {
+                Ok(t) => t,
+                Err(e) => fail(&error_format, "remote_config", &format!("{e:#}"), 2),
+            };
+            let bundle = match crate::remote::pack_scene_bundle(&input) {
+                Ok(b) => b,
+                Err(e) => fail(&error_format, "bundle_failed", &format!("{e:#}"), 1),
+            };
+            Some((target, bundle))
+        } else {
+            None
+        };
 
     let mut stages = vec![GateStage::new(
         "schema",
@@ -381,187 +411,325 @@ pub(crate) fn cmd_gate(
             max_video_cache_bytes,
         ) {
             Ok(assets) => {
-                let probe_times: Vec<f32> = if let Some(times) = explicit_times {
-                    times
-                } else {
-                    let n = frames.max(1) as usize;
-                    let fps = scene.canvas.fps.max(1) as f32;
-                    let duration = scene.canvas.duration_secs.max(1.0 / fps);
-                    let last_t = (duration - 1.0 / fps).max(0.0);
-                    (0..n)
-                        .map(|i| (duration * (i as f32 + 0.5) / n as f32).min(last_t))
-                        .collect()
-                };
                 let n = probe_times.len();
-
-                let mut snapshot_setup_error: Option<String> = None;
-                let snapshot_targets: Option<Vec<PathBuf>> =
-                    save_snapshots.as_ref().map(|base| {
-                        let single_file = n == 1
+                if let Some((target, bundle)) = remote_worker.as_ref() {
+                    let layout_results: Vec<(f32, Vec<GateLayoutIssue>)> = probe_times
+                        .par_iter()
+                        .map(|&t| {
+                            let issues = renderer::diagnose_layout_at_time(&scene, &assets, t)
+                                .map(|list| {
+                                    list.into_iter()
+                                        .map(|diag| GateLayoutIssue { t, diag })
+                                        .collect::<Vec<_>>()
+                                })
+                                .unwrap_or_default();
+                            (t, issues)
+                        })
+                        .collect();
+                    let mut layout_issues: Vec<GateLayoutIssue> = Vec::new();
+                    for (_, issues) in layout_results {
+                        layout_issues.extend(issues);
+                    }
+                    let single_snapshot = save_snapshots.as_ref().is_some_and(|base| {
+                        n == 1
                             && base
                                 .extension()
                                 .and_then(|e| e.to_str())
-                                .is_some_and(|e| e.eq_ignore_ascii_case("png"));
-                        if single_file {
-                            if let Some(parent) = base.parent()
-                                && !parent.as_os_str().is_empty()
-                                && let Err(e) = fs::create_dir_all(parent)
-                            {
-                                snapshot_setup_error =
-                                    Some(format!("create {}: {e}", parent.display()));
-                            }
-                            vec![base.clone()]
-                        } else {
-                            if let Err(e) = fs::create_dir_all(base) {
-                                snapshot_setup_error = Some(format!("create {}: {e}", base.display()));
-                            }
-                            probe_times
-                                .iter()
-                                .enumerate()
-                                .map(|(idx, t)| base.join(format!("frame_{idx:02}_{t:.2}s.png")))
-                                .collect()
-                        }
+                                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
                     });
-
-                let results: Vec<GateProbeResult> = probe_times
-                    .par_iter()
-                    .enumerate()
-                    .map(|(idx, &t)| {
-                        let issues = renderer::diagnose_layout_at_time(&scene, &assets, t)
-                            .map(|list| {
-                                list.into_iter()
-                                    .map(|diag| GateLayoutIssue { t, diag })
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default();
-                        let mut snapshot_path = None;
-                        let mut snapshot_error = None;
-                        let render_res = match renderer::render_frame_at_time(&scene, &assets, t) {
-                            Ok(rgba) => {
-                                let is_blank = frame_luma_std(&rgba) < 1.0;
-                                if let Some(targets) = &snapshot_targets
-                                    && snapshot_setup_error.is_none()
-                                {
-                                    let target = &targets[idx];
-                                    let saved = premul_to_rgba_image(
-                                        scene.canvas.width,
-                                        scene.canvas.height,
-                                        rgba,
-                                    )
-                                    .and_then(|img| {
-                                        img.save(target).with_context(|| {
-                                            format!("write {}", target.display())
-                                        })
-                                    });
-                                    match saved {
-                                        Ok(()) => {
-                                            snapshot_path =
-                                                Some(target.to_string_lossy().into_owned())
-                                        }
-                                        Err(e) => {
-                                            snapshot_error = Some(format!(
-                                                "t={t:.2}s snapshot {}: {e:#}",
-                                                target.display()
-                                            ))
-                                        }
+                    let mut temp_root: Option<PathBuf> = None;
+                    let output_path = match save_snapshots.as_ref() {
+                        Some(base) if single_snapshot => base.clone(),
+                        Some(base) => {
+                            let _ = fs::create_dir_all(base);
+                            if n == 1 {
+                                base.join(format!("frame_00_{:.2}s.png", probe_times[0]))
+                            } else {
+                                base.clone()
+                            }
+                        }
+                        None => {
+                            let stamp = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_nanos())
+                                .unwrap_or(0);
+                            let dir = std::env::temp_dir().join(format!(
+                                "rustren_gate_remote_{}_{}",
+                                std::process::id(),
+                                stamp
+                            ));
+                            let out = if n == 1 {
+                                dir.join("frame_00.png")
+                            } else {
+                                dir.clone()
+                            };
+                            temp_root = Some(dir);
+                            out
+                        }
+                    };
+                    let times = probe_times
+                        .iter()
+                        .map(|t| format!("{t:.2}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    match crate::remote::remote_snapshot(
+                        target,
+                        &bundle.zip_bytes,
+                        &probe_times,
+                        false,
+                        None,
+                        composition.as_deref(),
+                        &output_path,
+                    ) {
+                        Ok(res) => {
+                            let mut paths = res.output_paths;
+                            let mut blank = Vec::new();
+                            for (idx, path) in paths.iter().enumerate() {
+                                if let Ok(img) = image::open(path) {
+                                    let rgba = img.to_rgba8();
+                                    if frame_luma_std(rgba.as_raw()) < 1.0 {
+                                        blank.push(probe_times.get(idx).copied().unwrap_or(0.0));
                                     }
                                 }
-                                Ok(is_blank)
                             }
-                            Err(e) => Err(format!("t={t:.2}s: {e:#}")),
-                        };
-                        GateProbeResult {
-                            t,
-                            issues,
-                            render: render_res,
-                            snapshot_path,
-                            snapshot_error,
-                        }
-                    })
-                    .collect();
-
-                let (mut blank, mut layout_issues) = (Vec::new(), Vec::new());
-                let mut saved_pairs: Vec<(f32, String)> = Vec::new();
-                let (mut rendered, mut error) = (0usize, None);
-                let mut snapshot_errors: Vec<String> = Vec::new();
-                if let Some(e) = snapshot_setup_error {
-                    snapshot_errors.push(e);
-                }
-                for result in results {
-                    layout_issues.extend(result.issues);
-                    match result.render {
-                        Ok(is_blank) => {
-                            rendered += 1;
-                            if is_blank {
-                                blank.push(result.t);
-                            }
-                            if let Some(path) = result.snapshot_path {
-                                saved_pairs.push((result.t, path));
-                            }
-                            if let Some(e) = result.snapshot_error {
-                                snapshot_errors.push(e);
+                            paths.sort();
+                            let frames_status = if !blank.is_empty() && blank.len() == n {
+                                "FAIL"
+                            } else if !blank.is_empty() {
+                                "WARN"
+                            } else {
+                                "PASS"
+                            };
+                            local_stages.push(GateStage::new(
+                                "frames",
+                                frames_status,
+                                format!(
+                                    "{n}/{n} rendered remotely (t={times}), {} blank",
+                                    blank.len()
+                                ),
+                            ));
+                            let layout_texts: Vec<String> = layout_issues
+                                .iter()
+                                .map(|issue| format!("t={:.2}s: {}", issue.t, issue.diag.message))
+                                .collect();
+                            local_stages.push(if layout_texts.is_empty() {
+                                GateStage::new("layout", "PASS", "0 overlap/clipping issues")
+                            } else {
+                                GateStage::new(
+                                    "layout",
+                                    "WARN",
+                                    summarize_items(&layout_texts, "overlap/clipping issue(s)"),
+                                )
+                            });
+                            all_layout_issues = layout_issues;
+                            if save_snapshots.is_some() {
+                                let mut snapshots: Vec<String> = paths
+                                    .into_iter()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .collect();
+                                snapshots.sort();
+                                all_snapshots = snapshots;
                             }
                         }
                         Err(e) => {
-                            if error.is_none() {
-                                error = Some(e);
+                            local_stages.push(GateStage::new(
+                                "frames",
+                                "FAIL",
+                                format!("remote snapshot failed: {e:#}"),
+                            ));
+                            let layout_texts: Vec<String> = layout_issues
+                                .iter()
+                                .map(|issue| format!("t={:.2}s: {}", issue.t, issue.diag.message))
+                                .collect();
+                            local_stages.push(if layout_texts.is_empty() {
+                                GateStage::new("layout", "PASS", "0 overlap/clipping issues")
+                            } else {
+                                GateStage::new(
+                                    "layout",
+                                    "WARN",
+                                    summarize_items(&layout_texts, "overlap/clipping issue(s)"),
+                                )
+                            });
+                            all_layout_issues = layout_issues;
+                        }
+                    }
+                    if let Some(dir) = temp_root {
+                        let _ = fs::remove_dir_all(dir);
+                    }
+                } else {
+                    let mut snapshot_setup_error: Option<String> = None;
+                    let snapshot_targets: Option<Vec<PathBuf>> =
+                        save_snapshots.as_ref().map(|base| {
+                            let single_file = n == 1
+                                && base
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+                            if single_file {
+                                if let Some(parent) = base.parent()
+                                    && !parent.as_os_str().is_empty()
+                                    && let Err(e) = fs::create_dir_all(parent)
+                                {
+                                    snapshot_setup_error =
+                                        Some(format!("create {}: {e}", parent.display()));
+                                }
+                                vec![base.clone()]
+                            } else {
+                                if let Err(e) = fs::create_dir_all(base) {
+                                    snapshot_setup_error =
+                                        Some(format!("create {}: {e}", base.display()));
+                                }
+                                probe_times
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(idx, t)| {
+                                        base.join(format!("frame_{idx:02}_{t:.2}s.png"))
+                                    })
+                                    .collect()
+                            }
+                        });
+
+                    let results: Vec<GateProbeResult> = probe_times
+                        .par_iter()
+                        .enumerate()
+                        .map(|(idx, &t)| {
+                            let issues = renderer::diagnose_layout_at_time(&scene, &assets, t)
+                                .map(|list| {
+                                    list.into_iter()
+                                        .map(|diag| GateLayoutIssue { t, diag })
+                                        .collect::<Vec<_>>()
+                                })
+                                .unwrap_or_default();
+                            let mut snapshot_path = None;
+                            let mut snapshot_error = None;
+                            let render_res =
+                                match renderer::render_frame_at_time(&scene, &assets, t) {
+                                    Ok(rgba) => {
+                                        let is_blank = frame_luma_std(&rgba) < 1.0;
+                                        if let Some(targets) = &snapshot_targets
+                                            && snapshot_setup_error.is_none()
+                                        {
+                                            let target = &targets[idx];
+                                            let saved = premul_to_rgba_image(
+                                                scene.canvas.width,
+                                                scene.canvas.height,
+                                                rgba,
+                                            )
+                                            .and_then(|img| {
+                                                img.save(target).with_context(|| {
+                                                    format!("write {}", target.display())
+                                                })
+                                            });
+                                            match saved {
+                                                Ok(()) => {
+                                                    snapshot_path =
+                                                        Some(target.to_string_lossy().into_owned())
+                                                }
+                                                Err(e) => {
+                                                    snapshot_error = Some(format!(
+                                                        "t={t:.2}s snapshot {}: {e:#}",
+                                                        target.display()
+                                                    ))
+                                                }
+                                            }
+                                        }
+                                        Ok(is_blank)
+                                    }
+                                    Err(e) => Err(format!("t={t:.2}s: {e:#}")),
+                                };
+                            GateProbeResult {
+                                t,
+                                issues,
+                                render: render_res,
+                                snapshot_path,
+                                snapshot_error,
+                            }
+                        })
+                        .collect();
+
+                    let (mut blank, mut layout_issues) = (Vec::new(), Vec::new());
+                    let mut saved_pairs: Vec<(f32, String)> = Vec::new();
+                    let (mut rendered, mut error) = (0usize, None);
+                    let mut snapshot_errors: Vec<String> = Vec::new();
+                    if let Some(e) = snapshot_setup_error {
+                        snapshot_errors.push(e);
+                    }
+                    for result in results {
+                        layout_issues.extend(result.issues);
+                        match result.render {
+                            Ok(is_blank) => {
+                                rendered += 1;
+                                if is_blank {
+                                    blank.push(result.t);
+                                }
+                                if let Some(path) = result.snapshot_path {
+                                    saved_pairs.push((result.t, path));
+                                }
+                                if let Some(e) = result.snapshot_error {
+                                    snapshot_errors.push(e);
+                                }
+                            }
+                            Err(e) => {
+                                if error.is_none() {
+                                    error = Some(e);
+                                }
                             }
                         }
                     }
-                }
-                saved_pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let snapshots: Vec<String> =
-                    saved_pairs.into_iter().map(|(_, path)| path).collect();
-                let frames_status = if error.is_some()
-                    || !snapshot_errors.is_empty()
-                    || (rendered > 0 && blank.len() == rendered)
-                {
-                    "FAIL"
-                } else if !blank.is_empty() {
-                    "WARN"
-                } else {
-                    "PASS"
-                };
-                let times = probe_times
-                    .iter()
-                    .map(|t| format!("{t:.2}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                local_stages.push(GateStage::new(
-                    "frames",
-                    frames_status,
-                    match error {
-                        Some(e) => format!("render failed: {e}"),
-                        None => {
-                            let mut detail = format!(
-                                "{rendered}/{n} rendered (t={times}), {} blank",
-                                blank.len()
-                            );
-                            if !snapshot_errors.is_empty() {
-                                detail.push_str(&format!(
-                                    "; snapshot save failed: {}",
-                                    snapshot_errors.join("; ")
-                                ));
+                    saved_pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let snapshots: Vec<String> =
+                        saved_pairs.into_iter().map(|(_, path)| path).collect();
+                    let frames_status = if error.is_some()
+                        || !snapshot_errors.is_empty()
+                        || (rendered > 0 && blank.len() == rendered)
+                    {
+                        "FAIL"
+                    } else if !blank.is_empty() {
+                        "WARN"
+                    } else {
+                        "PASS"
+                    };
+                    let times = probe_times
+                        .iter()
+                        .map(|t| format!("{t:.2}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    local_stages.push(GateStage::new(
+                        "frames",
+                        frames_status,
+                        match error {
+                            Some(e) => format!("render failed: {e}"),
+                            None => {
+                                let mut detail = format!(
+                                    "{rendered}/{n} rendered (t={times}), {} blank",
+                                    blank.len()
+                                );
+                                if !snapshot_errors.is_empty() {
+                                    detail.push_str(&format!(
+                                        "; snapshot save failed: {}",
+                                        snapshot_errors.join("; ")
+                                    ));
+                                }
+                                detail
                             }
-                            detail
-                        }
-                    },
-                ));
-                let layout_texts: Vec<String> = layout_issues
-                    .iter()
-                    .map(|issue| format!("t={:.2}s: {}", issue.t, issue.diag.message))
-                    .collect();
-                local_stages.push(if layout_texts.is_empty() {
-                    GateStage::new("layout", "PASS", "0 overlap/clipping issues")
-                } else {
-                    GateStage::new(
-                        "layout",
-                        "WARN",
-                        summarize_items(&layout_texts, "overlap/clipping issue(s)"),
-                    )
-                });
-                all_layout_issues = layout_issues;
-                all_snapshots = snapshots;
+                        },
+                    ));
+                    let layout_texts: Vec<String> = layout_issues
+                        .iter()
+                        .map(|issue| format!("t={:.2}s: {}", issue.t, issue.diag.message))
+                        .collect();
+                    local_stages.push(if layout_texts.is_empty() {
+                        GateStage::new("layout", "PASS", "0 overlap/clipping issues")
+                    } else {
+                        GateStage::new(
+                            "layout",
+                            "WARN",
+                            summarize_items(&layout_texts, "overlap/clipping issue(s)"),
+                        )
+                    });
+                    all_layout_issues = layout_issues;
+                    all_snapshots = snapshots;
+                }
             }
             Err(e) => local_stages.push(GateStage::new("assets", "FAIL", format!("{e:#}"))),
         }

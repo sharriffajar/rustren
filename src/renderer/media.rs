@@ -1857,16 +1857,23 @@ pub(super) fn render_web_layer(
     }
 }
 
-pub(super) fn render_vector2d_layer(
+struct Vector2dRaster {
+    pixmap: Arc<Pixmap>,
+    x0: i32,
+    y0: i32,
+    region_w: u32,
+    region_h: u32,
+    opacity: f32,
+}
+
+fn rasterize_vector2d_layer(
     layer: &Layer,
     scene_duration: f32,
     time_sec: f32,
     assets: &AssetStore,
-    pixmap: &mut Pixmap,
     layout_override: Option<LayoutBox>,
     parent_opacity: f32,
-    _parent_transform: Transform,
-) -> Result<()> {
+) -> Result<Option<Vector2dRaster>> {
     match &layer.kind {
         LayerKind::Vector2d {
             x,
@@ -1890,7 +1897,7 @@ pub(super) fn render_vector2d_layer(
             let w = *width * s;
             let h = *height * s;
             if op <= 0.0 || w <= 0.0 || h <= 0.0 {
-                return Ok(());
+                return Ok(None);
             }
             let (rx, ry) = apply_anchor(rx, ry, w, h, layer.anchor);
             let x0 = rx as i32;
@@ -1912,7 +1919,6 @@ pub(super) fn render_vector2d_layer(
 
             let mut env_vars: BTreeMap<String, f64> =
                 vars.iter().map(|(k, v)| (k.clone(), *v)).collect();
-            // Resolve keyframed `vars.<key>` tracks on top of static defaults.
             for anim in &layer.animations {
                 if anim.property == AnimProperty::Vars
                     && let Some(key) = &anim.var_key
@@ -1957,38 +1963,118 @@ pub(super) fn render_vector2d_layer(
                     raster_h
                 ));
             }
-            if raster_w != region_w || raster_h != region_h {
-                let paint = PixmapPaint {
-                    opacity: op,
-                    quality: tiny_skia::FilterQuality::Bilinear,
-                    ..Default::default()
-                };
-                let sx = region_w as f32 / raster_w as f32;
-                let sy = region_h as f32 / raster_h as f32;
-                pixmap.draw_pixmap(
-                    0,
-                    0,
-                    Pixmap::as_ref(&frame_pm),
-                    &paint,
-                    Transform::from_scale(sx, sy).post_translate(x0 as f32, y0 as f32),
-                    None,
-                );
-            } else {
-                let paint = PixmapPaint {
-                    opacity: op,
-                    ..Default::default()
-                };
-                pixmap.draw_pixmap(
-                    x0,
-                    y0,
-                    Pixmap::as_ref(&frame_pm),
-                    &paint,
-                    Transform::identity(),
-                    None,
-                );
-            }
-            Ok(())
+            Ok(Some(Vector2dRaster {
+                pixmap: frame_pm,
+                x0,
+                y0,
+                region_w,
+                region_h,
+                opacity: op,
+            }))
         }
         _ => unreachable!(),
     }
+}
+
+pub(super) fn vector2d_ink_bbox(
+    layer: &Layer,
+    scene_duration: f32,
+    time_sec: f32,
+    assets: &AssetStore,
+    layout_override: Option<LayoutBox>,
+    parent_opacity: f32,
+) -> Result<Option<[f32; 4]>> {
+    let Some(raster) = rasterize_vector2d_layer(
+        layer,
+        scene_duration,
+        time_sec,
+        assets,
+        layout_override,
+        parent_opacity,
+    )?
+    else {
+        return Ok(None);
+    };
+    let w = raster.pixmap.width();
+    let h = raster.pixmap.height();
+    let data = raster.pixmap.data();
+    let stride = w as usize * 4;
+    let (mut min_x, mut min_y) = (w, h);
+    let (mut max_x, mut max_y) = (0u32, 0u32);
+    for y in 0..h {
+        let row = &data[y as usize * stride..(y as usize + 1) * stride];
+        for x in 0..w {
+            if row[x as usize * 4 + 3] > 0 {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x + 1);
+                max_y = max_y.max(y + 1);
+            }
+        }
+    }
+    if max_x <= min_x || max_y <= min_y {
+        return Ok(None);
+    }
+    let sx = raster.region_w as f32 / w.max(1) as f32;
+    let sy = raster.region_h as f32 / h.max(1) as f32;
+    Ok(Some([
+        raster.x0 as f32 + min_x as f32 * sx,
+        raster.y0 as f32 + min_y as f32 * sy,
+        raster.x0 as f32 + max_x as f32 * sx,
+        raster.y0 as f32 + max_y as f32 * sy,
+    ]))
+}
+
+pub(super) fn render_vector2d_layer(
+    layer: &Layer,
+    scene_duration: f32,
+    time_sec: f32,
+    assets: &AssetStore,
+    pixmap: &mut Pixmap,
+    layout_override: Option<LayoutBox>,
+    parent_opacity: f32,
+    _parent_transform: Transform,
+) -> Result<()> {
+    let Some(raster) = rasterize_vector2d_layer(
+        layer,
+        scene_duration,
+        time_sec,
+        assets,
+        layout_override,
+        parent_opacity,
+    )?
+    else {
+        return Ok(());
+    };
+    if raster.pixmap.width() != raster.region_w || raster.pixmap.height() != raster.region_h {
+        let paint = PixmapPaint {
+            opacity: raster.opacity,
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        let sx = raster.region_w as f32 / raster.pixmap.width() as f32;
+        let sy = raster.region_h as f32 / raster.pixmap.height() as f32;
+        pixmap.draw_pixmap(
+            0,
+            0,
+            Pixmap::as_ref(&raster.pixmap),
+            &paint,
+            Transform::from_scale(sx, sy).post_translate(raster.x0 as f32, raster.y0 as f32),
+            None,
+        );
+    } else {
+        let paint = PixmapPaint {
+            opacity: raster.opacity,
+            ..Default::default()
+        };
+        pixmap.draw_pixmap(
+            raster.x0,
+            raster.y0,
+            Pixmap::as_ref(&raster.pixmap),
+            &paint,
+            Transform::identity(),
+            None,
+        );
+    }
+    Ok(())
 }

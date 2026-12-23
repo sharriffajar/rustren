@@ -7,9 +7,13 @@
 //! `jolteon-gpu` instead.
 
 use super::backend::{ResolvedScene3dBackend, Scene3dBackend};
+use super::cache::{Scene3dCacheKey, load_or_get as load_or_get_scene3d};
 use super::gltf_anim::{GltfAnimator, NodeDelta};
-use crate::animation::apply_easing;
-use crate::schema::{NodeEmissiveSpec, NodeTransformSpec, NodeVisibleSpec, parse_hex_linear};
+use crate::animation::{apply_easing, eval_property};
+use crate::schema::{
+    AnimProperty, Layer, LayerKind, NodeEmissiveSpec, NodeTransformSpec, NodeVisibleSpec,
+    parse_hex_linear,
+};
 use jolteon_bvh::SceneBvh;
 use jolteon_cpu::env::BakedEnv;
 use jolteon_cpu::loaders::load_scene_path;
@@ -877,6 +881,286 @@ impl Scene3dBridge {
     pub fn animated(&self) -> bool {
         self.animator.as_ref().is_some_and(|a| a.is_animated())
     }
+
+    /// Project the posed hero AABB through the active camera into a normalized
+    /// screen-space UV bbox `[u0, v0, u1, v1]` clamped to `[0, 1]`.
+    pub fn subject_screen_bbox_at(&mut self, time_sec: f32) -> Option<[f32; 4]> {
+        self.advance_to_time(time_sec);
+        let bounds = self
+            .scene
+            .hero_bounds(self.config.include_collision_hulls, self.config.lod_level);
+        if !bounds.is_valid() {
+            return None;
+        }
+        let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
+        let xs = [bounds.min.x, bounds.max.x];
+        let ys = [bounds.min.y, bounds.max.y];
+        let zs = [bounds.min.z, bounds.max.z];
+        let (mut u_min, mut v_min) = (f32::INFINITY, f32::INFINITY);
+        let (mut u_max, mut v_max) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        let mut projected = 0usize;
+        for &x in &xs {
+            for &y in &ys {
+                for &z in &zs {
+                    if let Some((u, v, _)) =
+                        self.scene.camera.project_point(Vec3::new(x, y, z), aspect)
+                        && u.is_finite()
+                        && v.is_finite()
+                    {
+                        u_min = u_min.min(u);
+                        v_min = v_min.min(v);
+                        u_max = u_max.max(u);
+                        v_max = v_max.max(v);
+                        projected += 1;
+                    }
+                }
+            }
+        }
+        if projected == 0 {
+            return None;
+        }
+        let u0 = u_min.clamp(0.0, 1.0);
+        let v0 = v_min.clamp(0.0, 1.0);
+        let u1 = u_max.clamp(0.0, 1.0);
+        let v1 = v_max.clamp(0.0, 1.0);
+        if u1 <= u0 || v1 <= v0 {
+            return None;
+        }
+        Some([u0, v0, u1, v1])
+    }
+}
+
+/// Load a `scene3d` layer's asset (through the shared bridge cache), apply its
+/// animated camera at `time_sec`, and return the normalized subject UV bbox.
+pub fn layer_subject_screen_uv(
+    layer: &Layer,
+    path: &Path,
+    time_sec: f32,
+    width: u32,
+    height: u32,
+) -> Result<Option<[f32; 4]>, String> {
+    let LayerKind::Scene3d {
+        transparent,
+        engine,
+        spp,
+        taa_frames,
+        csm_cascades,
+        rt_render_scale,
+        tonemap,
+        exposure_ev,
+        env,
+        camera_az,
+        camera_el,
+        camera_fill,
+        camera_fov,
+        camera_dist,
+        camera_target,
+        frame_scene,
+        strict,
+        studio_cyclorama,
+        studio_preset,
+        cyclorama_color,
+        cyclorama_roughness,
+        cyclorama_metallic,
+        key_intensity,
+        rim_intensity,
+        key_color,
+        rim_color,
+        node_transforms,
+        node_visible,
+        node_emissive,
+        ..
+    } = &layer.kind
+    else {
+        return Ok(None);
+    };
+    let engine_kind = match engine.as_str() {
+        "realtime" | "rt" => jolteon_ir::RenderEngineKind::Realtime,
+        "path" | "pt" | "cycles" => jolteon_ir::RenderEngineKind::Path,
+        _ => jolteon_ir::RenderEngineKind::Fast,
+    };
+    let tone =
+        jolteon_ir::ToneMapper::from_str_opt(tonemap).unwrap_or(jolteon_ir::ToneMapper::AgxPunchy);
+    let env_preset = match env.as_str() {
+        "studio_soft" => jolteon_ir::EnvPreset::StudioSoft,
+        "product_dark_rim" => jolteon_ir::EnvPreset::ProductDarkRim,
+        "arch_overcast" => jolteon_ir::EnvPreset::ArchOvercast,
+        "clear_day_sky" => jolteon_ir::EnvPreset::ClearDaySky,
+        "golden_hour_sky" => jolteon_ir::EnvPreset::GoldenHourSky,
+        "sky" => jolteon_ir::EnvPreset::PhysicalSky {
+            sun_elevation_deg: 38.0,
+            sun_azimuth_deg: 40.0,
+            air_density: 1.0,
+            dust_density: 1.0,
+            ozone_density: 1.0,
+            altitude_m: 0.0,
+        },
+        _ => jolteon_ir::EnvPreset::Studio3Point,
+    };
+    let opts = Scene3dOptions {
+        width: width.max(1),
+        height: height.max(1),
+        transparent: *transparent,
+        backend: crate::scene3d::active_backend(),
+        engine: engine_kind,
+        spp: *spp,
+        taa_frames: *taa_frames,
+        csm_cascades: *csm_cascades,
+        rt_render_scale: *rt_render_scale,
+        tonemap: tone,
+        exposure_ev: *exposure_ev,
+        env: jolteon_ir::EnvConfig {
+            preset: env_preset,
+            ..Default::default()
+        },
+        add_studio_lights: true,
+        camera_az: *camera_az,
+        camera_el: *camera_el,
+        camera_fill: *camera_fill,
+        camera_fov: *camera_fov,
+        camera_dist: *camera_dist,
+        camera_target: *camera_target,
+        frame_scene: *frame_scene,
+        strict: *strict,
+        seed: 42,
+        studio_cyclorama: *studio_cyclorama,
+        studio_preset: studio_preset.clone(),
+        cyclorama_color: cyclorama_color.as_deref().and_then(parse_hex_linear),
+        cyclorama_roughness: *cyclorama_roughness,
+        cyclorama_metallic: *cyclorama_metallic,
+        key_intensity: *key_intensity,
+        rim_intensity: *rim_intensity,
+        key_color: key_color.as_deref().and_then(parse_hex_linear),
+        rim_color: rim_color.as_deref().and_then(parse_hex_linear),
+        node_transforms: node_transforms.clone(),
+        node_visible: node_visible.clone(),
+        node_emissive: node_emissive.clone(),
+    };
+    let key = Scene3dCacheKey::new(path, env, &opts);
+    let entry = load_or_get_scene3d(key, path, opts)?;
+    let mut bridge = entry.lock().unwrap_or_else(|e| e.into_inner());
+    let orbit_y = eval_property(
+        &layer.animations,
+        AnimProperty::RotateY,
+        time_sec,
+        layer.rotate_y,
+    );
+    let orbit_x = eval_property(
+        &layer.animations,
+        AnimProperty::RotateX,
+        time_sec,
+        layer.rotate_x,
+    );
+    let eff_az = eval_property(
+        &layer.animations,
+        AnimProperty::CameraAz,
+        time_sec,
+        *camera_az,
+    ) + orbit_y;
+    let eff_el = (eval_property(
+        &layer.animations,
+        AnimProperty::CameraEl,
+        time_sec,
+        *camera_el,
+    ) + orbit_x)
+        .clamp(-85.0, 85.0);
+    let eff_fov = eval_property(
+        &layer.animations,
+        AnimProperty::CameraFov,
+        time_sec,
+        *camera_fov,
+    );
+    let has_dist = camera_dist.is_some()
+        || layer
+            .animations
+            .iter()
+            .any(|a| a.property == AnimProperty::CameraDist);
+    let eff_dist = has_dist.then(|| {
+        eval_property(
+            &layer.animations,
+            AnimProperty::CameraDist,
+            time_sec,
+            camera_dist.unwrap_or(0.0),
+        )
+    });
+    let has_target = camera_target.is_some()
+        || layer.animations.iter().any(|a| {
+            matches!(
+                a.property,
+                AnimProperty::CameraTargetX
+                    | AnimProperty::CameraTargetY
+                    | AnimProperty::CameraTargetZ
+            )
+        });
+    let target_base = camera_target.unwrap_or([0.0; 3]);
+    let eff_target = has_target.then(|| {
+        [
+            eval_property(
+                &layer.animations,
+                AnimProperty::CameraTargetX,
+                time_sec,
+                target_base[0],
+            ),
+            eval_property(
+                &layer.animations,
+                AnimProperty::CameraTargetY,
+                time_sec,
+                target_base[1],
+            ),
+            eval_property(
+                &layer.animations,
+                AnimProperty::CameraTargetZ,
+                time_sec,
+                target_base[2],
+            ),
+        ]
+    });
+    bridge.set_camera(
+        eff_az,
+        eff_el,
+        *camera_fill,
+        eff_fov,
+        eff_dist,
+        eff_target,
+        *frame_scene,
+    );
+    Ok(bridge.subject_screen_bbox_at(time_sec))
+}
+
+/// Map a normalized subject UV bbox into canvas pixels, clamped to the layer
+/// rect intersected with the canvas rect.
+pub fn map_uv_bbox_to_canvas(
+    uv: [f32; 4],
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> Option<[f32; 4]> {
+    if !uv.iter().all(|v| v.is_finite())
+        || w <= 0.0
+        || h <= 0.0
+        || canvas_w <= 0.0
+        || canvas_h <= 0.0
+    {
+        return None;
+    }
+    let lx0 = x.max(0.0);
+    let ly0 = y.max(0.0);
+    let lx1 = (x + w).min(canvas_w);
+    let ly1 = (y + h).min(canvas_h);
+    if lx1 <= lx0 || ly1 <= ly0 {
+        return None;
+    }
+    let bx0 = (x + uv[0].clamp(0.0, 1.0) * w).clamp(lx0, lx1);
+    let by0 = (y + uv[1].clamp(0.0, 1.0) * h).clamp(ly0, ly1);
+    let bx1 = (x + uv[2].clamp(0.0, 1.0) * w).clamp(lx0, lx1);
+    let by1 = (y + uv[3].clamp(0.0, 1.0) * h).clamp(ly0, ly1);
+    if bx1 <= bx0 || by1 <= by0 {
+        return None;
+    }
+    Some([bx0, by0, bx1, by1])
 }
 
 fn transform_pose_from_key(
@@ -1221,6 +1505,15 @@ mod tests {
             "audit reports logical layer dimensions"
         );
         assert_eq!((a.probe_width, a.probe_height), (280, 200));
+        let bbox = a
+            .subject_screen_bbox
+            .expect("strict telemetry must expose subject_screen_bbox");
+        assert!(bbox.iter().all(|v| v.is_finite()), "bbox={bbox:?}");
+        assert!(bbox[0] >= 20.0 - 0.01 && bbox[1] >= 20.0 - 0.01, "{bbox:?}");
+        assert!(
+            bbox[2] <= 300.0 + 0.01 && bbox[3] <= 220.0 + 0.01,
+            "{bbox:?}"
+        );
         assert!(a.nan_count == 0);
         assert!(a.summary.contains("strict="));
         assert!(

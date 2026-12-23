@@ -290,6 +290,8 @@ fn main() -> Result<()> {
             save_snapshots,
             fix,
             max_video_cache_mb,
+            remote,
+            remote_key,
             error_format,
         } => {
             cli::gate::cmd_gate(
@@ -305,6 +307,8 @@ fn main() -> Result<()> {
                 save_snapshots,
                 fix,
                 max_video_cache_mb,
+                remote,
+                remote_key,
             )?;
         }
         Commands::Diff {

@@ -365,6 +365,12 @@ pub(crate) enum Commands {
         /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
         #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
         max_video_cache_mb: Option<u64>,
+        /// Offload gate frame/snapshot probes to a remote `rustren serve` GPU worker (defaults to RUSTREN_REMOTE env var when omitted)
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        remote: Option<String>,
+        /// API key for the remote worker (defaults to RUSTREN_API_KEY env var)
+        #[arg(long)]
+        remote_key: Option<String>,
         /// Emit a machine-readable JSON report
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
@@ -600,6 +606,39 @@ mod tests {
                 assert_eq!(remote.as_deref(), Some("https://demo.trycloudflare.com"));
             }
             _ => panic!("expected snapshot command"),
+        }
+    }
+
+    #[test]
+    fn parses_remote_flags_on_gate() {
+        let bare = Cli::try_parse_from(["rustren", "gate", "scene.json", "--remote"]).unwrap();
+        match bare.command {
+            Commands::Gate {
+                remote, remote_key, ..
+            } => {
+                assert_eq!(remote.as_deref(), Some(""));
+                assert!(remote_key.is_none());
+            }
+            _ => panic!("expected gate command"),
+        }
+
+        let with_url = Cli::try_parse_from([
+            "rustren",
+            "gate",
+            "scene.json",
+            "--remote=https://demo.trycloudflare.com",
+            "--remote-key",
+            "secret123",
+        ])
+        .unwrap();
+        match with_url.command {
+            Commands::Gate {
+                remote, remote_key, ..
+            } => {
+                assert_eq!(remote.as_deref(), Some("https://demo.trycloudflare.com"));
+                assert_eq!(remote_key.as_deref(), Some("secret123"));
+            }
+            _ => panic!("expected gate command"),
         }
     }
 }

@@ -12,7 +12,7 @@ python3 templates/agent-starter/generate_scene.py out/<project>
 python3 out/<project>/generate_scene.py --check --t 0.5,2.5,5.0
 ```
 
-The template copies itself + bundled Allo fonts (`assets/fonts/`) into `out/<project>/` and writes `scene.json`. Do **not** rewrite a massive 600–800 line script from scratch before seeing your first snapshot, and never hand-edit generated JSON.
+The template copies itself + bundled Allo fonts (`assets/fonts/`) into `out/<project>/` and writes `scene.json`. Skip browsing `out/` or unrelated `examples/`—scaffold directly and reach your first `gate` in ≤5 steps. Do **not** rewrite a massive 600–800 line script from scratch before seeing your first snapshot, and never hand-edit generated JSON.
 
 Before writing any `scene3d` `node_transforms` / `node_visible` / `node_emissive`, inspect the GLB directly instead of digging through source files or examples:
 
@@ -31,8 +31,11 @@ rustren gate out/<project>/scene.json --allow-warnings --t 0.2,1.0 \
 ```
 
 - `gate` returns JSON with `stages`, `fixes`, full `warnings`, `scene3d`, `layout_issues`, and sorted `snapshots` paths; fix `ok: false`/errors/non-backdrop layout issues before pictures.
+- `gate --remote[=<url>]` runs schema/unknown-fields/lint/local-asset checks and `layout` diagnostics locally, and offloads frame/snapshot probes to a remote `rustren serve` worker (paths still come back sorted in `snapshots`).
+- `layout --error-format json` exposes `subject_screen_bbox` on `scene3d` layers and `ink_bbox` on `vector2d` layers (`[x0, y0, x1, y1]` canvas pixels) to verify framing/overlap without pixel inspection.
 - `generate_scene.py --check --fix` (or `gate --fix`) opts into safe in-place fixes (for example layer `id` -> `name`) before validating.
 - Inspect the saved snapshots at the explicit dense-text/transition timestamps; use `--t` collision-safe names or a single `.png` path for one frame.
+- For small revisions, prefer targeted `edit_file` edits instead of full-file `write_file` rewrites.
 - Max **3 visual/rework loops**; if the same fix fails twice, stop and report the blocker.
 
 ## 3. Motion draft + full-duration QA
@@ -64,10 +67,18 @@ node scripts/verify-final.mjs out/<project>/out.mp4 --json-out out/<project>/ver
 
 If `rustren doctor --json` shows `gpu_3d` on `tier3_cpu` AND the scene uses heavy `scene3d` (high `spp`, 1080p, or >4s finals — skip for fast 2D scenes where CPU takes <5s):
 
-- **Path A (user-hosted Colab):** send the user `https://colab.research.google.com/github/sharriffajar/rustren/blob/main/colab/rustren_gpu_worker.ipynb`, ask them to run Cell 1 on a **T4 GPU** runtime and paste back the JSON block (`rustren_remote` + `api_key`), then export `RUSTREN_REMOTE` & `RUSTREN_API_KEY` in the shell (never commit or save keys into scene files) and append `--remote` to `rustren snapshot` / `rustren render`.
+- **Path A (user-hosted Colab):** send the user `https://colab.research.google.com/github/sharriffajar/rustren/blob/main/colab/rustren_gpu_worker.ipynb`, ask them to run Cell 1 on a **T4 GPU** runtime and paste back the JSON block (`rustren_remote` + `api_key`), then export `RUSTREN_REMOTE` & `RUSTREN_API_KEY` in the shell (never commit or save keys into scene files) and append `--remote` to `rustren gate` / `rustren snapshot` / `rustren render`.
 - **Path B (`colab` CLI already authenticated on host):** spin up a temporary T4 worker directly, offload via `--remote`, verify locally with `verify-final.mjs`, and **stop the VM (`colab stop`) immediately after**.
 
-## 5. Record phase timestamps automatically (same harness)
+## 5. Task classes + budgets
+
+- **Brief** (small edit/docs/quick check): validate + layout only; no render. Target ≤10 min, escalate at 20 min.
+- **Detailed** (new video/motion/multi-layer): validate + layout + 2–3 snapshots + `--draft` + full-duration contact sheet + final verify. First working draft ≤20 min, escalate at 60 min.
+- Tool-loop gate: `node scripts/agent-loop-bench.mjs` (defaults 2000 ms brief / 5000 ms detailed; tight local 1000/3000 ms). These measure CLI subprocess time only — never cite them as agent wall-clock.
+
+## 6. Optional benchmark harness only (not for regular user video requests)
+
+Do not run these during normal video authoring; they are only for measuring or benchmarking the agent loop itself.
 
 ```bash
 node scripts/agent-loop-bench.mjs --phase-log out/<project>/phases.jsonl --phase-start
@@ -80,12 +91,6 @@ node scripts/agent-loop-bench.mjs --phase-log out/<project>/phases.jsonl --phase
 ```
 
 `--phase-end` prints JSON with per-phase elapsed/delta/percent and any missing phases; do not reconstruct timings from file mtimes.
-
-## 6. Task classes + budgets
-
-- **Brief** (small edit/docs/quick check): validate + layout only; no render. Target ≤10 min, escalate at 20 min.
-- **Detailed** (new video/motion/multi-layer): validate + layout + 2–3 snapshots + `--draft` + full-duration contact sheet + final verify. First working draft ≤20 min, escalate at 60 min.
-- Tool-loop gate: `node scripts/agent-loop-bench.mjs` (defaults 2000 ms brief / 5000 ms detailed; tight local 1000/3000 ms). These measure CLI subprocess time only — never cite them as agent wall-clock.
 
 ## 7. Non-negotiables & Top Gotchas (no source-code spelunking needed)
 

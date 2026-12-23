@@ -1149,6 +1149,90 @@ fn vector2d_text_colors_survive_draft_preview() {
 }
 
 #[test]
+fn layout_reports_scene3d_subject_screen_bbox_in_canvas_pixels() {
+    let glb = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/mesh_cube.glb")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let scene_json = serde_json::json!({
+        "schema_version": "1.2",
+        "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0, "background": "#112233" },
+        "layers": [{
+            "type": "scene3d", "name": "hero", "x": 40.0, "y": 30.0,
+            "width": 240.0, "height": 180.0, "src": glb,
+            "engine": "fast", "spp": 1, "strict": false, "transparent": true
+        }]
+    });
+    let scene: Scene = serde_json::from_value(scene_json).unwrap();
+    let cache = std::env::temp_dir().join(format!(
+        "rustren_layout_scene3d_bbox_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let assets = AssetStore::load_for_layout_with_base(&scene, &cache, None).unwrap();
+    let layout = inspect_layout_at_time(&scene, &assets, 0.0).unwrap();
+    let bbox = layout[0]
+        .subject_screen_bbox
+        .expect("scene3d layer must expose subject_screen_bbox");
+    assert!(bbox.iter().all(|v| v.is_finite()), "bbox={bbox:?}");
+    assert!(bbox[0] >= 40.0 - 0.01 && bbox[1] >= 30.0 - 0.01, "{bbox:?}");
+    assert!(
+        bbox[2] <= 280.0 + 0.01 && bbox[3] <= 210.0 + 0.01,
+        "{bbox:?}"
+    );
+    assert!(
+        bbox[2] > bbox[0] + 1.0 && bbox[3] > bbox[1] + 1.0,
+        "{bbox:?}"
+    );
+    let cx = (bbox[0] + bbox[2]) * 0.5;
+    let cy = (bbox[1] + bbox[3]) * 0.5;
+    assert!((cx - 160.0).abs() < 20.0, "centered subject x={cx}");
+    assert!((cy - 120.0).abs() < 20.0, "centered subject y={cy}");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn layout_reports_vector2d_ink_bbox_in_canvas_pixels() {
+    let _cache_guard = crate::vector2d::cache::VECTOR2D_CACHE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let scene_json = serde_json::json!({
+        "schema_version": "1.2",
+        "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0, "background": "#000000" },
+        "layers": [{
+            "type": "vector2d", "name": "art", "x": 100.0, "y": 50.0,
+            "width": 200.0, "height": 100.0, "transparent": true,
+            "script": "artboard(w=200,h=100,bg=\"none\"); rect(80,40,at=(30,20)) | fill(\"#FF0000\") | no_stroke();"
+        }]
+    });
+    let scene: Scene = serde_json::from_value(scene_json).unwrap();
+    let cache = std::env::temp_dir().join(format!(
+        "rustren_layout_vector2d_bbox_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let assets = AssetStore::load_for_layout_with_base(&scene, &cache, None).unwrap();
+    let layout = inspect_layout_at_time(&scene, &assets, 0.0).unwrap();
+    let bbox = layout[0]
+        .ink_bbox
+        .expect("vector2d layer must expose ink_bbox");
+    assert!(bbox.iter().all(|v| v.is_finite()), "bbox={bbox:?}");
+    assert!((bbox[0] - 130.0).abs() <= 2.0, "x0={bbox:?}");
+    assert!((bbox[1] - 70.0).abs() <= 2.0, "y0={bbox:?}");
+    assert!((bbox[2] - 210.0).abs() <= 2.0, "x1={bbox:?}");
+    assert!((bbox[3] - 110.0).abs() <= 2.0, "y1={bbox:?}");
+    crate::vector2d::cache::clear_cache();
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+#[test]
 fn outlined_text_respects_layer_opacity() {
     // Stack the two text rows vertically so wide host fallback fonts on CI
     // runners (e.g. DejaVu Sans on Ubuntu) can never overlap horizontally and
