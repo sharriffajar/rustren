@@ -452,15 +452,18 @@ bar_fill = rect(bar_w, 18, r=9, at=(68, 368)) | fill(linear((68, 368), (392, 368
     clipen_hud_anims = [
         {"property": "vars.dot_x", "from": 68.0, "to": 392.0, "start_sec": a4_start, "end_sec": a4_end, "easing": "linear"}
     ]
-    for k in range(N_SEG):
-        t0 = round(a4_start + (k / N_SEG) * a4_dur, 4)
-        t1 = round(a4_start + ((k + 1) / N_SEG) * a4_dur, 4)
-        d0, d1 = (k / N_SEG) * 720.0, ((k + 1) / N_SEG) * 720.0
-        p0, p1 = pressure_curve_norm(d0), pressure_curve_norm(d1)
-        y0, y1 = 264.0 - p0 * 168.0, 264.0 - p1 * 168.0
-        w0, w1 = max(18.0, p0 * 324.0), max(18.0, p1 * 324.0)
-        clipen_hud_anims.append({"property": "vars.dot_y", "from": round(y0, 2), "to": round(y1, 2), "start_sec": t0, "end_sec": t1, "easing": "linear"})
-        clipen_hud_anims.append({"property": "vars.bar_w", "from": round(w0, 2), "to": round(w1, 2), "start_sec": t0, "end_sec": t1, "easing": "linear"})
+    dot_y_kfs = []
+    bar_w_kfs = []
+    for k in range(N_SEG + 1):
+        t = round(a4_start + (k / N_SEG) * a4_dur, 4)
+        deg = (k / N_SEG) * 720.0
+        p = pressure_curve_norm(deg)
+        y = 264.0 - p * 168.0
+        w = max(18.0, p * 324.0)
+        dot_y_kfs.append({"time": t, "value": round(y, 2)})
+        bar_w_kfs.append({"time": t, "value": round(w, 2)})
+    clipen_hud_anims.append({"property": "vars.dot_y", "keyframes": dot_y_kfs})
+    clipen_hud_anims.append({"property": "vars.bar_w", "keyframes": bar_w_kfs})
 
     hud_x, hud_y = 38, 126
     layers.append({

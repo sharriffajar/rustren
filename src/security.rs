@@ -316,7 +316,7 @@ fn validate_layers_assets(
 ) -> Result<()> {
     const MAX_DEPTH: usize = 16;
     const MAX_LAYERS: usize = 512;
-    const MAX_ANIMATIONS_PER_LAYER: usize = 64;
+    const MAX_ANIMATIONS_PER_LAYER: usize = 256;
     const MAX_KEYFRAMES_PER_ANIM: usize = 256;
     const MAX_INLINE_SVG_BYTES: usize = 2 * 1024 * 1024;
 
@@ -556,5 +556,19 @@ mod tests {
             ..ServiceLimits::default()
         };
         assert!(validate_scene_for_service(&long_scene, &unlimited).is_ok());
+    }
+
+    #[test]
+    fn test_showreel_example_passes_remote_bundle_worker_limits() {
+        let json = std::fs::read_to_string("examples/showreel.json")
+            .expect("examples/showreel.json should exist");
+        let scene: Scene = serde_json::from_str(&json).expect("showreel.json should parse");
+        let limits = ServiceLimits {
+            allow_local_paths: true,
+            max_duration_secs: 0.0,
+            ..ServiceLimits::default()
+        };
+        validate_scene_for_service(&scene, &limits)
+            .expect("examples/showreel.json should pass remote bundle worker validation");
     }
 }
