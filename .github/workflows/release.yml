@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v0.8.3)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -22,15 +28,14 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             asset: rustren-linux-aarch64.tar.gz
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            asset: rustren-macos-aarch64.tar.gz
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset: rustren-windows-x86_64.zip
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -70,6 +75,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -100,8 +107,12 @@ jobs:
     name: Publish Release
     needs: [build, build-android]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Download all built assets
         uses: actions/download-artifact@v4
@@ -109,10 +120,10 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Verify all 5 platform assets
+      - name: Verify core platform assets (Linux, Windows, Android)
         run: |
           missing=0
-          for f in rustren-linux-x86_64.tar.gz rustren-linux-aarch64.tar.gz rustren-windows-x86_64.zip rustren-macos-aarch64.tar.gz rustren-android-aarch64.tar.gz; do
+          for f in rustren-linux-x86_64.tar.gz rustren-linux-aarch64.tar.gz rustren-windows-x86_64.zip rustren-android-aarch64.tar.gz; do
             if [ ! -f "release-assets/$f" ]; then
               echo "::error::Missing required release asset: $f"
               missing=1
@@ -128,13 +139,23 @@ jobs:
           tar -czf release-assets/rustren-runtime.tar.gz -C runtime-stage .
 
       - name: Generate SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release download "$RELEASE_TAG" -p SHA256SUMS.txt -O existing_sums.txt 2>/dev/null; then
+            grep 'rustren-macos-aarch64\.tar\.gz$' existing_sums.txt > macos_sum.txt || true
+          fi
           (cd release-assets && sha256sum rustren-*.tar.gz rustren-*.zip > SHA256SUMS.txt)
+          if [ -s macos_sum.txt ]; then
+            cat macos_sum.txt >> release-assets/SHA256SUMS.txt
+            LC_ALL=C sort -u -k2,2 release-assets/SHA256SUMS.txt -o release-assets/SHA256SUMS.txt
+          fi
           cat release-assets/SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: release-assets/*
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}

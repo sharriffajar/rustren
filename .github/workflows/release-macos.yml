@@ -1,0 +1,75 @@
+name: Release macOS
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach macOS binary to (e.g. v0.8.3)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-macos-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-macos:
+    name: Build & Attach (aarch64-apple-darwin)
+    runs-on: macos-14
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      ASSET_NAME: rustren-macos-aarch64.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Build release binary
+        run: cargo build --release --features gpu --target aarch64-apple-darwin
+
+      - name: Package macOS binary
+        run: |
+          tar -czf "$ASSET_NAME" -C target/aarch64-apple-darwin/release rustren
+
+      - name: Wait for GitHub Release to be published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 90); do
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              echo "Release $RELEASE_TAG is live."
+              exit 0
+            fi
+            echo "Waiting for Release $RELEASE_TAG to be published by core workflow ($i/90)..."
+            sleep 15
+          done
+          echo "::error::Timed out waiting for GitHub Release $RELEASE_TAG"
+          exit 1
+
+      - name: Upload macOS asset and merge SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MAC_SHA=$(shasum -a 256 "$ASSET_NAME" | awk '{print $1 "  " $2}')
+          echo "Built checksum: $MAC_SHA"
+          if gh release download "$RELEASE_TAG" -p SHA256SUMS.txt -O SHA256SUMS.txt --clobber 2>/dev/null; then
+            grep -v " ${ASSET_NAME}\$" SHA256SUMS.txt > SHA256SUMS.tmp || true
+            mv SHA256SUMS.tmp SHA256SUMS.txt
+          else
+            : > SHA256SUMS.txt
+          fi
+          printf '%s\n' "$MAC_SHA" >> SHA256SUMS.txt
+          LC_ALL=C sort -u -k2,2 SHA256SUMS.txt -o SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" "$ASSET_NAME" SHA256SUMS.txt --clobber
