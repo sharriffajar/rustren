@@ -100,7 +100,7 @@
 - `x`, `y` (default `0.0`), `content` (optional if `spans` or `dynamic` is provided)
 - `dynamic` (optional): declarative dynamic text:
   - `{"mode": "typewriter", "text": "...", "start_sec": 0.0, "end_sec": 1.0, "cursor": "|"}`
-  - `{"mode": "counter", "from": 0, "to": 100, "decimals": 0, "prefix": "", "suffix": "%", "easing": "ease_out"}`
+  - `{"mode": "counter", "from": 0, "to": 100, "decimals": 0, "prefix": "", "suffix": "%", "start_sec": 0.0, "end_sec": 1.0, "easing": "ease_out"}` (`start_sec`/`end_sec` optional, default to layer window)
   - `{"mode": "timecode", "format": "mm:ss", "offset_sec": 0.0}` (`"mm:ss"`, `"mm:ss.cc"`, `"hh:mm:ss"`)
 - `spans` (optional): array of `{ "text": "...", "color": "#...", "font_weight": "bold", "font_family": "...", "font_size": 48.0 }` for multi-style rich text
 - `font_size` (default `48.0`), `line_height` (optional, default `1.25 × font_size`), `letter_spacing` (default `0.0`, px), `font_family` (optional), `font_weight`: `"normal"` | `"bold"`

@@ -166,6 +166,9 @@ def _forward_result(proc):
 
 def run_check(target, scene_path, *, times=None, fix=False):
     preview_dir = target / "preview"
+    if times is not None and preview_dir.is_dir():
+        for stale in preview_dir.glob("frame_*.png"):
+            stale.unlink(missing_ok=True)
     cmd = [
         _rustren_binary(),
         "gate",
@@ -252,8 +255,9 @@ def run_draft(target, scene_path):
             qa = json.loads(qa_proc.stdout)
             blacks = len(qa.get("black_segments", []))
             freezes = len(qa.get("freeze_segments", []))
+            codes = [i.get("code", "?") for i in qa.get("issues", [])]
             print(
-                f"draft qa: verdict={qa.get('verdict')} black_segments={blacks} freeze_segments={freezes}",
+                f"draft qa: verdict={qa.get('verdict')} black_segments={blacks} freeze_segments={freezes} issues={codes}",
                 file=sys.stderr,
             )
         except json.JSONDecodeError:
