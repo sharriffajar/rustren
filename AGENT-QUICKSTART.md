@@ -43,9 +43,11 @@ ffmpeg -y -i out/<project>/preview/preview_draft.mp4 \
   -vf "fps=4,scale=240:-1,tile=4x4" -frames:v 1 out/<project>/preview/contact_sheet.png
 ```
 
-Inspect the contact sheet spanning **0s to the end** (every loop cycle) plus full-res snapshots at dense-text/3D timestamps. First motion draft should exist early (target ≤40% of task budget) — do not spend minutes auditing static frames first.
+Inspect the contact sheet spanning **0s to the end** (every loop cycle) plus 2–3 full-res snapshots directly in the main session. First motion draft should exist early (target ≤40% of task budget) — cap visual polish at **1–2 passes** and fix every visible defect before reporting done.
 
-**Independent Visual Critic (mandatory when subagents are available):** delegate inspection of full-res snapshots + `contact_sheet.png` to a **fresh read-only visual QA subagent** returning text-only defects (avoids loading bulk PNGs into your main context AND eliminates self-review confirmation bias). **Fix every visible defect before reporting done** — never log a visible defect (e.g., a dead black cut tile, 3D-to-card touch, low-contrast axis ticks) as a footnote instead of fixing it.
+**Token & Subagent Hygiene (mandatory):**
+- **Do NOT spawn child visual-QA subagents** for normal single-video tasks (never inherit heavy/xhigh models into QA loops — reading 2–3 snapshots directly costs a fraction of a fresh subagent). Only delegate bulk ≥6-image audits when context is already >150k tokens, using a lightweight `flash` model at most once.
+- Check `AGENT-QUICKSTART.md` / `SCHEMA.md` / `rustren inspect-glb` / `rustren capabilities` before grepping `src/*.rs` (only open `.rs` if blocked by an undocumented edge case).
 
 ## 4. Final + one-command verification
 
@@ -97,5 +99,6 @@ node scripts/agent-loop-bench.mjs --phase-log out/<project>/phases.jsonl --phase
   dot = circle(10, at=(120 + w_px, 628)) | fill("#FFFFFF") | no_stroke() | opacity(vis)
   ring = circle(90, at=(820, 460)) | no_fill() | stroke("#38BDF8", width=3)
   ```
-- **`scene3d` in 9:16 portrait**: run `rustren inspect-glb <model.glb> --json` for exact node names & bounds; pair `studio_cyclorama: true` with `transparent: false` (`CYCLORAMA_TRANSPARENT_CONFLICT`); use `frame_scene: true` + `camera_fill: 0.65..0.72` and verify **≥40px visual clearance** between 3D silhouette and CTA/header cards across the full orbit (`layout` excludes `scene3d` from bbox overlap checks!). For clean 3D shadows & smooth cyclorama floors in full-res snapshots/finals, set `spp: 4, taa_frames: 2..4` (`--draft` automatically downgrades them to `1` so draft speed is unaffected).
+- **`scene3d` camera math & 9:16 portrait**: run `rustren inspect-glb <model.glb> --json` for exact node names & bounds. Camera orbits Z-up around `camera_target` (default `hero_bounds.center()`): `pos = target + d * [sin(az)*cos(el), -cos(az)*cos(el), sin(el)]` (`az=0°` views from `-Y`→`+Y`; setting `camera_dist`, `camera_target`, or `frame_scene: true` overrides any GLB camera; auto distance is `radius / (sin(min(half_fov_x, half_fov_y)) * camera_fill)`). Pair `studio_cyclorama: true` with `transparent: false` (`CYCLORAMA_TRANSPARENT_CONFLICT`); in 9:16 portrait use `camera_fill: 0.65..0.72` (or explicit `camera_dist` + Z-offset `camera_target`) with **≥40px visual clearance** from CTA/header cards across the full orbit. For clean shadows & cyclorama floors in full-res snapshots/finals, set `spp: 4, taa_frames: 2..4` (`--draft` downgrades them to `1`).
+- **`dynamic` text modes**: `{"mode": "typewriter", "text", "start_sec", "end_sec", "cursor"}`, `{"mode": "counter", "from", "to", "decimals", "prefix", "suffix", "start_sec", "end_sec", "easing"}` (default `linear`), or `{"mode": "timecode", "format", "offset_sec"}`.
 - **Draft-first & honesty**: draft settings only during iteration (`--draft` / `snapshot`); no full-quality render until final is requested; no claim of done without actual exit codes/results; no push/version bump without explicit approval.

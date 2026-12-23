@@ -617,6 +617,13 @@ fn format_ureq_error(err: ureq::Error, action: &str) -> anyhow::Error {
     }
 }
 
+fn is_transient_ureq_error(err: &ureq::Error) -> bool {
+    match err {
+        ureq::Error::Transport(_) => true,
+        ureq::Error::Status(code, _) => matches!(code, 502..=504),
+    }
+}
+
 /// Probe `GET /health` on a remote `rustren serve` worker.
 pub fn remote_health(target: &RemoteTarget) -> Result<RemoteHealth> {
     let agent = ureq::AgentBuilder::new()
@@ -624,12 +631,25 @@ pub fn remote_health(target: &RemoteTarget) -> Result<RemoteHealth> {
         .timeout(Duration::from_secs(10))
         .build();
     let url = format!("{}/health", target.base_url);
-    let resp = attach_auth(agent.get(&url), target)
-        .call()
-        .map_err(|e| format_ureq_error(e, "Remote health probe"))?;
-    let health: RemoteHealth = serde_json::from_reader(resp.into_reader())
-        .context("Invalid JSON returned by remote /health")?;
-    Ok(health)
+    let mut last_err = None;
+    for attempt in 0..2 {
+        match attach_auth(agent.get(&url), target).call() {
+            Ok(resp) => {
+                let health: RemoteHealth = serde_json::from_reader(resp.into_reader())
+                    .context("Invalid JSON returned by remote /health")?;
+                return Ok(health);
+            }
+            Err(e) if attempt == 0 && is_transient_ureq_error(&e) => {
+                last_err = Some(e);
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(e) => return Err(format_ureq_error(e, "Remote health probe")),
+        }
+    }
+    Err(format_ureq_error(
+        last_err.expect("transient health error"),
+        "Remote health probe",
+    ))
 }
 
 #[derive(Deserialize)]
@@ -704,15 +724,25 @@ pub fn remote_render(
     let poll_start = Instant::now();
     let mut last_status = String::new();
     let mut last_log = Instant::now();
+    let mut transient_poll_errors = 0u32;
     let render_secs;
 
     loop {
         if poll_start.elapsed().as_secs() > poll_timeout_secs {
             bail!("Timed out waiting for remote job {job_id} after {poll_timeout_secs}s");
         }
-        let resp = attach_auth(poll_agent.get(&status_url), target)
-            .call()
-            .map_err(|e| format_ureq_error(e, "Remote job status poll"))?;
+        let resp = match attach_auth(poll_agent.get(&status_url), target).call() {
+            Ok(r) => {
+                transient_poll_errors = 0;
+                r
+            }
+            Err(e) if is_transient_ureq_error(&e) && transient_poll_errors < 3 => {
+                transient_poll_errors += 1;
+                std::thread::sleep(Duration::from_millis(800));
+                continue;
+            }
+            Err(e) => return Err(format_ureq_error(e, "Remote job status poll")),
+        };
         let st: JobStatusResp = serde_json::from_reader(resp.into_reader())
             .context("Invalid JSON returned by GET /jobs/:id")?;
 
@@ -752,22 +782,43 @@ pub fn remote_render(
         .timeout(Duration::from_secs(300))
         .build();
     let video_url = format!("{}/jobs/{}/video", target.base_url, job_id);
-    let resp = attach_auth(dl_agent.get(&video_url), target)
-        .call()
-        .map_err(|e| format_ureq_error(e, "Remote video download"))?;
-
     if let Some(parent) = output_path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)?;
     }
     let tmp_path = output_path.with_extension(format!("part.{}", std::process::id()));
-    let mut out = fs::File::create(&tmp_path)
-        .with_context(|| format!("Failed to create {}", tmp_path.display()))?;
-    let bytes_written = std::io::copy(&mut resp.into_reader(), &mut out)
-        .with_context(|| format!("Failed to download remote MP4 to {}", output_path.display()))?;
-    out.flush()?;
-    drop(out);
+    let mut bytes_written = 0u64;
+    for attempt in 0..2 {
+        let resp = match attach_auth(dl_agent.get(&video_url), target).call() {
+            Ok(r) => r,
+            Err(e) if attempt == 0 && is_transient_ureq_error(&e) => {
+                std::thread::sleep(Duration::from_millis(600));
+                continue;
+            }
+            Err(e) => return Err(format_ureq_error(e, "Remote video download")),
+        };
+        let mut out = fs::File::create(&tmp_path)
+            .with_context(|| format!("Failed to create {}", tmp_path.display()))?;
+        match std::io::copy(&mut resp.into_reader(), &mut out) {
+            Ok(n) => {
+                out.flush()?;
+                bytes_written = n;
+                break;
+            }
+            Err(e) if attempt == 0 => {
+                let _ = fs::remove_file(&tmp_path);
+                let _ = e;
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(e).with_context(|| {
+                    format!("Failed to download remote MP4 to {}", output_path.display())
+                });
+            }
+        }
+    }
     fs::rename(&tmp_path, output_path).with_context(|| {
         format!(
             "Failed to finalize downloaded MP4 at {}",
@@ -815,17 +866,35 @@ pub fn remote_snapshot(
         .timeout_connect(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))
         .build();
-    let resp = attach_auth(agent.post(&url), target)
-        .set("Content-Type", "application/zip")
-        .send_bytes(bundle_zip)
-        .map_err(|e| format_ureq_error(e, "Remote snapshot"))?;
-
-    let content_type = resp.content_type().to_ascii_lowercase();
+    let mut content_type = String::new();
     let mut bytes = Vec::new();
-    resp.into_reader()
-        .take((MAX_BUNDLE_ZIP_BYTES as u64).saturating_add(1))
-        .read_to_end(&mut bytes)
-        .context("Failed to read remote snapshot response")?;
+    for attempt in 0..2 {
+        let resp = match attach_auth(agent.post(&url), target)
+            .set("Content-Type", "application/zip")
+            .send_bytes(bundle_zip)
+        {
+            Ok(r) => r,
+            Err(e) if attempt == 0 && is_transient_ureq_error(&e) => {
+                std::thread::sleep(Duration::from_millis(600));
+                continue;
+            }
+            Err(e) => return Err(format_ureq_error(e, "Remote snapshot")),
+        };
+        content_type = resp.content_type().to_ascii_lowercase();
+        bytes.clear();
+        match resp
+            .into_reader()
+            .take((MAX_BUNDLE_ZIP_BYTES as u64).saturating_add(1))
+            .read_to_end(&mut bytes)
+        {
+            Ok(_) => break,
+            Err(e) if attempt == 0 => {
+                let _ = e;
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            Err(e) => return Err(e).context("Failed to read remote snapshot response"),
+        }
+    }
     if bytes.len() > MAX_BUNDLE_ZIP_BYTES {
         bail!("Remote snapshot response exceeded size limit");
     }
