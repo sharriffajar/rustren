@@ -3,6 +3,22 @@
 All notable changes to `rustren` are documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.8.3] - 2026-12-23
+
+### Added
+- **Tier 2 Vulkan 1.1+ Compute Software-BVH (`jolteon-gpu`)**: added a 2-level SAH software-BVH with in-place TLAS refit and zero-extension `SPIR-V 1.3` (`OpCapability Shader`-only) compute kernels (`kernel_realtime_swbvh.spv`, `kernel_pathtrace_swbvh.spv`). Desktop GPU builds now auto-probe **Tier 1 HW Ray Tracing → Tier 2 Vulkan Compute SW-BVH → Tier 3 Pure CPU**, unlocking GPU 3D acceleration on integrated and pre-RTX GPUs (Intel UHD/Iris, AMD Vega, NVIDIA GTX 10xx/16xx, Kaggle P100) without sacrificing CPU-only portability. Set `JOLTEON_VULKAN_FORCE_TIER2=1` to force Tier 2 diagnostics.
+- **GPU & HW Encoder Diagnostics in `rustren doctor`**: `rustren doctor --json` now reports structured `gpu_3d` (detected tier, adapter name, Vulkan/Metal availability) and `video_encoder` (active hardware encoder vs `libx264` fallback) checks.
+
+### Performance
+- **Persistent Resident GPU 3D Scene & Scratch Cache**: `jolteon-gpu` and `Scene3dBridge` now keep uploaded meshes, materials, IBL environment maps, BLAS/TLAS buffers, and `GpuFastScratch` resident across animated video frames (`gpu_sync=hit` on camera-only moves, `gpu_sync=tlas` fast refit on node animation), eliminating per-frame CPU→GPU re-upload overhead.
+- **Native `tiny-skia` SIMD `vector2d` Rasterizer**: replaced the `clipen-render` scanline loop with a `tiny-skia` SIMD rasterizer and zero-copy `Pixmap` cache, keeping full parity across blend modes, clip masks, freeform gradients, and strokes.
+- **2.5D FX CPU Hot-Loop Optimizations**: optimized `fx/warp` (row-hoisted affine + SWAR bilinear), `fx/surface` (hoisted vignette/grain inner loop), and `living_raster` relighting/sampling while preserving >52–119 dB PSNR parity.
+- **Smaller Binary & Leaner Dependency Graph**: trimmed unused `image` codecs (`rav1e`/`exr`/`tiff`/`qoi`) and `tokio` features, deduplicated `resvg` font/shaping stack (`default-features = false, features = ["raster-images"]`), and gated standalone `clipen-export` exporters behind an optional feature—cutting the default CPU release ELF by **-21.5%** (`27.93 MB → 21.92 MB`, `-73` crates in the dependency tree).
+
+### Fixed
+- **Hardware Video Encoder Reliability (`src/encoder.rs`)**: active `h264_nvenc`/`h264_amf`/`h264_qsv`/`h264_vaapi` probes now validate the exact production codec flags; `resolve_video_encoder_for_stream` safely falls back to `libx264` on odd or `<64px` dimensions; `h264_vaapi` folds `format=nv12,hwupload` cleanly into `-filter_complex` when audio filters are active.
+- **CI Host-Font Safety**: stacked `outlined_text_respects_layer_opacity` test rows vertically so wide host fallback fonts on CI runners cannot overlap horizontally.
+
 ## [0.8.2] - 2026-12-21
 
 ### Added
