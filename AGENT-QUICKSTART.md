@@ -58,6 +58,13 @@ node scripts/verify-final.mjs out/<project>/out.mp4 --json-out out/<project>/ver
 
 **Skip final re-snapshots** if the full-duration draft contact sheet was already inspected clean. `verify-final.mjs` runs `rustren qa --json` + `ffprobe` in one command and exits non-zero on failure. Report last and keep it short (≤1 page / ≤10 bullets, exact commands + results).
 
+### Optional: Offloading heavy 3D renders to a Colab GPU (`--remote`)
+
+If `rustren doctor --json` shows `gpu_3d` on `tier3_cpu` AND the scene uses heavy `scene3d` (high `spp`, 1080p, or >4s finals — skip for fast 2D scenes where CPU takes <5s):
+
+- **Path A (user-hosted Colab):** send the user `https://colab.research.google.com/github/sharriffajar/rustren/blob/main/colab/rustren_gpu_worker.ipynb`, ask them to run Cell 1 on a **T4 GPU** runtime and paste back the JSON block (`rustren_remote` + `api_key`), then export `RUSTREN_REMOTE` & `RUSTREN_API_KEY` in the shell (never commit or save keys into scene files) and append `--remote` to `rustren snapshot` / `rustren render`.
+- **Path B (`colab` CLI already authenticated on host):** spin up a temporary T4 worker directly, offload via `--remote`, verify locally with `verify-final.mjs`, and **stop the VM (`colab stop`) immediately after**.
+
 ## 5. Record phase timestamps automatically (same harness)
 
 ```bash

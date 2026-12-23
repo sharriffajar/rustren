@@ -99,6 +99,8 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
     }
 
     // 3D GPU acceleration tier diagnostic (CPU-first baseline: fallback is always ok)
+    #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
+    let mut local_gpu_ready = false;
     #[cfg(feature = "gpu")]
     {
         let requested = crate::scene3d::active_backend();
@@ -112,6 +114,7 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
         } else {
             match crate::scene3d::gpu::probe_gpu() {
                 Ok(()) => {
+                    local_gpu_ready = true;
                     let dev = crate::scene3d::gpu::device_name()
                         .unwrap_or_else(|| "unknown adapter".into());
                     let detail = match crate::scene3d::gpu::gpu_tier() {
@@ -154,6 +157,51 @@ pub(crate) fn cmd_doctor(json: bool) -> Result<()> {
             detail:
                 "tier3_cpu (pure-CPU build, jolteon-cpu; build with `--features gpu` for hardware 3D)"
                     .into(),
+            fix: None,
+        });
+    }
+
+    // Remote GPU offload worker probe (optional Colab / remote `rustren serve`)
+    if let Ok(raw_remote) = std::env::var("RUSTREN_REMOTE")
+        && !raw_remote.trim().is_empty()
+    {
+        match crate::remote::resolve_remote_target(Some(&raw_remote), None)
+            .and_then(|t| crate::remote::remote_health(&t).map(|h| (t, h)))
+        {
+            Ok((target, health)) => {
+                let status = if health.status == "ok" { "ok" } else { "warn" };
+                checks.push(DoctorCheck {
+                    name: "remote_gpu",
+                    status,
+                    detail: format!(
+                        "{} ({}; gpu_3d={}, video_encoder={}, workers={}, active_jobs={})",
+                        target.base_url,
+                        health.status,
+                        health.gpu_3d.as_deref().unwrap_or("unknown"),
+                        health.video_encoder.as_deref().unwrap_or("unknown"),
+                        health.workers.unwrap_or(1),
+                        health.active_jobs.unwrap_or(0),
+                    ),
+                    fix: None,
+                });
+            }
+            Err(err) => {
+                checks.push(DoctorCheck {
+                    name: "remote_gpu",
+                    status: "warn",
+                    detail: format!("{} unreachable: {err}", raw_remote.trim()),
+                    fix: Some(
+                        "Ensure the remote `rustren serve` worker (e.g. colab/rustren_gpu_worker.ipynb) is running and RUSTREN_REMOTE/RUSTREN_API_KEY match"
+                            .into(),
+                    ),
+                });
+            }
+        }
+    } else if !local_gpu_ready {
+        checks.push(DoctorCheck {
+            name: "remote_gpu",
+            status: "ok",
+            detail: "not configured (local CPU mode; for heavy 3D/1080p renders, agents can offload via `--remote` + colab/rustren_gpu_worker.ipynb)".into(),
             fix: None,
         });
     }

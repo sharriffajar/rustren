@@ -74,6 +74,12 @@ pub(crate) enum Commands {
         /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
         #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
         max_video_cache_mb: Option<u64>,
+        /// Offload render to a remote `rustren serve` GPU worker (defaults to RUSTREN_REMOTE env var when omitted)
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        remote: Option<String>,
+        /// API key for the remote worker (defaults to RUSTREN_API_KEY env var)
+        #[arg(long)]
+        remote_key: Option<String>,
         /// Emit a machine-readable JSON summary (progress moves to stderr)
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
@@ -169,6 +175,12 @@ pub(crate) enum Commands {
         /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
         #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
         max_video_cache_mb: Option<u64>,
+        /// Offload snapshot rendering to a remote `rustren serve` GPU worker (defaults to RUSTREN_REMOTE env var when omitted)
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        remote: Option<String>,
+        /// API key for the remote worker (defaults to RUSTREN_API_KEY env var)
+        #[arg(long)]
+        remote_key: Option<String>,
         /// Emit a machine-readable JSON summary (progress moves to stderr)
         #[arg(long, value_enum, default_value_t = ErrorFormat::Text)]
         error_format: ErrorFormat,
@@ -493,8 +505,8 @@ mod tests {
             _ => panic!("expected gate command"),
         }
 
-        let negative_space = Cli::try_parse_from(["rustren", "gate", "scene.json", "--t", "-1"])
-            .unwrap();
+        let negative_space =
+            Cli::try_parse_from(["rustren", "gate", "scene.json", "--t", "-1"]).unwrap();
         match negative_space.command {
             Commands::Gate { t, .. } => assert_eq!(t, Some(vec![-1.0])),
             _ => panic!("expected gate command"),
@@ -528,6 +540,66 @@ mod tests {
                 assert!(json);
             }
             _ => panic!("expected inspect-glb command"),
+        }
+    }
+
+    #[test]
+    fn parses_remote_flags_on_render_and_snapshot() {
+        let bare = Cli::try_parse_from([
+            "rustren",
+            "render",
+            "scene.json",
+            "--remote",
+            "-o",
+            "out.mp4",
+        ])
+        .unwrap();
+        match bare.command {
+            Commands::Render {
+                remote, remote_key, ..
+            } => {
+                assert_eq!(remote.as_deref(), Some(""));
+                assert!(remote_key.is_none());
+            }
+            _ => panic!("expected render command"),
+        }
+
+        let with_url = Cli::try_parse_from([
+            "rustren",
+            "render",
+            "scene.json",
+            "-o",
+            "out.mp4",
+            "--remote",
+            "https://demo.trycloudflare.com",
+            "--remote-key",
+            "secret123",
+        ])
+        .unwrap();
+        match with_url.command {
+            Commands::Render {
+                remote, remote_key, ..
+            } => {
+                assert_eq!(remote.as_deref(), Some("https://demo.trycloudflare.com"));
+                assert_eq!(remote_key.as_deref(), Some("secret123"));
+            }
+            _ => panic!("expected render command"),
+        }
+
+        let snap = Cli::try_parse_from([
+            "rustren",
+            "snapshot",
+            "scene.json",
+            "-t",
+            "1.0,2.0",
+            "--remote=https://demo.trycloudflare.com",
+        ])
+        .unwrap();
+        match snap.command {
+            Commands::Snapshot { remote, .. } => {
+                assert_eq!(remote.as_deref(), Some("https://demo.trycloudflare.com"));
+            }
+            _ => panic!("expected snapshot command"),
         }
     }
 }

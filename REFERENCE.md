@@ -191,9 +191,12 @@ errors point at the offending tag (`line 2, column 3: <include> is missing a src
 
 ### MCP & HTTP API Extras
 - **MCP (`rustren mcp <scene>`):** Includes `qa_video` tool for automated black/frozen frame & EBU R128 loudness audit alongside `validate_scene`, `snapshot_scene`, `inspect_layout`, `diff_scenes`, `render_video`.
-- **HTTP API (`rustren serve`):** `POST /jobs` accepts `webhook_url` (callback on job completion) and `composition` (also supported on `POST /snapshot` and `POST /layout`).
+- **HTTP API (`rustren serve`):** `POST /jobs` accepts `webhook_url` (callback on job completion) and `composition` (also supported on `POST /snapshot` and `POST /layout`). `GET /health` reports `version`, `gpu_3d`, and `video_encoder`. For remote GPU offloading (`rustren render/snapshot --remote`), `POST /jobs/bundle` and `POST /snapshot/bundle` accept self-contained scene+assets ZIP bundles (`<=100 MiB`, strictly sandboxed to `scene.json` + `assets/*`, disabled unless `RUSTREN_API_KEY` is configured on the server).
 
 ### Environment Variables
+- `RUSTREN_REMOTE`: default remote `rustren serve` worker base URL (used when `--remote` is passed without a URL and probed by `rustren doctor --json`).
+- `RUSTREN_API_KEY`: Bearer/x-api-key secret for `rustren serve` (required for `/jobs/bundle`, `/snapshot/bundle`, `/llm-proxy`) and default key for `--remote` clients.
+- `RUSTREN_REMOTE_TIMEOUT_SECS`: override `--remote` job polling timeout in seconds (default `1800`).
 - `RUSTREN_NO_UPDATE_CHECK=1` (or `CI=1`): disable passive GitHub Releases update check.
 - `RUSTREN_HW_ENCODER=off`: force CPU `libx264` instead of auto-probed hardware H.264 encoders.
 - `RUSTREN_MAX_VIDEO_CACHE_MB`: cap windowed video decoder memory budget (MB).

@@ -403,6 +403,11 @@ fn validate_layers_assets(
             | LayerKind::Lottie { src, .. } => {
                 validate_asset_ref(src, allow_local_paths, false)?;
             }
+            LayerKind::Scene3d { src, .. } => {
+                if !src.trim().is_empty() {
+                    validate_asset_ref(src, allow_local_paths, false)?;
+                }
+            }
             LayerKind::Caption { src: Some(src), .. } => {
                 validate_asset_ref(src, allow_local_paths, false)?;
             }

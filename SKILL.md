@@ -75,16 +75,16 @@ rustren qa out.mp4 --json
 |---|---|---|
 | `validate <file>` | Schema + lint check (no render) | `--fix --in-place`, `--error-format json`, `--check-assets` |
 | `gate <file>` | Schema + lint + blank probes + saved snapshots (1 process!) | `--allow-warnings`, `--t 0.5,3`, `--save-snapshots <dir_or.png>`, `--fix`, `--frames N`, `--max-video-cache-mb <N>`, `--video <mp4>`, `--error-format json` |
-| `snapshot <file>` | Render PNG(s) at timestamps | `--t 0.5,3,6` (required), `-o` (`--sheet` only for user presentation) |
+| `snapshot <file>` | Render PNG(s) at timestamps | `--t 0.5,3,6` (required), `-o`, `--remote [url]`, `--remote-key` (`--sheet` only for user presentation) |
 | `layout <file>` | Computed boxes/diagnostics as JSON | `--t 0.5,3`, `--samples N`, `--diagnose`, `--issues-only` |
 | `inspect-glb <glb>` | List GLB node names, materials, triangles & bounds (no render) | `--json` |
-| `render <file>` | Produce MP4 | `-o`, `--draft`, `--final`, `--crf`, `--preset`, `--composition` |
+| `render <file>` | Produce MP4 | `-o`, `--draft`, `--final`, `--crf`, `--preset`, `--composition`, `--remote [url]`, `--remote-key` |
 | `build <manifest>` | Multi-segment cached build | `-o`, `--draft`, `--final`, `--no-cache` |
 | `examples` | List/print built-in working scenes | `<name>`, `--tag <tag>` |
 | `capabilities` | Machine-readable engine features | none |
 | `qa <video>` | Black/frozen frame & loudness smoke test | `--json` |
 | `diff <a> <b>` | Pixel MAE or `--structural` JSON diff | `-t`, `--structural` |
-| `doctor` | Verify binary, ffmpeg, GPU/encoder & skills | `--json` |
+| `doctor` | Verify binary, ffmpeg, GPU/encoder, remote worker & skills | `--json` |
 | `init [dir]` | Scaffold starter project (`2d`) | `--template`, `--force` |
 | `update` | Self-update prebuilt binary, runtime & skills | `--check`, `--version`, `--force`, `--json` |
 
@@ -146,7 +146,20 @@ Validate early with `rustren validate scene.json`.
 11. **Modular rigs & Lottie:** Split moving parts into nested containers with `pivot_x`/`pivot_y`; never hand-edit raw Lottie JSON (control curated `.json` via `progress` and `color_overrides`).
 12. **9:16 safe zone & zero dead cuts:** Keep body text `>= 28px` (lint floor `26px`) and **both text and hero graphics** within `15%–78%` vertical height (`288..1497` at 1920h). Never fade ALL foreground layers from `opacity: 0` simultaneously at a beat cut (triggers `BEAT_CUT_BLACK_DIP` & `qa` `black_segments`).
 
-## 6. Genre Skills
+## 6. Remote GPU Offload (Colab Worker — Agent Playbook)
+
+Use this playbook when authoring on a CPU-only host (VPS, laptop without Vulkan/Metal RT, or Termux/Android) so heavy 3D renders finish ~45–55× faster on a temporary GPU without loading the user's device:
+
+1. **Detect once (`doctor --json`):** If `gpu_3d` reports `tier3_cpu` AND the task contains heavy `scene3d` (`spp >= 2`, 1080p, or >4s finals), proactively offer Colab GPU offload before running a slow CPU final render. **Skip offload** for fast 2D/kinetic-type scenes where local CPU already renders in a few seconds.
+2. **Path A — User-hosted Colab (default):**
+   - Give the user the 1-click worker URL: `https://colab.research.google.com/github/sharriffajar/rustren/blob/main/colab/rustren_gpu_worker.ipynb`
+   - Ask them to choose **T4 GPU** runtime, run **Cell 1**, and paste back the printed JSON handoff block (`rustren_remote` + `api_key`).
+   - Export `RUSTREN_REMOTE` and `RUSTREN_API_KEY` in the shell session only (**never** commit or write `api_key` into repo or scene files), confirm reachability with `rustren doctor --json`, then append `--remote` to `rustren snapshot` and `rustren render`.
+   - `--remote` automatically packs `scene.json` (with `include`s expanded) + all local fonts/GLBs/images/audio into a sandboxed ZIP (`<=100 MiB`), uploads to `/jobs/bundle` or `/snapshot/bundle`, polls, and downloads the rendered PNG/MP4 locally.
+3. **Path B — Authenticated `colab` CLI on host:** If `colab` CLI is available and signed in, you may spin up a temporary T4 worker (`rustren serve --api-key ...` on a free localhost port + HTTPS tunnel via `serveo.net` / `pinggy` / `cloudflared`), run `--remote` renders, and **MUST stop the Colab VM (`colab stop`) immediately after**.
+4. **Always verify locally:** Run `rustren qa out.mp4 --json` (or `node scripts/verify-final.mjs out.mp4`) on the downloaded MP4 before claiming completion.
+
+## 7. Genre Skills
 
 - `skills/lyric-video/SKILL.md` — high-craft kinetic lyric videos (33-technique playbook, 7 presets: `frost`, `card_echo`, `neon`, `bw_invert`, `crimson_depth`, `wall`, `crt_poster`)
 

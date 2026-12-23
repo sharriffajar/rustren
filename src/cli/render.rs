@@ -47,6 +47,8 @@ pub(crate) fn cmd_render(
     profile: bool,
     composition: Option<String>,
     max_video_cache_mb: Option<u64>,
+    remote: Option<String>,
+    remote_key: Option<String>,
     error_format: ErrorFormat,
 ) -> Result<()> {
     require_input(&input, &error_format);
@@ -61,8 +63,8 @@ pub(crate) fn cmd_render(
         Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
     };
     let scene = compiled.as_static_mut();
-    if let Some(comp_name) = composition
-        && let Err(e) = scene.apply_profile(&comp_name)
+    if let Some(ref comp_name) = composition
+        && let Err(e) = scene.apply_profile(comp_name)
     {
         fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
     }
@@ -83,6 +85,82 @@ pub(crate) fn cmd_render(
     }
 
     let total_frames = (scene.canvas.duration_secs * scene.canvas.fps as f32).ceil() as u32;
+
+    if let Some(remote_opt) = remote {
+        let target = match crate::remote::resolve_remote_target(
+            Some(remote_opt.as_str()),
+            remote_key.as_deref(),
+        ) {
+            Ok(t) => t,
+            Err(e) => fail(&error_format, "remote_config", &format!("{e:#}"), 2),
+        };
+        let bundle = match crate::remote::pack_scene_bundle(&input) {
+            Ok(b) => b,
+            Err(e) => fail(&error_format, "bundle_failed", &format!("{e:#}"), 1),
+        };
+        let msg = format!(
+            "rustren: offloading {}x{} @ {}fps ({} frames, {} local asset(s), {:.2} MiB bundle) -> {}",
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            total_frames,
+            bundle.asset_count,
+            bundle.zip_bytes.len() as f64 / (1024.0 * 1024.0),
+            target.base_url
+        );
+        match error_format {
+            ErrorFormat::Text => println!("{msg}"),
+            ErrorFormat::Json => eprintln!("{msg}"),
+        }
+        let remote_opts = crate::remote::RemoteRenderOptions {
+            crf: Some(crf),
+            preset: Some(preset),
+            draft,
+            final_quality,
+            composition,
+        };
+        let res = match crate::remote::remote_render(
+            &target,
+            &bundle.zip_bytes,
+            &remote_opts,
+            &output,
+            matches!(error_format, ErrorFormat::Json),
+        ) {
+            Ok(r) => r,
+            Err(e) => fail(&error_format, "remote_render_failed", &format!("{e:#}"), 1),
+        };
+        let elapsed = start_time.elapsed().as_secs_f32();
+        match error_format {
+            ErrorFormat::Text => println!(
+                "rustren: remote render done in {:.2}s (worker {:.2}s, {:.2} MiB) -> {}",
+                elapsed,
+                res.render_secs.unwrap_or(0.0),
+                res.bytes_written as f64 / (1024.0 * 1024.0),
+                output.display()
+            ),
+            ErrorFormat::Json => {
+                let payload = serde_json::json!({
+                    "ok": true,
+                    "remote": target.base_url,
+                    "job_id": res.job_id,
+                    "output": output,
+                    "bytes_written": res.bytes_written,
+                    "worker_render_secs": res.render_secs,
+                    "warnings": res.warnings,
+                    "canvas": {
+                        "width": scene.canvas.width,
+                        "height": scene.canvas.height,
+                        "fps": scene.canvas.fps,
+                        "duration_secs": scene.canvas.duration_secs,
+                    },
+                    "frames": total_frames,
+                    "elapsed_secs": elapsed,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+            }
+        }
+        return Ok(());
+    }
     match error_format {
         ErrorFormat::Text => println!(
             "rustren: rendering {}x{} @ {}fps ({} frames, crf={}, preset={}) -> {}",
@@ -197,6 +275,8 @@ pub(crate) fn cmd_snapshot(
     cache_dir: PathBuf,
     composition: Option<String>,
     max_video_cache_mb: Option<u64>,
+    remote: Option<String>,
+    remote_key: Option<String>,
     error_format: ErrorFormat,
 ) -> Result<()> {
     require_input(&input, &error_format);
@@ -211,13 +291,70 @@ pub(crate) fn cmd_snapshot(
         Err(e) => fail(&error_format, "invalid_scene", &format!("{e:#}"), 2),
     };
     let scene = compiled.as_static_mut();
-    if let Some(comp_name) = composition
-        && let Err(e) = scene.apply_profile(&comp_name)
+    if let Some(ref comp_name) = composition
+        && let Err(e) = scene.apply_profile(comp_name)
     {
         fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
     }
     if let Err(e) = capabilities::validate_scene_capabilities(scene) {
         fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+    }
+
+    if let Some(remote_opt) = remote {
+        if let Some(warning) = lint::check_local_assets(scene, input.parent()).first() {
+            fail(&error_format, "missing_asset", &warning.message, 1);
+        }
+        let target = match crate::remote::resolve_remote_target(
+            Some(remote_opt.as_str()),
+            remote_key.as_deref(),
+        ) {
+            Ok(t) => t,
+            Err(e) => fail(&error_format, "remote_config", &format!("{e:#}"), 2),
+        };
+        let bundle = match crate::remote::pack_scene_bundle(&input) {
+            Ok(b) => b,
+            Err(e) => fail(&error_format, "bundle_failed", &format!("{e:#}"), 1),
+        };
+        let res = match crate::remote::remote_snapshot(
+            &target,
+            &bundle.zip_bytes,
+            &t,
+            sheet,
+            cols,
+            composition.as_deref(),
+            &output,
+        ) {
+            Ok(r) => r,
+            Err(e) => fail(
+                &error_format,
+                "remote_snapshot_failed",
+                &format!("{e:#}"),
+                1,
+            ),
+        };
+        let elapsed = start_time.elapsed().as_secs_f32();
+        match error_format {
+            ErrorFormat::Text => println!(
+                "rustren: remote snapshot(s) rendered in {:.2}s ({} file(s), {:.1} KiB) -> {}",
+                elapsed,
+                res.output_paths.len(),
+                res.bytes_received as f64 / 1024.0,
+                output.display()
+            ),
+            ErrorFormat::Json => {
+                let payload = serde_json::json!({
+                    "ok": true,
+                    "remote": target.base_url,
+                    "output": output,
+                    "files": res.output_paths,
+                    "times": t,
+                    "count": t.len(),
+                    "elapsed_secs": elapsed,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+            }
+        }
+        return Ok(());
     }
     let base_dir = input.parent();
     let video_cache_bytes = max_video_cache_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));

@@ -30,6 +30,7 @@ mod mcp;
 #[cfg(test)]
 mod property_tests;
 mod qa;
+mod remote;
 mod renderer;
 mod scene3d;
 mod schema;
@@ -125,6 +126,8 @@ fn main() -> Result<()> {
             profile,
             composition,
             max_video_cache_mb,
+            remote,
+            remote_key,
             error_format,
         } => {
             cli::render::cmd_render(
@@ -138,6 +141,8 @@ fn main() -> Result<()> {
                 profile,
                 composition,
                 max_video_cache_mb,
+                remote,
+                remote_key,
                 error_format,
             )?;
         }
@@ -177,6 +182,8 @@ fn main() -> Result<()> {
             cache_dir,
             composition,
             max_video_cache_mb,
+            remote,
+            remote_key,
             error_format,
         } => {
             cli::render::cmd_snapshot(
@@ -188,6 +195,8 @@ fn main() -> Result<()> {
                 cache_dir,
                 composition,
                 max_video_cache_mb,
+                remote,
+                remote_key,
                 error_format,
             )?;
         }

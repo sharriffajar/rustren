@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{ConnectInfo, DefaultBodyLimit, Path as AxumPath, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path as AxumPath, Query, State},
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -10,17 +10,19 @@ use axum::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
-    io::Read,
+    io::{Cursor, Read, Write},
     net::{IpAddr, SocketAddr},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::sync::{RwLock, Semaphore, mpsc};
 use uuid::Uuid;
 
 use crate::{
-    collect_lint_warnings, render_scene_to_file,
+    collect_lint_warnings,
+    remote::{MAX_BUNDLE_ZIP_BYTES, extract_scene_bundle, validate_bundle_scene_paths},
+    render_scene_to_file, render_scene_to_file_with_base,
     schema::Scene,
     security::{
         ServiceLimits, build_safe_http_agent, validate_remote_url, validate_scene_for_service,
@@ -64,6 +66,112 @@ struct QueuedJob {
     id: String,
     scene: Scene,
     webhook_url: Option<String>,
+    bundle_dir: Option<PathBuf>,
+    crf: Option<u8>,
+    preset: Option<String>,
+}
+
+struct TempDirGuard(Option<PathBuf>);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if let Some(ref dir) = self.0 {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct BundleJobQuery {
+    crf: Option<u8>,
+    preset: Option<String>,
+    draft: Option<bool>,
+    final_quality: Option<bool>,
+    composition: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct BundleSnapshotQuery {
+    t: Option<String>,
+    sheet: Option<bool>,
+    cols: Option<u32>,
+    composition: Option<String>,
+}
+
+fn cached_worker_capabilities() -> &'static (String, String) {
+    static CAPS: OnceLock<(String, String)> = OnceLock::new();
+    CAPS.get_or_init(|| {
+        let (gpu_3d, _) = crate::scene3d::gpu_3d_summary();
+        let video_encoder = crate::encoder::detect_video_encoder().to_string();
+        (gpu_3d, video_encoder)
+    })
+}
+
+fn validate_bundle_preset(preset: &str) -> Result<(), Response> {
+    const ALLOWED: &[&str] = &[
+        "ultrafast",
+        "superfast",
+        "veryfast",
+        "faster",
+        "fast",
+        "medium",
+        "slow",
+        "slower",
+        "veryslow",
+    ];
+    if ALLOWED.contains(&preset) {
+        Ok(())
+    } else {
+        Err(api_error(
+            StatusCode::BAD_REQUEST,
+            format!("Invalid preset '{preset}'"),
+        ))
+    }
+}
+
+async fn extract_and_validate_bundle(
+    body: Bytes,
+    bundle_dir: PathBuf,
+    composition: Option<String>,
+    limits: ServiceLimits,
+) -> Result<Scene, Response> {
+    let dir_clone = bundle_dir.clone();
+    let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Scene> {
+        let scene_path = extract_scene_bundle(&body, &dir_clone)?;
+        let content = std::fs::read_to_string(&scene_path)?;
+        let mut scene = crate::compilers::json::parse_json_scene_with_base(
+            &content,
+            Some(&dir_clone),
+            &scene_path,
+        )?;
+        if let Some(comp_name) = composition {
+            scene.apply_profile(&comp_name)?;
+        }
+        crate::capabilities::validate_scene_capabilities(&scene)?;
+        validate_bundle_scene_paths(&scene, &dir_clone)?;
+        let mut bundle_limits = limits;
+        bundle_limits.allow_local_paths = true;
+        validate_scene_for_service(&scene, &bundle_limits)?;
+        Ok(scene)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(scene)) => Ok(scene),
+        Ok(Err(e)) => {
+            let _ = tokio::fs::remove_dir_all(&bundle_dir).await;
+            Err(api_error(StatusCode::BAD_REQUEST, format!("{e:#}")))
+        }
+        Err(e) => {
+            let _ = tokio::fs::remove_dir_all(&bundle_dir).await;
+            Err(api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Bundle extraction panicked: {e}"),
+            ))
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -298,14 +406,16 @@ Headless, programmatic MP4 video rendering API. Submit a JSON scene description 
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | `GET` | `./` or `./llms.txt` | Public | This API discovery guide (Markdown) |
-| `GET` | `./health` | Public | Server status, worker count, active jobs |
+| `GET` | `./health` | Public | Server status, worker count, active jobs, `gpu_3d`, and `video_encoder` |
 | `GET` | `./capabilities` | Public | Supported layer types, effects, transitions, easing (JSON) |
 | `GET` | `./schema` | Public | Full Scene JSON Schema |
 | `GET` | `./guide` | Public | Detailed Scene authoring guide (`SCHEMA.md`) |
 | `POST` | `./validate` | Auth | Validate Scene JSON and return lint warnings |
 | `POST` | `./layout` | Auth | Inspect bounding boxes & overlap/clip diagnostics at `time` (JSON) |
 | `POST` | `./snapshot` | Auth | Render single frame or contact sheet grid as `image/png` (max 16 timestamps) |
+| `POST` | `./snapshot/bundle` | Auth (key required) | Render frame(s) from a self-contained ZIP scene+assets bundle (`<=100 MiB`) |
 | `POST` | `./jobs` | Auth | Queue a video render job (`202 Accepted`) |
+| `POST` | `./jobs/bundle` | Auth (key required) | Queue a video render job from a self-contained ZIP scene+assets bundle (`<=100 MiB`) |
 | `GET` | `./jobs/{{id}}` | Auth | Check job status (`queued`, `processing`, `completed`, `failed`) |
 | `GET` | `./jobs/{{id}}/video` | Auth | Download rendered `video/mp4` once completed |
 
@@ -377,11 +487,15 @@ async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         .values()
         .filter(|j| matches!(j.status, JobStatus::Queued | JobStatus::Processing))
         .count();
+    let (gpu_3d, video_encoder) = cached_worker_capabilities();
     Json(serde_json::json!({
         "status": "ok",
+        "version": env!("CARGO_PKG_VERSION"),
         "workers": state.config.workers,
         "active_jobs": active_jobs,
         "total_tracked_jobs": jobs.len(),
+        "gpu_3d": gpu_3d,
+        "video_encoder": video_encoder,
     }))
 }
 
@@ -557,6 +671,9 @@ async fn submit_job(
             id: job_id.clone(),
             scene,
             webhook_url,
+            bundle_dir: None,
+            crf: None,
+            preset: None,
         })
         .await
         .is_err()
@@ -568,6 +685,208 @@ async fn submit_job(
         Json(serde_json::json!({ "job_id": job_id, "status": JobStatus::Queued, "warnings": warnings })),
     )
         .into_response()
+}
+
+async fn submit_job_bundle(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<BundleJobQuery>,
+    body: Bytes,
+) -> Response {
+    if state.config.api_key.is_none() {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "Bundle offload endpoints require RUSTREN_API_KEY to be configured on the server",
+        );
+    }
+    if let Err(resp) = auth_and_limit(&state, &headers, addr.ip()).await {
+        return resp;
+    }
+    if let Some(crf) = query.crf
+        && crf > 51
+    {
+        return api_error(StatusCode::BAD_REQUEST, "crf must be between 0 and 51");
+    }
+    if let Some(ref preset) = query.preset
+        && let Err(resp) = validate_bundle_preset(preset)
+    {
+        return resp;
+    }
+
+    let job_id = Uuid::new_v4().to_string();
+    let bundle_dir = state.config.output_dir.join("bundles").join(&job_id);
+    let mut scene = match extract_and_validate_bundle(
+        body,
+        bundle_dir.clone(),
+        query.composition,
+        state.config.limits.clone(),
+    )
+    .await
+    {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+
+    let draft = query.draft.unwrap_or(false);
+    let final_quality = query.final_quality.unwrap_or(false);
+    if draft {
+        scene.apply_draft_preview(480, 12);
+    }
+    let crf = query.crf.unwrap_or(if draft {
+        28
+    } else if final_quality {
+        18
+    } else {
+        22
+    });
+    let preset = query.preset.unwrap_or_else(|| {
+        if draft {
+            "ultrafast"
+        } else if final_quality {
+            "medium"
+        } else {
+            "fast"
+        }
+        .to_string()
+    });
+
+    let warnings = collect_lint_warnings(&scene);
+    state.jobs.write().await.insert(
+        job_id.clone(),
+        JobRecord {
+            id: job_id.clone(),
+            status: JobStatus::Queued,
+            created_at: Instant::now(),
+            finished_at: None,
+            render_secs: None,
+            output_path: None,
+            error: None,
+        },
+    );
+    if state
+        .tx
+        .send(QueuedJob {
+            id: job_id.clone(),
+            scene,
+            webhook_url: None,
+            bundle_dir: Some(bundle_dir.clone()),
+            crf: Some(crf),
+            preset: Some(preset),
+        })
+        .await
+        .is_err()
+    {
+        let _ = tokio::fs::remove_dir_all(&bundle_dir).await;
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "Render queue is closed");
+    }
+    (
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({ "job_id": job_id, "status": JobStatus::Queued, "warnings": warnings })),
+    )
+        .into_response()
+}
+
+async fn snapshot_bundle_endpoint(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<BundleSnapshotQuery>,
+    body: Bytes,
+) -> Response {
+    if state.config.api_key.is_none() {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "Bundle offload endpoints require RUSTREN_API_KEY to be configured on the server",
+        );
+    }
+    if let Err(resp) = auth_and_limit(&state, &headers, addr.ip()).await {
+        return resp;
+    }
+
+    let times: Vec<f32> = match query.t.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let mut out = Vec::new();
+            for part in raw.split(',') {
+                match part.trim().parse::<f32>() {
+                    Ok(v) if v.is_finite() => out.push(v),
+                    _ => {
+                        return api_error(
+                            StatusCode::BAD_REQUEST,
+                            format!("Invalid snapshot timestamp '{part}'"),
+                        );
+                    }
+                }
+            }
+            if out.is_empty() { vec![0.0] } else { out }
+        }
+        None => vec![0.0],
+    };
+    if times.len() > MAX_SNAPSHOT_FRAMES {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            format!("Too many snapshot timestamps (max {MAX_SNAPSHOT_FRAMES})"),
+        );
+    }
+
+    let bundle_dir = state
+        .config
+        .output_dir
+        .join("bundles")
+        .join(format!("snap_{}", Uuid::new_v4()));
+    let scene = match extract_and_validate_bundle(
+        body,
+        bundle_dir.clone(),
+        query.composition,
+        state.config.limits.clone(),
+    )
+    .await
+    {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+
+    let sheet = query.sheet.unwrap_or(false);
+    let cols = query.cols;
+    let Ok(_permit) = state.semaphore.clone().acquire_owned().await else {
+        let _ = tokio::fs::remove_dir_all(&bundle_dir).await;
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "Render queue is closed");
+    };
+    let cache_dir = state.config.cache_dir.clone();
+    let res = tokio::task::spawn_blocking(move || -> anyhow::Result<(&'static str, Vec<u8>)> {
+        let _guard = TempDirGuard(Some(bundle_dir.clone()));
+        let assets = crate::assets::AssetStore::load_for_scene_with_base(
+            &scene,
+            &cache_dir,
+            Some(&bundle_dir),
+        )?;
+        if sheet || times.len() == 1 {
+            let png = crate::render_snapshots_to_png_bytes(&scene, &assets, &times, sheet, cols)?;
+            Ok(("image/png", png))
+        } else {
+            let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let stored = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            for &ts in &times {
+                let png =
+                    crate::render_snapshots_to_png_bytes(&scene, &assets, &[ts], false, None)?;
+                writer.start_file(format!("frame_{ts:.2}s.png"), stored)?;
+                writer.write_all(&png)?;
+            }
+            let zip_bytes = writer.finish()?.into_inner();
+            Ok(("application/zip", zip_bytes))
+        }
+    })
+    .await;
+
+    match res {
+        Ok(Ok((ctype, bytes))) => ok_response(ctype, bytes),
+        Ok(Err(e)) => api_error(StatusCode::BAD_REQUEST, format!("Snapshot failed: {e}")),
+        Err(e) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Snapshot worker panicked: {e}"),
+        ),
+    }
 }
 
 async fn get_job_status(
@@ -630,6 +949,7 @@ async fn download_job_video(
 }
 
 async fn process_job(state: AppState, job: QueuedJob) {
+    let _bundle_guard = TempDirGuard(job.bundle_dir.clone());
     let Ok(permit) = state.semaphore.clone().acquire_owned().await else {
         return;
     };
@@ -638,16 +958,33 @@ async fn process_job(state: AppState, job: QueuedJob) {
     }
 
     let output_path = state.config.output_dir.join(format!("{}.mp4", job.id));
-    let (cache_dir, scene, out_clone) = (
+    let (cache_dir, scene, out_clone, bundle_dir, crf, preset) = (
         state.config.cache_dir.clone(),
         job.scene,
         output_path.clone(),
+        job.bundle_dir,
+        job.crf,
+        job.preset,
     );
     let started = Instant::now();
-    let render_res =
-        tokio::task::spawn_blocking(move || render_scene_to_file(&scene, &out_clone, &cache_dir))
-            .await;
+    let render_res = tokio::task::spawn_blocking(move || {
+        if let Some(ref bdir) = bundle_dir {
+            render_scene_to_file_with_base(
+                &scene,
+                &out_clone,
+                &cache_dir,
+                Some(bdir.as_path()),
+                crf.unwrap_or(22),
+                preset.as_deref().unwrap_or("fast"),
+                false,
+            )
+        } else {
+            render_scene_to_file(&scene, &out_clone, &cache_dir)
+        }
+    })
+    .await;
     drop(permit);
+    drop(_bundle_guard);
     let elapsed = started.elapsed().as_secs_f32();
 
     let (final_status, err_msg) = match render_res {
@@ -732,9 +1069,15 @@ pub async fn run_server(config: ServeConfig) -> anyhow::Result<()> {
     });
     tokio::spawn(cleanup_loop(state.clone()));
 
+    // Pre-probe GPU / video encoder capabilities on a blocking thread so GET /health stays lock-free.
+    let (gpu_3d, video_encoder) =
+        tokio::task::spawn_blocking(|| cached_worker_capabilities().clone())
+            .await
+            .unwrap_or_else(|_| ("unknown".to_string(), "libx264".to_string()));
+
     let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
     println!(
-        "rustren: listening on http://{addr} (workers={}, ttl={}s, max={}x{}@{}fps/{}s, local_paths={})",
+        "rustren: listening on http://{addr} (workers={}, ttl={}s, max={}x{}@{}fps/{}s, local_paths={}, gpu_3d={gpu_3d}, encoder={video_encoder})",
         config.workers,
         config.ttl_secs,
         config.limits.max_width,
@@ -860,7 +1203,7 @@ async fn llm_proxy_endpoint(
 
 fn build_router(state: AppState) -> Router {
     crate::renderer::set_allow_lottie_fs_reads(state.config.limits.allow_local_paths);
-    Router::new()
+    let json_routes = Router::new()
         .route("/", get(get_index))
         .route("/llms.txt", get(get_index))
         .route("/health", get(health))
@@ -883,7 +1226,15 @@ fn build_router(state: AppState) -> Router {
         .route("/jobs", post(submit_job))
         .route("/jobs/:id", get(get_job_status))
         .route("/jobs/:id/video", get(download_job_video))
-        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024));
+
+    let bundle_routes = Router::new()
+        .route("/jobs/bundle", post(submit_job_bundle))
+        .route("/snapshot/bundle", post(snapshot_bundle_endpoint))
+        .layer(DefaultBodyLimit::max(MAX_BUNDLE_ZIP_BYTES));
+
+    json_routes
+        .merge(bundle_routes)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             cors_middleware,
@@ -1069,7 +1420,9 @@ mod tests {
             let bad_scheme = ureq::post(&format!("http://{addr2}/llm-proxy"))
                 .set("Authorization", "Bearer proxy-secret")
                 .set("Content-Type", "application/json")
-                .send_string(r#"{"target_url":"http://127.0.0.1/v1/models","api_key":"","body":{}}"#);
+                .send_string(
+                    r#"{"target_url":"http://127.0.0.1/v1/models","api_key":"","body":{}}"#,
+                );
             assert!(
                 matches!(bad_scheme, Err(ureq::Error::Status(400, _))),
                 "expected 400 for non-https URL, got {bad_scheme:?}"
@@ -1081,6 +1434,191 @@ mod tests {
 
         handle1.abort();
         handle2.abort();
+        let _ = tokio::fs::remove_dir_all(&tmp).await;
+        res.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_bundle_endpoints_e2e_and_security() {
+        let tmp = std::env::temp_dir().join(format!("rustren_bundle_srv_{}", Uuid::new_v4()));
+        let (out_dir, cache_dir, proj_dir) =
+            (tmp.join("jobs"), tmp.join("cache"), tmp.join("project"));
+        tokio::fs::create_dir_all(&out_dir).await.unwrap();
+        tokio::fs::create_dir_all(&cache_dir).await.unwrap();
+        tokio::fs::create_dir_all(proj_dir.join("assets"))
+            .await
+            .unwrap();
+
+        // Create a tiny local PNG asset referenced by the scene to verify bundling + sandboxed extraction
+        let png_path = proj_dir.join("assets/swatch.png");
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([56, 189, 248, 255]))
+            .save(&png_path)
+            .unwrap();
+        let scene_path = proj_dir.join("scene.json");
+        let scene_json = serde_json::json!({
+            "schema_version": "1.2",
+            "canvas": { "width": 160, "height": 90, "fps": 12, "duration_secs": 0.5, "background": "#0F172A" },
+            "layers": [
+                { "type": "image", "src": "assets/swatch.png", "x": 16, "y": 16, "width": 48, "height": 48 },
+                { "type": "rect", "x": 80, "y": 20, "width": 50, "height": 50, "color": "#F97316" }
+            ]
+        });
+        std::fs::write(&scene_path, serde_json::to_string(&scene_json).unwrap()).unwrap();
+        let packed = crate::remote::pack_scene_bundle(&scene_path).unwrap();
+        assert_eq!(packed.asset_count, 1);
+
+        // 1. Server WITHOUT api_key must refuse /jobs/bundle and /snapshot/bundle with 403
+        let (tx_nokey, _rx_nokey) = mpsc::channel::<QueuedJob>(4);
+        let state_nokey = AppState {
+            config: ServeConfig {
+                host: "127.0.0.1".to_string(),
+                port: 0,
+                workers: 1,
+                output_dir: out_dir.clone(),
+                cache_dir: cache_dir.clone(),
+                ttl_secs: 60,
+                rate_limit_per_min: 60,
+                api_key: None,
+                limits: ServiceLimits::default(),
+            },
+            jobs: Arc::new(RwLock::new(HashMap::new())),
+            rate_limits: Arc::new(RwLock::new(HashMap::new())),
+            tx: tx_nokey,
+            semaphore: Arc::new(Semaphore::new(1)),
+        };
+        let l1 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_nokey = l1.local_addr().unwrap();
+        let h1 = tokio::spawn(async move {
+            let _ = axum::serve(
+                l1,
+                build_router(state_nokey).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        // 2. Server WITH api_key + live worker loop
+        let (tx, mut rx) = mpsc::channel::<QueuedJob>(8);
+        let state = AppState {
+            config: ServeConfig {
+                host: "127.0.0.1".to_string(),
+                port: 0,
+                workers: 1,
+                output_dir: out_dir.clone(),
+                cache_dir: cache_dir.clone(),
+                ttl_secs: 60,
+                rate_limit_per_min: 60,
+                api_key: Some("bundle-secret".to_string()),
+                limits: ServiceLimits::default(),
+            },
+            jobs: Arc::new(RwLock::new(HashMap::new())),
+            rate_limits: Arc::new(RwLock::new(HashMap::new())),
+            tx,
+            semaphore: Arc::new(Semaphore::new(1)),
+        };
+        let worker_state = state.clone();
+        let worker_handle = tokio::spawn(async move {
+            while let Some(job) = rx.recv().await {
+                tokio::spawn(process_job(worker_state.clone(), job));
+            }
+        });
+        let l2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_ok = l2.local_addr().unwrap();
+        let h2 = tokio::spawn(async move {
+            let _ = axum::serve(
+                l2,
+                build_router(state).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let zip_bytes = packed.zip_bytes;
+        let out_snap_single = tmp.join("out_single.png");
+        let out_snap_dir = tmp.join("out_multi");
+        let out_mp4 = tmp.join("out_remote.mp4");
+        let out_snap_single_c = out_snap_single.clone();
+        let out_snap_dir_c = out_snap_dir.clone();
+        let out_mp4_c = out_mp4.clone();
+
+        let res = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            // Check 403 when server has no api_key
+            let disabled = ureq::post(&format!("http://{addr_nokey}/jobs/bundle"))
+                .set("Content-Type", "application/zip")
+                .send_bytes(&zip_bytes);
+            assert!(matches!(disabled, Err(ureq::Error::Status(403, _))));
+
+            // Check 401 when client omits key
+            let unauth = ureq::post(&format!("http://{addr_ok}/snapshot/bundle"))
+                .set("Content-Type", "application/zip")
+                .send_bytes(&zip_bytes);
+            assert!(matches!(unauth, Err(ureq::Error::Status(401, _))));
+
+            let target = crate::remote::RemoteTarget {
+                base_url: format!("http://{addr_ok}"),
+                api_key: Some("bundle-secret".to_string()),
+            };
+
+            // Health exposes gpu_3d and video_encoder
+            let health = crate::remote::remote_health(&target)?;
+            assert_eq!(health.status, "ok");
+            assert!(health.gpu_3d.is_some());
+            assert!(health.video_encoder.is_some());
+
+            // Single snapshot via /snapshot/bundle
+            let s1 = crate::remote::remote_snapshot(
+                &target,
+                &zip_bytes,
+                &[0.0],
+                false,
+                None,
+                None,
+                &out_snap_single_c,
+            )?;
+            assert_eq!(s1.output_paths.len(), 1);
+            assert!(std::fs::read(&out_snap_single_c)?.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+            // Multi-frame non-sheet snapshot (ZIP response) via /snapshot/bundle
+            let s2 = crate::remote::remote_snapshot(
+                &target,
+                &zip_bytes,
+                &[0.0, 0.25],
+                false,
+                None,
+                None,
+                &out_snap_dir_c,
+            )?;
+            assert_eq!(s2.output_paths.len(), 2);
+            for p in &s2.output_paths {
+                assert!(std::fs::read(p)?.starts_with(b"\x89PNG\r\n\x1a\n"));
+            }
+
+            // Full MP4 render via /jobs/bundle (if ffmpeg exists on host)
+            if std::process::Command::new("ffmpeg")
+                .arg("-version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+            {
+                let r = crate::remote::remote_render(
+                    &target,
+                    &zip_bytes,
+                    &crate::remote::RemoteRenderOptions {
+                        draft: true,
+                        ..Default::default()
+                    },
+                    &out_mp4_c,
+                    true,
+                )?;
+                assert!(r.bytes_written > 1000);
+                assert!(out_mp4_c.is_file());
+            }
+
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        h1.abort();
+        h2.abort();
+        worker_handle.abort();
         let _ = tokio::fs::remove_dir_all(&tmp).await;
         res.unwrap();
     }

@@ -31,11 +31,13 @@ impl Compiler for JsonCompiler {
     }
 }
 
-pub fn parse_json_scene_with_base(
+/// Parse a scene JSON string and recursively expand any `include` layer blocks
+/// into a self-contained JSON AST (without deserializing into `Scene` yet).
+pub fn expand_scene_json(
     content: &str,
     base_dir: Option<&Path>,
     source_path: &Path,
-) -> Result<Scene> {
+) -> Result<Value> {
     let mut root: Value = serde_json::from_str(content).map_err(|e| {
         anyhow::anyhow!(
             "JSON syntax error in {:?} (line {}, column {}): {}",
@@ -49,6 +51,16 @@ pub fn parse_json_scene_with_base(
     if let Some(layers) = root.get_mut("layers").and_then(|v| v.as_array_mut()) {
         *layers = expand_json_layers(layers, base_dir, 0, &HashMap::new())?;
     }
+
+    Ok(root)
+}
+
+pub fn parse_json_scene_with_base(
+    content: &str,
+    base_dir: Option<&Path>,
+    source_path: &Path,
+) -> Result<Scene> {
+    let root = expand_scene_json(content, base_dir, source_path)?;
 
     let mut track = serde_path_to_error::Track::new();
     let de = serde_path_to_error::Deserializer::new(root, &mut track);
