@@ -273,6 +273,7 @@ pub(crate) fn cmd_snapshot(
     output: PathBuf,
     sheet: bool,
     cols: Option<u32>,
+    draft: bool,
     cache_dir: PathBuf,
     composition: Option<String>,
     max_video_cache_mb: Option<u64>,
@@ -296,6 +297,9 @@ pub(crate) fn cmd_snapshot(
         && let Err(e) = scene.apply_profile(comp_name)
     {
         fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
+    }
+    if draft {
+        scene.apply_draft_preview(480, 12);
     }
     if let Err(e) = capabilities::validate_scene_capabilities(scene) {
         fail(&error_format, "invalid_scene", &format!("{e:#}"), 2);
@@ -322,6 +326,7 @@ pub(crate) fn cmd_snapshot(
             &t,
             sheet,
             cols,
+            draft,
             composition.as_deref(),
             &output,
         ) {

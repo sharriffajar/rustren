@@ -166,6 +166,9 @@ pub(crate) enum Commands {
         /// Number of columns for contact sheet (default: auto up to 4)
         #[arg(long)]
         cols: Option<u32>,
+        /// Apply the same draft downgrade as `render --draft` (480p max, <=12fps, scene3d draft quality)
+        #[arg(long, default_value_t = false)]
+        draft: bool,
         /// Directory for caching downloaded assets
         #[arg(long, default_value = ".rustren_cache")]
         cache_dir: PathBuf,
@@ -362,6 +365,9 @@ pub(crate) enum Commands {
         /// Apply safe auto-fixes in-place before validation (JSON scenes only)
         #[arg(long, default_value_t = false)]
         fix: bool,
+        /// Apply the same draft downgrade as `render --draft` (480p max, <=12fps, scene3d draft quality)
+        #[arg(long, default_value_t = false)]
+        draft: bool,
         /// Maximum per-video decoded frame cache budget in MiB (default: 512 desktop, 128 Android)
         #[arg(long, value_parser = clap::value_parser!(u64).range(16..))]
         max_video_cache_mb: Option<u64>,

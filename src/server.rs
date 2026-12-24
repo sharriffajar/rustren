@@ -98,6 +98,7 @@ struct BundleSnapshotQuery {
     sheet: Option<bool>,
     cols: Option<u32>,
     composition: Option<String>,
+    draft: Option<bool>,
 }
 
 fn cached_worker_capabilities() -> &'static (String, String) {
@@ -846,7 +847,7 @@ async fn snapshot_bundle_endpoint(
         .output_dir
         .join("bundles")
         .join(format!("snap_{}", Uuid::new_v4()));
-    let scene = match extract_and_validate_bundle(
+    let mut scene = match extract_and_validate_bundle(
         body,
         bundle_dir.clone(),
         query.composition,
@@ -857,6 +858,9 @@ async fn snapshot_bundle_endpoint(
         Ok(s) => s,
         Err(resp) => return resp,
     };
+    if query.draft.unwrap_or(false) {
+        scene.apply_draft_preview(480, 12);
+    }
 
     let sheet = query.sheet.unwrap_or(false);
     let cols = query.cols;
@@ -1586,6 +1590,7 @@ mod tests {
                 &[0.0],
                 false,
                 None,
+                false,
                 None,
                 &out_snap_single_c,
             )?;
@@ -1599,6 +1604,7 @@ mod tests {
                 &[0.0, 0.25],
                 false,
                 None,
+                false,
                 None,
                 &out_snap_dir_c,
             )?;

@@ -26,6 +26,7 @@ rustren gate out/<project>/scene.json --allow-warnings --t 0.2,1.0 \
 
 - `gate` JSON has `stages`, `fixes`, `warnings`, `scene3d`, `layout_issues`, sorted `snapshots`; fix `ok: false`/errors/non-backdrop layout issues before pictures.
 - `gate --remote[=<url>]` keeps schema/unknown-fields/lint/local-asset checks + `layout` local, offloading frame/snapshot probes to a remote `rustren serve` worker.
+- `gate --draft` / `snapshot --draft` reuse render's 480p-max / ≤12fps downgrade (including scene3d draft quality) for fast `scene3d` iteration.
 - `layout --error-format json` exposes `subject_screen_bbox` (`scene3d`) and `ink_bbox` (`vector2d`) as `[x0,y0,x1,y1]` canvas pixels; `--diagnose` reports `scene3d_subject_overlap` vs foreground `text`/non-backdrop `container`.
 - `generate_scene.py --check --fix` / `gate --fix` opts into safe in-place fixes (e.g. `id` -> `name`) before validating.
 - Inspect saved snapshots at dense-text/transition timestamps (collision-safe `--t` or one `.png`); small revisions use targeted `edit_file`.

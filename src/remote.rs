@@ -842,6 +842,7 @@ pub fn remote_snapshot(
     times: &[f32],
     sheet: bool,
     cols: Option<u32>,
+    draft: bool,
     composition: Option<&str>,
     output: &Path,
 ) -> Result<RemoteSnapshotResult> {
@@ -856,6 +857,9 @@ pub fn remote_snapshot(
     ];
     if let Some(c) = cols {
         query.push(format!("cols={c}"));
+    }
+    if draft {
+        query.push("draft=true".to_string());
     }
     if let Some(comp) = composition {
         query.push(format!("composition={}", percent_encode_query(comp)));

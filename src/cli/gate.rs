@@ -236,6 +236,7 @@ pub(crate) fn cmd_gate(
     timestamps: Option<Vec<f32>>,
     save_snapshots: Option<PathBuf>,
     do_fix: bool,
+    draft: bool,
     max_video_cache_mb: Option<u64>,
     remote: Option<String>,
     remote_key: Option<String>,
@@ -292,7 +293,10 @@ pub(crate) fn cmd_gate(
     }
 
     let started = Instant::now();
-    let (scene, _format) = compile_and_validate(&input, composition.as_deref(), &error_format);
+    let (mut scene, _format) = compile_and_validate(&input, composition.as_deref(), &error_format);
+    if draft {
+        scene.apply_draft_preview(480, 12);
+    }
 
     let mut explicit_times = timestamps;
     if let Some(times) = &explicit_times {
@@ -478,6 +482,7 @@ pub(crate) fn cmd_gate(
                         &probe_times,
                         false,
                         None,
+                        draft,
                         composition.as_deref(),
                         &output_path,
                     ) {

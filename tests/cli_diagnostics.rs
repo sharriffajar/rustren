@@ -38,6 +38,18 @@ fn exit_code(out: &Output) -> i32 {
     out.status.code().unwrap_or(-1)
 }
 
+fn png_dimensions(path: &Path) -> (u32, u32) {
+    let bytes = std::fs::read(path).unwrap();
+    assert!(
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "{} is not a PNG",
+        path.display()
+    );
+    let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+    (width, height)
+}
+
 #[test]
 fn unknown_field_error_exits_two() {
     let out = run(&[
@@ -568,6 +580,90 @@ fn render_draft_emits_480p_12fps_json_and_respects_crf_preset_overrides() {
             && stdout2.contains("preset=medium"),
         "expected explicit crf=18 preset=medium override in stdout, got: {stdout2}"
     );
+}
+
+#[test]
+fn snapshot_and_gate_draft_apply_render_draft_downgrade() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!(
+            "rustren_cli_draft_snapshot_gate_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let scene = dir.join("scene.json");
+    std::fs::write(
+        &scene,
+        r##"{
+            "schema_version": "1.2",
+            "canvas": { "width": 1920, "height": 1080, "fps": 30, "duration_secs": 1.0, "background": "#130904" },
+            "layers": [{
+                "type": "rect", "x": 100, "y": 100, "width": 1720, "height": 880, "color": "#CF9B59",
+                "gradient": {
+                    "type": "radial", "cx": 0.5, "cy": 0.5, "r": 0.6,
+                    "stops": [{ "offset": 0.0, "color": "#CF9B59" }, { "offset": 1.0, "color": "#130904" }]
+                }
+            }]
+        }"##,
+    )
+    .unwrap();
+
+    let snapshot_png = dir.join("draft.png");
+    let snap = run(&[
+        "snapshot",
+        scene.to_str().unwrap(),
+        "-t",
+        "0.0",
+        "-o",
+        snapshot_png.to_str().unwrap(),
+        "--draft",
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&snap), 0, "{} {}", stdout(&snap), stderr(&snap));
+    let snap_payload: serde_json::Value = serde_json::from_str(&stdout(&snap)).unwrap();
+    assert_eq!(snap_payload["ok"], true, "{snap_payload}");
+    assert_eq!(
+        png_dimensions(&snapshot_png),
+        (854, 480),
+        "snapshot --draft must render a 480p-max frame"
+    );
+
+    let gate_png = dir.join("gate_draft.png");
+    let gate = run(&[
+        "gate",
+        scene.to_str().unwrap(),
+        "--draft",
+        "--t",
+        "0.0",
+        "--save-snapshots",
+        gate_png.to_str().unwrap(),
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&gate), 0, "{} {}", stdout(&gate), stderr(&gate));
+    let gate_payload: serde_json::Value = serde_json::from_str(&stdout(&gate)).unwrap();
+    assert_eq!(gate_payload["ok"], true, "{gate_payload}");
+    assert_eq!(gate_payload["verdict"], "PASS", "{gate_payload}");
+    let schema_detail = gate_payload["stages"][0]["detail"]
+        .as_str()
+        .expect("schema stage detail");
+    assert!(
+        schema_detail.contains("854x480 @ 12fps"),
+        "gate --draft must downgrade canvas/fps, got: {schema_detail}"
+    );
+    assert_eq!(
+        png_dimensions(&gate_png),
+        (854, 480),
+        "gate --draft saved snapshot must be 480p-max"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -10,6 +10,8 @@ metadata:
 
 # rustren — AI Agent Skill
 
+> Version **2.7.0** (rustren 0.8.4, schema 1.2).
+
 `rustren` turns a text scene file (JSON) into an MP4 with zero browser/Chromium overhead.
 
 - **Quickstart (read first):** [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md) (1 page) + starter `python3 templates/agent-starter/generate_scene.py out/<project>`. Do not read deep docs upfront.
@@ -25,7 +27,7 @@ Never burn time on full renders, polish, or huge docs before checking a visual d
    - Start via `python3 templates/agent-starter/generate_scene.py out/<project> --check --t 0.2,1.0`, or edit a scene directly.
    - Run the 1-process gate + full-res PNGs together:
      `rustren gate scene.json --allow-warnings --t 0.5,3,6 --save-snapshots preview --error-format json`
-     (`--fix` opt-in only); returns `warnings`, `scene3d`, `layout_issues`, `snapshots` without asset reload/re-render.
+     (`--fix` opt-in only; `gate --draft` / `snapshot --draft` reuse render's 480p-max / ≤12fps downgrade including `scene3d` draft quality); returns `warnings`, `scene3d`, `layout_issues`, `snapshots` without asset reload/re-render.
    - Inspect 2–3 full-res snapshots directly (cap polish **1–2 passes**); never debug with `--sheet` (user presentation only). **Do NOT spawn child visual-QA subagents for normal videos** (never on heavy/inherited models); only delegate bulk ≥6-image audits if context >150k tokens using lightweight `flash` once. Prefer `AGENT-QUICKSTART.md`, `SCHEMA.md`, `rustren inspect-glb`, `rustren capabilities` before searching `src/*.rs`.
    - **Text-only/non-vision agents:** without PNG inspection, run `rustren validate scene.json --strict --error-format json` and `rustren layout scene.json --samples 5 --diagnose --issues-only`; resolve all errors/non-backdrop overlaps before Phase 2.
 2. **Phase 2 — Motion Draft (`--draft`):**
@@ -44,8 +46,8 @@ Never burn time on full renders, polish, or huge docs before checking a visual d
 | Command | Purpose | Key flags |
 |---|---|---|
 | `validate <file>` | Schema + lint check (no render) | `--fix --in-place`, `--error-format json`, `--check-assets` |
-| `gate <file>` | Schema + lint + blank probes + saved snapshots (1 process!) | `--allow-warnings`, `--t 0.5,3`, `--save-snapshots <dir_or.png>`, `--fix`, `--frames N`, `--max-video-cache-mb <N>`, `--video <mp4>`, `--remote [url]`, `--remote-key`, `--error-format json` |
-| `snapshot <file>` | Render PNG(s) at timestamps | `--t 0.5,3,6` (required), `-o`, `--remote [url]`, `--remote-key` (`--sheet` only for user presentation) |
+| `gate <file>` | Schema + lint + blank probes + saved snapshots (1 process!) | `--allow-warnings`, `--t 0.5,3`, `--save-snapshots <dir_or.png>`, `--fix`, `--draft`, `--frames N`, `--max-video-cache-mb <N>`, `--video <mp4>`, `--remote [url]`, `--remote-key`, `--error-format json` |
+| `snapshot <file>` | Render PNG(s) at timestamps | `--t 0.5,3,6` (required), `-o`, `--draft`, `--remote [url]`, `--remote-key` (`--sheet` only for user presentation) |
 | `layout <file>` | Layout boxes/diagnostics JSON (`subject_screen_bbox` for `scene3d`, `ink_bbox` for `vector2d`, canvas pixels; `--diagnose` adds `scene3d_subject_overlap`) | `--t 0.5,3`, `--samples N`, `--diagnose`, `--issues-only` |
 | `inspect-glb <glb>` | List GLB node names, materials, triangles & bounds (no render) | `--json` |
 | `render <file>` | Produce MP4 | `-o`, `--draft`, `--final`, `--crf`, `--preset`, `--composition`, `--remote [url]`, `--remote-key` |
