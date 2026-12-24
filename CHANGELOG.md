@@ -3,6 +3,16 @@
 All notable changes to `rustren` are documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.8.5-rc.1] - 2026-12-24
+
+### Added
+- **`--draft` for `rustren snapshot` & `rustren gate`**: reuses `Scene::apply_draft_preview(480, 12)` (`spp=1, taa_frames=1, csm=1, rt_render_scale=0.5`) locally and forwards `draft` on `--remote` snapshot bundles for fast CPU/remote visual iteration.
+- **`scene3d_subject_overlap` Diagnostic**: `layout --diagnose` and `gate` now detect when a `scene3d` layer's `subject_screen_bbox` overlaps foreground `text` or non-backdrop `container` cards before taking snapshots.
+- **Optional Kaggle Keep-Alive Cell**: added an optional Cell 2 keep-alive monitor in `colab/rustren_gpu_worker.ipynb` for long Kaggle GPU sessions.
+
+### Changed
+- **Compact CLI JSON & Trimmed AI Docs**: compacted `validate --strict --error-format json` (-58%), `gate --error-format json` (-53%), and `inspect-glb --json` (-45%) output, raised `MAX_ANIMATIONS_PER_LAYER` from 64 to 256 (plus merged `examples/showreel.json` HUD keyframes), and deduplicated `AGENT-QUICKSTART.md`, `SKILL.md`, `AGENTS.md`, `SCHEMA.md`, and `REFERENCE.md` (-35% to -50% tokens).
+
 ## [0.8.4] - 2026-12-23
 
 ### Added
