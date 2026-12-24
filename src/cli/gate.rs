@@ -190,7 +190,7 @@ pub(crate) fn cmd_validate(
                 "warnings": warnings,
                 "scene3d": scene3d_audits,
             });
-            println!("{}", serde_json::to_string_pretty(&payload)?);
+            println!("{}", serde_json::to_string(&payload)?);
         }
         ErrorFormat::Text => {
             for w in &warnings {
@@ -773,7 +773,7 @@ pub(crate) fn cmd_gate(
                 "layout_issues": layout_issues,
                 "snapshots": snapshots,
             });
-            println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+            println!("{}", serde_json::to_string(&payload).unwrap());
         }
     }
     if verdict == "FAIL" {

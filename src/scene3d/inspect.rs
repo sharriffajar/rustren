@@ -27,6 +27,7 @@ pub struct GlbNodeSummary {
     pub has_mesh: bool,
     pub object_count: usize,
     pub triangles: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub materials: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bounds: Option<GlbBounds>,
@@ -47,6 +48,7 @@ pub struct GlbInspectReport {
     pub animation_duration_sec: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bounds: Option<GlbBounds>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub materials: Vec<String>,
     pub nodes: Vec<GlbNodeSummary>,
 }

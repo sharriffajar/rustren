@@ -50,6 +50,7 @@ pub enum LayoutDiagnosticKind {
     CanvasEdgeClipped,
     ContainerOverflow,
     SiblingOverlap,
+    Scene3dSubjectOverlap,
     UnexpectedTextWrap,
 }
 
@@ -107,7 +108,96 @@ pub fn diagnose_layout_at_time(
     let canvas_h = scene.canvas.height as f32;
 
     collect_diagnostics_for_siblings(scene, &layout, None, canvas_w, canvas_h, &mut diagnostics);
+    let mut flat_layers = Vec::new();
+    collect_all_layers(&layout, &mut flat_layers);
+    collect_scene3d_subject_overlaps(&flat_layers, canvas_w, canvas_h, &mut diagnostics);
     Ok(diagnostics)
+}
+
+fn collect_all_layers<'a>(siblings: &'a [LayerLayoutInfo], out: &mut Vec<&'a LayerLayoutInfo>) {
+    for layer in siblings {
+        out.push(layer);
+        collect_all_layers(&layer.children, out);
+    }
+}
+
+fn is_ancestor_path(ancestor: &str, descendant: &str) -> bool {
+    descendant
+        .strip_prefix(ancestor)
+        .is_some_and(|rest| rest.starts_with(".children["))
+}
+
+fn is_non_backdrop_container(
+    layer: &LayerLayoutInfo,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> bool {
+    layer.layer_type == "container"
+        && !(layer.w >= canvas_w * 0.8 && layer.h >= canvas_h * 0.8)
+}
+
+fn collect_scene3d_subject_overlaps(
+    layers: &[&LayerLayoutInfo],
+    canvas_w: f32,
+    canvas_h: f32,
+    out: &mut Vec<LayoutDiagnostic>,
+) {
+    for (subject_idx, subject) in layers.iter().enumerate() {
+        if subject.layer_type != "scene3d" || subject.opacity <= 0.05 {
+            continue;
+        }
+        let Some(bbox) = subject.subject_screen_bbox else {
+            continue;
+        };
+        if !bbox.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let [sx0, sy0, sx1, sy1] = bbox;
+        if sx1 <= sx0 || sy1 <= sy0 {
+            continue;
+        }
+        for (target_idx, target) in layers.iter().enumerate() {
+            if target_idx <= subject_idx
+                || target.opacity <= 0.05
+                || target.w <= 0.0
+                || target.h <= 0.0
+            {
+                continue;
+            }
+            if target.layer_type != "text"
+                && !is_non_backdrop_container(target, canvas_w, canvas_h)
+            {
+                continue;
+            }
+            if subject.path == target.path
+                || is_ancestor_path(&target.path, &subject.path)
+                || is_ancestor_path(&subject.path, &target.path)
+            {
+                continue;
+            }
+            let overlap_x0 = sx0.max(target.x);
+            let overlap_y0 = sy0.max(target.y);
+            let overlap_x1 = sx1.min(target.x + target.w);
+            let overlap_y1 = sy1.min(target.y + target.h);
+            let overlap_w = overlap_x1 - overlap_x0;
+            let overlap_h = overlap_y1 - overlap_y0;
+            if overlap_w > 2.0 && overlap_h > 2.0 {
+                out.push(LayoutDiagnostic {
+                    kind: LayoutDiagnosticKind::Scene3dSubjectOverlap,
+                    path: target.path.clone(),
+                    name: target.name.clone(),
+                    message: format!(
+                        "3D subject of {} overlaps {} {} ({:.1}x{:.1}px)",
+                        subject.path, target.layer_type, target.path, overlap_w, overlap_h
+                    ),
+                    x: overlap_x0,
+                    y: overlap_y0,
+                    w: overlap_w,
+                    h: overlap_h,
+                });
+            }
+        }
+    }
 }
 
 fn find_layer_by_path<'a>(scene: &'a Scene, path: &str) -> Option<&'a Layer> {

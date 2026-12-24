@@ -19,7 +19,7 @@ Browserless video render engine in Rust — built to be **fast** and **predictab
 | :--- | :--- | :--- |
 | **Visual Browser Editor** | Interactive editing, BYOK AI Director, Frame Notes, 44 free assets | [Rustren Studio](https://nvm.web.id/rustren/studio/) |
 | **CLI (`rustren`)** | Zero-clone prebuilt binary (`.exe`/Linux/macOS/Termux), 150+ fps MP4, `rustren update` self-updater | [Quick Install](#quick-install-prebuilt-binary--no-rust-or-git-clone-required) |
-| **AI Agent / MCP** | Claude Code, Cursor, Antigravity (pair with LottieFiles Creator MCP) | `rustren mcp` + [SKILL.md](SKILL.md) |
+| **AI Agent / MCP** | Claude Code, Cursor, Antigravity (pair with LottieFiles Creator MCP) | `rustren mcp` + [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md) |
 | **HTTP Render API** | Serverless / programmatic cloud MP4 & `/snapshot` rendering | `rustren serve` / [`llms.txt`](https://nvm.web.id/rustren/llms.txt) |
 
 > **Pipeline:** `JSON` → **Compiler (IR)** → **Schema Validate** → **Preview (`snapshot` / `layout`)** → **Renderer** → `MP4`
@@ -32,12 +32,12 @@ curl -fsSL https://raw.githubusercontent.com/sharriffajar/rustren/main/scripts/i
 # irm https://raw.githubusercontent.com/sharriffajar/rustren/main/scripts/install.ps1 | iex
 
 rustren doctor                  # verify ffmpeg, runtime, skills & update status
-rustren init my-video           # scaffold ready-to-render project (--template 2d|html|three)
+rustren init my-video           # scaffold ready-to-render project (--template 2d)
 rustren render my-video/scene.json -o out.mp4
 rustren update                  # self-update prebuilt binary + 3D runtime + skills (no Cargo!)
 ```
 
-`rustren` compiles declarative **JSON** scenes into MP4 videos or PNG frame snapshots without spawning a headless browser, DOM, or Chromium engine. Pre-encode raster frames are deterministic and inspectable at every stage. See [SCHEMA.md](SCHEMA.md) for the full scene reference and [SKILL.md](SKILL.md) for the AI agent playbook.
+`rustren` compiles declarative **JSON** scenes into MP4 videos or PNG snapshots without a headless browser, DOM, or Chromium engine. Pre-encode raster frames are deterministic and inspectable. See [SCHEMA.md](SCHEMA.md) for the scene reference and [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md) for the AI agent playbook.
 
 ## Teaser — Rustren Showreel (31.8s, 24fps, 7 Acts — 2D + Jolteon 3D + Clipen 2D)
 **100% Rust, no browser, no GPU required. `JSON in → MP4 out.`**
@@ -112,7 +112,6 @@ rustren diff before.json after.json --structural
 | **Remotion (React + Chromium)** | Mature React ecosystem, but requires Node.js + Chromium runtime and executes arbitrary JS rather than a validated declarative schema. |
 | **Raw `ffmpeg` filter_complex** | Zero browser overhead, but fragile for complex Flexbox layouts, rich typography, 2.5D transforms, and AI-authored iterative editing. |
 
-### Non-Goals
 ## Input Format (JSON)
 `rustren` compiles one strict declarative JSON scene format to its Intermediate Representation (IR):
 - **JSON (`.json`)**: Compact declarative scene schema for AI generation and programmatic pipelines.
@@ -371,7 +370,7 @@ Browse [examples/](examples) for full scenes you can validate or render directly
 
 ## Documentation & Testing
 - Full schema reference: [SCHEMA.md](SCHEMA.md) & [schema.json](schema.json)
-- AI agent skill (workflow, rules): [SKILL.md](SKILL.md) & [REFERENCE.md](REFERENCE.md)
+- AI agent quickstart: [AGENT-QUICKSTART.md](AGENT-QUICKSTART.md) & [REFERENCE.md](REFERENCE.md)
 - Run unit & conformance tests:
 ```bash
 cargo test --release

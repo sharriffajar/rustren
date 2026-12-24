@@ -16,8 +16,10 @@ pub struct Scene3dAudit {
     pub probe_width: u32,
     pub probe_height: u32,
     /// Projected subject bbox in canvas pixels, clamped to layer/canvas rect.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub subject_screen_bbox: Option<[f32; 4]>,
     pub strict_pass: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<String>,
     pub nan_count: u32,
     pub clip_border_px: u32,
@@ -198,7 +200,6 @@ fn walk_layers(
                     let mut y_p95 = 0.0f32;
                     let mut black_pct = 0.0f32;
                     let mut blown_pct = 0.0f32;
-                    let mut last_summary = String::new();
                     let mut subject_screen_bbox: Option<[f32; 4]> = None;
                     let has_dist_anim = camera_dist.is_some()
                         || layer
@@ -340,19 +341,34 @@ fn walk_layers(
                         y_p95 = y_p95.max(frame.audit.y_p95);
                         black_pct = black_pct.max(frame.audit.black_pct);
                         blown_pct = blown_pct.max(frame.audit.blown_pct);
-                        last_summary = frame.summary;
                     }
                     let n = times.len().max(1) as f32;
-                    let summary = if times.len() > 1 {
-                        format!(
-                            "{last_summary} (samples={} [{:.2}s..{:.2}s])",
+                    let clear = if cam_clear_m.is_finite() {
+                        cam_clear_m
+                    } else {
+                        0.0
+                    };
+                    let y_p05_val = if y_p05.is_finite() { y_p05 } else { 0.0 };
+                    let mut summary = format!(
+                        "strict={} clip={}px nan={} clear={:.2}m Y={:.2}/{:.2}/{:.2} black={:.1}% blown={:.1}%",
+                        if all_pass { "PASS" } else { "FAIL" },
+                        clip_border_px,
+                        nan_count,
+                        clear,
+                        y_p05_val,
+                        y_p50_sum / n,
+                        y_p95,
+                        black_pct,
+                        blown_pct
+                    );
+                    if times.len() > 1 {
+                        summary.push_str(&format!(
+                            " samples={} [{:.2}s..{:.2}s]",
                             times.len(),
                             times[0],
                             times[times.len() - 1]
-                        )
-                    } else {
-                        last_summary
-                    };
+                        ));
+                    }
                     Ok(Scene3dAudit {
                         path: path.clone(),
                         src: src.clone(),
@@ -365,13 +381,9 @@ fn walk_layers(
                         failures,
                         nan_count,
                         clip_border_px,
-                        cam_clear_m: if cam_clear_m.is_finite() {
-                            cam_clear_m
-                        } else {
-                            0.0
-                        },
+                        cam_clear_m: clear,
                         cam_inside,
-                        y_p05: if y_p05.is_finite() { y_p05 } else { 0.0 },
+                        y_p05: y_p05_val,
                         y_p50: y_p50_sum / n,
                         y_p95,
                         black_pct,

@@ -1196,6 +1196,67 @@ fn layout_reports_scene3d_subject_screen_bbox_in_canvas_pixels() {
 }
 
 #[test]
+fn layout_diagnose_flags_scene3d_subject_overlapping_ui_only() {
+    let glb = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/mesh_cube.glb")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let scene_json = serde_json::json!({
+        "schema_version": "1.2",
+        "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0, "background": "#112233" },
+        "layers": [
+            {
+                "type": "scene3d", "name": "hero", "x": 40.0, "y": 30.0,
+                "width": 240.0, "height": 180.0, "src": glb,
+                "engine": "fast", "spp": 1, "strict": false, "transparent": true
+            },
+            {
+                "type": "text", "name": "headline", "x": 120.0, "y": 100.0,
+                "content": "OVERLAP", "font_size": 24, "color": "#FFFFFF", "max_width": 120
+            },
+            {
+                "type": "container", "name": "partial_card", "x": 150.0, "y": 130.0,
+                "width": 60.0, "height": 40.0, "children": []
+            },
+            {
+                "type": "container", "name": "full_backdrop", "x": 0.0, "y": 0.0,
+                "width": 320.0, "height": 240.0, "children": []
+            }
+        ]
+    });
+    let scene: Scene = serde_json::from_value(scene_json).unwrap();
+    let cache = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!(
+        "rustren_layout_scene3d_overlap_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let assets = AssetStore::load_for_layout_with_base(&scene, &cache, None).unwrap();
+    let diags = diagnose_layout_at_time(&scene, &assets, 0.0).unwrap();
+    let overlap_paths: Vec<&str> = diags
+        .iter()
+        .filter(|d| d.kind == LayoutDiagnosticKind::Scene3dSubjectOverlap)
+        .map(|d| d.path.as_str())
+        .collect();
+    assert!(
+        overlap_paths.contains(&"layers[1]"),
+        "text overlap must be reported: {diags:?}"
+    );
+    assert!(
+        overlap_paths.contains(&"layers[2]"),
+        "non-backdrop container overlap must be reported: {diags:?}"
+    );
+    assert!(
+        !overlap_paths.contains(&"layers[3]"),
+        "full-canvas backdrop container must be ignored: {diags:?}"
+    );
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+#[test]
 fn layout_reports_vector2d_ink_bbox_in_canvas_pixels() {
     let _cache_guard = crate::vector2d::cache::VECTOR2D_CACHE_TEST_LOCK
         .lock()

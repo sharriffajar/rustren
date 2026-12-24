@@ -727,6 +727,81 @@ fn layout_diagnose_excludes_vector2d_and_scene3d_backdrops() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn layout_and_gate_report_scene3d_subject_overlap() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!("rustren_cli_subject_overlap_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cube = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/mesh_cube.glb")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let scene = dir.join("scene.json");
+    std::fs::write(
+        &scene,
+        serde_json::json!({
+            "schema_version": "1.2",
+            "canvas": { "width": 320, "height": 240, "fps": 30, "duration_secs": 1.0, "background": "#09111D" },
+            "layers": [
+                {
+                    "type": "scene3d", "name": "hero", "x": 40, "y": 30, "width": 240, "height": 180,
+                    "src": cube, "engine": "fast", "spp": 1, "strict": false, "transparent": true
+                },
+                {
+                    "type": "text", "name": "headline", "x": 120, "y": 100,
+                    "content": "OVERLAP", "font_size": 24, "color": "#FFFFFF", "max_width": 120
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let layout = run(&[
+        "layout",
+        scene.to_str().unwrap(),
+        "--t",
+        "0.5",
+        "--diagnose",
+        "--issues-only",
+    ]);
+    assert_eq!(exit_code(&layout), 0, "{}", stderr(&layout));
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&layout)).unwrap();
+    let diagnostics = payload["issues_by_time"][0]["diagnostics"]
+        .as_array()
+        .expect("diagnostics array");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d["kind"] == "scene3d_subject_overlap"),
+        "expected scene3d_subject_overlap: {payload}"
+    );
+
+    let gate = run(&[
+        "gate",
+        scene.to_str().unwrap(),
+        "--allow-warnings",
+        "--t",
+        "0.5",
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&gate), 0, "{} {}", stdout(&gate), stderr(&gate));
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&gate)).unwrap();
+    assert!(
+        payload["layout_issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["kind"] == "scene3d_subject_overlap"),
+        "expected gate layout_issues to report subject overlap: {payload}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn unique_gate_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "rustren_gate_test_{}_{}_{}",

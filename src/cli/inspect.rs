@@ -438,7 +438,7 @@ pub(crate) fn cmd_inspect_glb(input: PathBuf, json: bool) -> Result<()> {
         Err(e) => fail(&error_format, "inspect_glb_failed", &e, 1),
     };
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        println!("{}", serde_json::to_string(&report)?);
         return Ok(());
     }
     println!(
