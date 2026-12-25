@@ -139,7 +139,7 @@ rustren render examples/showreel.json -o showreel.mp4
 - **Optional web layers**: `web` layers call an external `cef-rs-renderer` sidecar (`RUSTREN_CEF_BIN` or `PATH`); rustren never links `libcef.so` or a `cef` crate. Scenes without `web` layers have zero sidecar overhead/dependency.
 
 ### Quick Install (Prebuilt Binary — No Rust or Git Clone Required)
-Always installs the latest prebuilt binary (`.exe` / Linux `x86_64` & `aarch64` / macOS Apple Silicon / Android Termux) + companion 3D runtime + all 12 agent skills. Upgrade anytime with `rustren update` (SHA-256 verified self-update):
+Always installs the latest prebuilt binary (`.exe` / Linux `x86_64` & `aarch64` / macOS Apple Silicon / Android Termux) + companion 3D runtime + the root and genre agent skills registered in [skills/manifest.json](skills/manifest.json). Upgrade anytime with `rustren update` (SHA-256 verified self-update):
 
 **Linux (`x86_64`) / macOS (`Apple Silicon`) / Android Termux (`aarch64`):**
 ```bash
@@ -160,7 +160,7 @@ cargo install rustren
 ```bash
 npx skills add sharriffajar/rustren
 ```
-Installs the root `rustren` skill plus all 1 genre skills registered in [skills/manifest.json](skills/manifest.json) (`lyric-video`).
+Installs the root `rustren` skill plus 1 genre skill registered in [skills/manifest.json](skills/manifest.json) (`lyric-video`).
 
 ### Build from Source
 ```bash

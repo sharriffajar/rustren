@@ -6,20 +6,59 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  scripts-and-sdk:
+    name: Scripts, SDK & Skill Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell installer syntax
+        run: sh -n scripts/install.sh
+      - name: Run JS toolkit tests
+        run: node -v && node --test tests/*.test.mjs
+      - name: Run Python SDK & skill tests
+        run: python3 -m unittest tests/test_python_sdk_agent_loop.py skills/lyric-video/tests/test_build_lyric.py -v
+      - name: Check generated SDK parity with schema.json
+        run: python3 scripts/gen_sdk.py --check
+
   test-and-build:
+    name: Clippy, Test & Build (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Run clippy
-        run: cargo clippy --all-targets
+      - name: Run clippy (default features)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Run clippy (gpu feature)
+        run: cargo clippy --all-targets --features gpu -- -D warnings
       - name: Test slim CLI build (no server/studio deps)
         run: cargo test --no-default-features
-      - name: Run unit & conformance tests
-        run: cargo test
+      - name: Run unit & conformance tests (default + gpu)
+        run: cargo test --features gpu
       - name: Build release-fast binary
         run: cargo build --profile release-fast
+      - name: Validate showreel example
+        run: ./target/release-fast/rustren validate examples/showreel.json --check-assets=true
+
+  cross-platform-check:
+    name: Check (${{ matrix.os }}, gpu)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-14]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check all targets with GPU feature
+        run: cargo check --all-targets --features gpu

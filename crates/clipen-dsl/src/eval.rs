@@ -1216,7 +1216,7 @@ impl Env<'_> {
                         .get("shoulder")
                         .map(Val::as_num)
                         .transpose()?
-                        .unwrap_or_else(|| if elbow.x >= target.x { 22.0 } else { -22.0 });
+                        .unwrap_or(if elbow.x >= target.x { 22.0 } else { -22.0 });
                     let arrow = kw.get("arrow").map(Val::as_num).transpose()?.unwrap_or(3.2);
                     let text_size = kw.get("size").map(Val::as_num).transpose()?.unwrap_or(5.5);
                     let (mut p, lbl_pos) = callout_leader(target, elbow, shoulder, arrow);

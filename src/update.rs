@@ -743,7 +743,7 @@ fn sync_agent_skills_from_runtime(share_dir: &Path) -> usize {
     }
     let rustren_skill_dir = claude_root.join("rustren");
     let _ = fs::create_dir_all(&rustren_skill_dir);
-    for doc in ["SKILL.md", "REFERENCE.md", "HTML.md"] {
+    for doc in ["SKILL.md", "REFERENCE.md"] {
         let src = share_dir.join(doc);
         if src.is_file() {
             let _ = fs::copy(&src, rustren_skill_dir.join(doc));

@@ -119,8 +119,13 @@ fn skills_manifest_matches_repo_directory_installers_and_readme() {
         "README.md must reference skills/manifest.json"
     );
     if !manifest_genres.is_empty() {
+        let expected_phrase = if manifest_genres.len() == 1 {
+            "1 genre skill".to_string()
+        } else {
+            format!("all {} genre skills", manifest_genres.len())
+        };
         assert!(
-            readme.contains(&format!("all {} genre skills", manifest_genres.len())),
+            readme.contains(&expected_phrase),
             "README.md genre skill count is out of sync with skills/manifest.json ({})",
             manifest_genres.len()
         );
