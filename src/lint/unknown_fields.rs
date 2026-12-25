@@ -81,6 +81,78 @@ pub fn validate_no_unknown_fields(raw: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn suggest_allowed_key<'a>(key: &str, allowed_sets: &[&[&'a str]]) -> Option<&'a str> {
+    let candidates: &[&str] = match key {
+        "align" | "alignment" | "textAlign" => &["text_align", "align_items"],
+        "width" | "maxWidth" => &["max_width"],
+        "id" => &["name"],
+        "text" => &["content"],
+        "fontSize" => &["font_size"],
+        "fontFamily" => &["font_family"],
+        "fontWeight" => &["font_weight"],
+        "lineHeight" => &["line_height"],
+        "letterSpacing" => &["letter_spacing"],
+        "borderRadius" | "border_radius" | "corner_radius" => &["radius"],
+        "bg" | "bg_color" | "background_color" => &["background", "color"],
+        "fill" | "colour" => &["color"],
+        "start" | "start_secs" => &["start_sec"],
+        "end" | "end_secs" => &["end_sec"],
+        "duration" | "duration_sec" => &["duration_secs"],
+        _ => &[],
+    };
+    for &cand in candidates {
+        for set in allowed_sets {
+            if let Some(&found) = set.iter().find(|&&a| a == cand) {
+                return Some(found);
+            }
+        }
+    }
+    let key_lc = key.to_ascii_lowercase();
+    let mut best: Option<(&'a str, usize)> = None;
+    for set in allowed_sets {
+        for &cand in *set {
+            let dist = levenshtein_le(&key_lc, cand, 2);
+            if let Some(d) = dist
+                && best.is_none_or(|(_, bd)| d < bd)
+            {
+                best = Some((cand, d));
+            }
+        }
+    }
+    best.map(|(c, _)| c)
+}
+
+fn levenshtein_le(a: &str, b: &str, max_dist: usize) -> Option<usize> {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len().abs_diff(b.len()) > max_dist {
+        return None;
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
+    for (i, &ac) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        let mut row_min = curr[0];
+        for (j, &bc) in b.iter().enumerate() {
+            let cost = usize::from(ac != bc);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+            row_min = row_min.min(curr[j + 1]);
+        }
+        if row_min > max_dist {
+            return None;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    (prev[b.len()] <= max_dist).then_some(prev[b.len()])
+}
+
+fn format_hint(suggestion: Option<&str>) -> String {
+    match suggestion {
+        Some(s) => format!("not defined in schema; did you mean '{s}'?"),
+        None => "not defined in schema".to_string(),
+    }
+}
+
 fn check_allowed_keys(
     obj: &Map<String, Value>,
     path: &str,
@@ -88,7 +160,8 @@ fn check_allowed_keys(
 ) -> anyhow::Result<()> {
     for key in obj.keys() {
         if !allowed.contains(&key.as_str()) {
-            anyhow::bail!("Unknown field '{path}.{key}' (not defined in schema)");
+            let hint = format_hint(suggest_allowed_key(key, &[allowed]));
+            anyhow::bail!("Unknown field '{path}.{key}' ({hint})");
         }
     }
     Ok(())
@@ -407,9 +480,8 @@ fn check_layers_unknown_fields(layers: &[Value], prefix: &str) -> anyhow::Result
         };
         for key in obj.keys() {
             if !COMMON_LAYER_FIELDS.contains(&key.as_str()) && !extra.contains(&key.as_str()) {
-                anyhow::bail!(
-                    "Unknown field '{path}.{key}' on type '{kind}' (not defined in schema)"
-                );
+                let hint = format_hint(suggest_allowed_key(key, &[extra, COMMON_LAYER_FIELDS]));
+                anyhow::bail!("Unknown field '{path}.{key}' on type '{kind}' ({hint})");
             }
         }
         check_sub_obj(
@@ -502,4 +574,49 @@ fn check_layers_unknown_fields(layers: &[Value], prefix: &str) -> anyhow::Result
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_field_suggests_common_aliases_and_typos() {
+        let cases = [
+            (
+                r#"{"canvas":{"width":320,"height":180,"fps":24,"duration_secs":1.0},"layers":[{"type":"text","content":"Hi","align":"center"}]}"#,
+                "did you mean 'text_align'?",
+            ),
+            (
+                r#"{"canvas":{"width":320,"height":180,"fps":24,"duration_secs":1.0},"layers":[{"type":"text","content":"Hi","width":200}]}"#,
+                "did you mean 'max_width'?",
+            ),
+            (
+                r##"{"canvas":{"width":320,"height":180,"fps":24,"duration_secs":1.0},"layers":[{"type":"rect","id":"hero","x":0,"y":0,"width":10,"height":10,"color":"#fff"}]}"##,
+                "did you mean 'name'?",
+            ),
+            (
+                r##"{"canvas":{"width":320,"height":180,"fps":24,"duration_secs":1.0},"layers":[{"type":"rect","x":0,"y":0,"width":10,"height":10,"colour":"#fff"}]}"##,
+                "did you mean 'color'?",
+            ),
+            (
+                r#"{"canvas":{"width":320,"height":180,"fps":24,"duration":1.0},"layers":[]}"#,
+                "did you mean 'duration_secs'?",
+            ),
+        ];
+        for (raw, expected) in cases {
+            let err = validate_no_unknown_fields(raw).unwrap_err().to_string();
+            assert!(err.contains(expected), "expected '{expected}' in: {err}");
+        }
+
+        let bogus = validate_no_unknown_fields(
+            r#"{"canvas":{"width":320,"height":180,"fps":24,"duration_secs":1.0},"layers":[{"type":"rect","bogus":1}]}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            !bogus.contains("did you mean"),
+            "unexpected suggestion for bogus: {bogus}"
+        );
+    }
 }
