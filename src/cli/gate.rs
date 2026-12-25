@@ -294,6 +294,10 @@ pub(crate) fn cmd_gate(
 
     let started = Instant::now();
     let (mut scene, _format) = compile_and_validate(&input, composition.as_deref(), &error_format);
+    // Lint against the authored full-resolution scene so --draft downscaling
+    // does not shrink font sizes into false-positive warnings.
+    let mut warnings =
+        lint::collect_scene_warnings(&scene, strict_determinism, true, input.parent());
     if draft {
         scene.apply_draft_preview(480, 12);
     }
@@ -364,8 +368,6 @@ pub(crate) fn cmd_gate(
         ),
     )];
 
-    let mut warnings =
-        lint::collect_scene_warnings(&scene, strict_determinism, true, input.parent());
     let scene3d_audits = collect_scene3d_audits(&scene, input.parent(), &mut warnings);
     let warning_texts: Vec<String> = warnings.iter().map(|w| w.to_text()).collect();
     stages.push(if warning_texts.is_empty() {
@@ -785,4 +787,54 @@ pub(crate) fn cmd_gate(
         std::process::exit(1);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summarize_items_truncates_after_three() {
+        let short = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(summarize_items(&short, "issue(s)"), "2 issue(s): a; b");
+
+        let long = vec![
+            "a".to_string(),
+            "b".to_string(),
+            "c".to_string(),
+            "d".to_string(),
+            "e".to_string(),
+        ];
+        assert_eq!(
+            summarize_items(&long, "issue(s)"),
+            "5 issue(s): a; b; c; (+2 more)"
+        );
+    }
+
+    #[test]
+    fn frame_luma_std_distinguishes_flat_and_contrast_frames() {
+        assert_eq!(frame_luma_std(&[]), 0.0);
+
+        let flat: Vec<u8> = [40u8, 80, 120, 255].repeat(16);
+        assert!(frame_luma_std(&flat) < 1e-6);
+
+        let mut contrast = Vec::with_capacity(16 * 4);
+        for i in 0..16 {
+            let v = if i % 2 == 0 { 0u8 } else { 255u8 };
+            contrast.extend_from_slice(&[v, v, v, 255]);
+        }
+        assert!(frame_luma_std(&contrast) > 100.0);
+    }
+
+    #[test]
+    fn collect_scene3d_audits_skips_scenes_without_3d_layers() {
+        let scene: crate::schema::Scene = serde_json::from_str(
+            r##"{"schema_version":"1.2","canvas":{"width":320,"height":180,"fps":24,"duration_secs":1.0},"layers":[{"type":"rect","x":0,"y":0,"width":40,"height":40,"color":"#FFFFFF"}]}"##,
+        )
+        .unwrap();
+        let mut warnings = Vec::new();
+        let audits = collect_scene3d_audits(&scene, None, &mut warnings);
+        assert!(audits.is_empty());
+        assert!(warnings.is_empty());
+    }
 }

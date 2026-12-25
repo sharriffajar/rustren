@@ -152,6 +152,8 @@ irm https://raw.githubusercontent.com/sharriffajar/rustren/main/scripts/install.
 ```
 
 ### Install via Cargo (`crates.io`)
+> **Note:** Starting in `v0.8.x`, `rustren` depends on vendored local path crates (`jolteon-*`, `clipen-*`) without published crates.io versions. For the latest release, use the prebuilt binary installer above or [Build from Source](#build-from-source); `cargo install rustren` may install an older published version until those sub-crates are published.
+
 ```bash
 cargo install rustren
 ```

@@ -44,6 +44,11 @@ jobs:
         run: cargo test --no-default-features
       - name: Run unit & conformance tests (default + gpu)
         run: cargo test --features gpu
+      - name: Run vendored Jolteon & Clipen crate tests
+        run: |
+          for c in jolteon-ir jolteon-cpu clipen-geom clipen-topo clipen-text clipen-export clipen-dsl; do
+            cargo test --manifest-path "crates/$c/Cargo.toml" --target-dir target
+          done
       - name: Build release-fast binary
         run: cargo build --profile release-fast
       - name: Validate showreel example

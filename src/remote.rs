@@ -1091,5 +1091,68 @@ mod tests {
         assert_eq!(t.base_url, "https://demo.trycloudflare.com");
         assert_eq!(t.api_key.as_deref(), Some("sec"));
         assert!(resolve_remote_target(Some("ftp://bad.host"), None).is_err());
+        assert!(resolve_remote_target(Some("   "), None).is_err());
+        assert!(resolve_remote_target(Some("example.com"), None).is_err());
+    }
+
+    #[test]
+    fn test_extract_rejects_corrupt_zip_and_missing_scene_json() {
+        let dst = temp_test_dir("corrupt_zip");
+        assert!(extract_scene_bundle(b"not a zip archive", &dst).is_err());
+
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = zip::write::FileOptions::default();
+        w.start_file("assets/only.txt", opts).unwrap();
+        w.write_all(b"hello").unwrap();
+        let no_scene = w.finish().unwrap().into_inner();
+        assert!(extract_scene_bundle(&no_scene, &dst).is_err());
+
+        let _ = fs::remove_dir_all(&dst);
+    }
+
+    #[test]
+    fn test_percent_encode_query_preserves_unreserved_and_commas() {
+        assert_eq!(
+            percent_encode_query("0.0,1.5 hello/world~v1"),
+            "0.0,1.5%20hello%2Fworld~v1"
+        );
+    }
+
+    #[test]
+    fn test_ureq_error_retry_and_formatting() {
+        for code in [502u16, 503, 504] {
+            let err = ureq::Error::Status(code, ureq::Response::new(code, "Err", "").unwrap());
+            assert!(is_transient_ureq_error(&err), "expected {code} transient");
+        }
+        for code in [400u16, 401, 403, 404, 500] {
+            let err = ureq::Error::Status(code, ureq::Response::new(code, "Err", "").unwrap());
+            assert!(
+                !is_transient_ureq_error(&err),
+                "expected {code} non-transient"
+            );
+        }
+
+        let json_err = ureq::Error::Status(
+            401,
+            ureq::Response::new(401, "Unauthorized", r#"{"error":"bad token"}"#).unwrap(),
+        );
+        let msg = format_ureq_error(json_err, "render").to_string();
+        assert!(msg.contains("HTTP 401") && msg.contains("bad token"), "{msg}");
+
+        let long_body = "x".repeat(400);
+        let plain_err = ureq::Error::Status(
+            502,
+            ureq::Response::new(502, "Bad Gateway", &long_body).unwrap(),
+        );
+        let plain_msg = format_ureq_error(plain_err, "snapshot").to_string();
+        assert!(plain_msg.contains("HTTP 502"), "{plain_msg}");
+        assert!(plain_msg.len() < 360, "expected truncated body: {}", plain_msg.len());
+
+        let empty_err =
+            ureq::Error::Status(503, ureq::Response::new(503, "Unavailable", "").unwrap());
+        assert_eq!(
+            format_ureq_error(empty_err, "health").to_string(),
+            "health failed with HTTP 503"
+        );
     }
 }

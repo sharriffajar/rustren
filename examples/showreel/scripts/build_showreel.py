@@ -328,11 +328,11 @@ r_inner = circle(r=ring3, at=(640, 360)) | no_fill() | stroke("#38BDF8", width=1
         "type": "scene3d", "src": GYRO_GLB,
         "x": 0, "y": 0, "width": 1280, "height": 720,
         "studio_preset": "clean_white", "studio_cyclorama": True, "transparent": False,
-        "cyclorama_color": "#BFCAD9", "cyclorama_roughness": 0.92,
-        "key_intensity": 4.6, "rim_intensity": 0.45, "exposure_ev": -0.75,
+        "cyclorama_color": "#A0B0C4", "cyclorama_roughness": 0.92,
+        "key_intensity": 4.6, "rim_intensity": 0.45, "exposure_ev": -1.35,
         "spp": 2, "taa_frames": 1, "csm_cascades": 2,
-        "camera_az": -32.0, "camera_el": 16.0, "camera_fov": 42.0, "camera_dist": 2.26,
-        "camera_target": [-0.24, -0.14, 0.0],
+        "camera_az": -32.0, "camera_el": 16.0, "camera_fov": 42.0, "camera_dist": 2.65,
+        "camera_target": [-0.24, -0.10, -0.02],
         "start_sec": a3_start, "end_sec": a3_end,
         # GLOBAL TIME (a3_start .. a3_end) matching rustren v0.8+ scene3d clock
         "node_transforms": [

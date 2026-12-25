@@ -667,6 +667,42 @@ fn snapshot_and_gate_draft_apply_render_draft_downgrade() {
 }
 
 #[test]
+fn gate_draft_does_not_emit_false_positive_font_size_warnings() {
+    let dir = unique_gate_dir("draft_font_lint");
+    let scene = write_gate_scene(
+        &dir,
+        "scene.json",
+        r##"{
+            "schema_version": "1.2",
+            "canvas": { "width": 1280, "height": 720, "fps": 24, "duration_secs": 1.0, "background": "#0F172A" },
+            "layers": [
+                { "type": "rect", "x": 40, "y": 40, "width": 400, "height": 120, "color": "#1E293B" },
+                { "type": "text", "content": "16px stays valid in draft", "x": 60, "y": 80, "max_width": 360, "font_size": 16, "color": "#FFFFFF" }
+            ]
+        }"##,
+    );
+    let gate_png = dir.join("draft.png");
+    let gate = run(&[
+        "gate",
+        scene.to_str().unwrap(),
+        "--draft",
+        "--t",
+        "0.0",
+        "--save-snapshots",
+        gate_png.to_str().unwrap(),
+        "--error-format",
+        "json",
+    ]);
+    assert_eq!(exit_code(&gate), 0, "{} {}", stdout(&gate), stderr(&gate));
+    let payload: serde_json::Value = serde_json::from_str(&stdout(&gate)).unwrap();
+    assert_eq!(payload["ok"], true, "{payload}");
+    assert_eq!(payload["verdict"], "PASS", "{payload}");
+    assert_eq!(payload["warnings"].as_array().unwrap().len(), 0, "{payload}");
+    assert_eq!(png_dimensions(&gate_png), (854, 480));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn layout_supports_multi_timestamps_samples_and_issues_only() {
     let dir = std::env::temp_dir().join(format!("rustren_cli_layout_times_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

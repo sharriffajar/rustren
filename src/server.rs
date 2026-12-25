@@ -1644,4 +1644,119 @@ mod tests {
         let _ = tokio::fs::remove_dir_all(&tmp).await;
         res.unwrap();
     }
+
+    #[test]
+    fn test_check_auth_bearer_x_api_key_and_rejections() {
+        let empty = HeaderMap::new();
+        assert!(check_auth(&empty, &None).is_ok());
+
+        let secret = Some("top-secret".to_string());
+        let err = check_auth(&empty, &secret).unwrap_err();
+        assert_eq!(err.status(), StatusCode::UNAUTHORIZED);
+
+        let mut bearer = HeaderMap::new();
+        bearer.insert(header::AUTHORIZATION, "Bearer top-secret".parse().unwrap());
+        assert!(check_auth(&bearer, &secret).is_ok());
+
+        let mut xkey = HeaderMap::new();
+        xkey.insert("x-api-key", "top-secret".parse().unwrap());
+        assert!(check_auth(&xkey, &secret).is_ok());
+
+        let mut wrong = HeaderMap::new();
+        wrong.insert(header::AUTHORIZATION, "Bearer nope".parse().unwrap());
+        assert_eq!(
+            check_auth(&wrong, &secret).unwrap_err().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[test]
+    fn test_validate_bundle_preset_and_parse_json_body() {
+        assert!(validate_bundle_preset("ultrafast").is_ok());
+        assert!(validate_bundle_preset("fast").is_ok());
+        assert_eq!(
+            validate_bundle_preset("-c:v copy").unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let bad_utf8 = Bytes::from_static(&[0xff, 0xfe]);
+        assert_eq!(
+            parse_json_body::<serde_json::Value>(&bad_utf8, "scene")
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let bad_json = Bytes::from_static(b"{not valid json");
+        assert_eq!(
+            parse_json_body::<serde_json::Value>(&bad_json, "scene")
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
+    fn test_prepare_scene_enforces_limits_and_unlimited_duration() {
+        let long_scene: Scene = serde_json::from_str(
+            r#"{"schema_version":"1.2","canvas":{"width":320,"height":180,"fps":24,"duration_secs":120.0},"layers":[]}"#,
+        )
+        .unwrap();
+
+        let bounded = ServiceLimits {
+            max_duration_secs: 60.0,
+            ..ServiceLimits::default()
+        };
+        assert_eq!(
+            prepare_scene(long_scene.clone(), None, &bounded)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let unlimited = ServiceLimits {
+            max_duration_secs: 0.0,
+            ..ServiceLimits::default()
+        };
+        assert!(prepare_scene(long_scene, None, &unlimited).is_ok());
+
+        let too_wide: Scene = serde_json::from_str(
+            r#"{"schema_version":"1.2","canvas":{"width":4096,"height":180,"fps":24,"duration_secs":1.0},"layers":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            prepare_scene(too_wide, None, &bounded)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test]
+    async fn test_check_rate_limit_enforces_per_minute_cap() {
+        let (tx, _rx) = mpsc::channel::<QueuedJob>(1);
+        let state = AppState {
+            config: ServeConfig {
+                host: "127.0.0.1".to_string(),
+                port: 0,
+                workers: 1,
+                output_dir: std::env::temp_dir(),
+                cache_dir: std::env::temp_dir(),
+                ttl_secs: 60,
+                rate_limit_per_min: 2,
+                api_key: None,
+                limits: ServiceLimits::default(),
+            },
+            jobs: Arc::new(RwLock::new(HashMap::new())),
+            rate_limits: Arc::new(RwLock::new(HashMap::new())),
+            tx,
+            semaphore: Arc::new(Semaphore::new(1)),
+        };
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        assert!(check_rate_limit(&state, ip).await.is_ok());
+        assert!(check_rate_limit(&state, ip).await.is_ok());
+        assert_eq!(
+            check_rate_limit(&state, ip).await.unwrap_err().status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
 }
