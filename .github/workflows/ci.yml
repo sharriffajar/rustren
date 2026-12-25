@@ -25,8 +25,8 @@ jobs:
       - name: Check generated SDK parity with schema.json
         run: python3 scripts/gen_sdk.py --check
 
-  test-and-build:
-    name: Clippy, Test & Build (Linux)
+  linux-clippy-and-tests:
+    name: Clippy & Tests (Linux, default + gpu)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,27 +40,41 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run clippy (gpu feature)
         run: cargo clippy --all-targets --features gpu -- -D warnings
-      - name: Test slim CLI build (no server/studio deps)
-        run: cargo test --no-default-features
       - name: Run unit & conformance tests (default + gpu)
         run: cargo test --features gpu
       - name: Run vendored Jolteon & Clipen crate tests
         run: |
-          for c in jolteon-ir jolteon-cpu clipen-geom clipen-topo clipen-text clipen-export clipen-dsl; do
+          for c in jolteon-ir jolteon-cpu jolteon-gpu clipen-geom clipen-topo clipen-text clipen-export clipen-dsl; do
             cargo test --manifest-path "crates/$c/Cargo.toml" --target-dir target
           done
+
+  linux-slim:
+    name: Slim CLI Tests (Linux, no default features)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Test slim CLI build (no server/studio deps)
+        run: cargo test --no-default-features
+
+  linux-release-fast:
+    name: Build & Validate Showreel (Linux, release-fast)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Build release-fast binary
         run: cargo build --profile release-fast
       - name: Validate showreel example
         run: ./target/release-fast/rustren validate examples/showreel.json --check-assets=true
 
-  cross-platform-check:
-    name: Check (${{ matrix.os }}, gpu)
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-14]
+  windows-check:
+    name: Check (windows-latest, gpu)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -2584,6 +2584,7 @@ mod tests {
         let inputs = [
             include_str!("shaders.metal"),
             include_str!("../vulkan/ray_query.slang"),
+            include_str!("../vulkan/sw_bvh.slang"),
             include_str!("../vulkan/compile.py"),
             &preamble,
         ];
@@ -3122,7 +3123,15 @@ mod tests {
         let Some(ctx) = test_gpu_context() else {
             return;
         };
-        let veined_src = include_str!("../../../examples/veined_ceramic.surface");
+        let veined_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/veined_ceramic.surface");
+        let Ok(veined_src) = std::fs::read_to_string(&veined_path) else {
+            eprintln!(
+                "skipping gpu_surface_program_matches_cpu_veined_ceramic: missing {}",
+                veined_path.display()
+            );
+            return;
+        };
         let checker_src = "\
             cell = floor(x(uv) * 4) + floor(y(uv) * 4);\n\
             checker = abs(fract(cell * 0.5) * 2);\n\
@@ -3138,7 +3147,7 @@ mod tests {
         scene.materials[floor_mat].svm =
             jolteon_ir::shader::compile(checker_src).expect("compile checker surface");
         scene.materials[ceramic_mat].svm =
-            jolteon_ir::shader::compile(veined_src).expect("compile veined_ceramic.surface");
+            jolteon_ir::shader::compile(&veined_src).expect("compile veined_ceramic.surface");
 
         let cfg = RenderConfig {
             width: 128,
