@@ -3,6 +3,16 @@
 All notable changes to `rustren` are documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.8.5-rc.2] - 2026-12-25
+
+### Added
+- **Unknown-Field `did you mean` Hints (`src/lint/unknown_fields.rs`)**: strict JSON validation now suggests common aliases (`align` → `text_align`, `width` on `text` → `max_width`, `id` → `name`, `text` → `content`, `duration` → `duration_secs`, `border_radius` → `radius`) and close typos (edit distance ≤ 2) so AI agents fix schema mistakes instead of deleting fields.
+- **Hardened Parallel CI (`.github/workflows/ci.yml`)**: split Linux CI into parallel jobs (`scripts-and-sdk`, `linux-clippy-and-tests`, `linux-slim`, `linux-release-fast`, `windows-check`), enforced `cargo clippy --all-targets -- -D warnings` (default & `gpu`), added vendored Jolteon/Clipen crate tests (incl. `jolteon-gpu`), JS/Python/SDK parity checks, and `showreel.json` validation.
+
+### Fixed
+- **`gate --draft` False-Positive `font_size` Warnings**: `rustren gate --draft` now runs `lint::collect_scene_warnings` on the authored full-resolution scene before `apply_draft_preview(480, 12)` downscales font sizes.
+- **Showreel Gyro Strict Oracle & Dead Leftovers**: tuned `examples/showreel/scripts/build_showreel.py` (`showreel_gyro.glb` framing & exposure -> `strict=PASS`, `0` warnings), removed stale `three-kit` `package.json`/`package-lock.json` and `HTML.md` copy entry in `src/update.rs`, fixed `clipen-dsl` clippy lint, and fixed `jolteon-gpu` unit tests (`sw_bvh.slang` hash & optional `veined_ceramic.surface` fixture).
+
 ## [0.8.5-rc.1] - 2026-12-24
 
 ### Added
