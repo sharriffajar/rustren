@@ -717,7 +717,7 @@
 
     const dropOverlay = document.createElement("div");
     dropOverlay.style.cssText = "position:fixed;inset:0;background:rgba(37,99,235,0.18);border:2px dashed #3b82f6;z-index:9999;display:none;align-items:center;justify-content:center;font-size:16px;font-weight:600;color:#fff;pointer-events:none;backdrop-filter:blur(3px);";
-    dropOverlay.textContent = "Drop .json or .html scene file to load";
+    dropOverlay.textContent = "Drop .json scene file to load";
     document.body.appendChild(dropOverlay);
 
     window.addEventListener("dragover", (e) => { e.preventDefault(); dropOverlay.style.display = "flex"; });
@@ -755,14 +755,15 @@
       if (rect.width <= 0 || rect.height <= 0) return;
       const scaleX = currentScene.canvas.width / rect.width;
       const scaleY = currentScene.canvas.height / rect.height;
-      const dx = (e.clientX - dragStartX) * scaleX;
+      const rawDx = e.clientX - dragStartX;
+      const dx = rawDx * scaleX;
       const dy = (e.clientY - dragStartY) * scaleY;
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
       dragStartX = e.clientX;
       dragStartY = e.clientY;
       if (ws && ws.readyState === WebSocket.OPEN) {
         if (e.shiftKey) {
-          ws.send(JSON.stringify({ action: "transform_layer", layer_index: selectedLayerIdx, drot: (e.clientX - dragStartX) * 0.5 }));
+          ws.send(JSON.stringify({ action: "transform_layer", layer_index: selectedLayerIdx, drot: rawDx * 0.5 }));
         } else {
           ws.send(JSON.stringify({ action: "move_layer", layer_index: selectedLayerIdx, dx: dx, dy: dy }));
         }

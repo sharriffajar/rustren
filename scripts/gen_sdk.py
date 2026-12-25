@@ -29,6 +29,7 @@ OPEN_OBJECTS = {
     ("TextLayer", "dynamic"): "DynamicText",
     ("IncludeLayer", "vars"): "Record<string, string>",
     ("IncludeLayer", "variables"): "Record<string, string>",
+    ("Vector2dLayer", "vars"): "Record<string, number>",
     # Top-level objects that do have a hand-named interface below.
     ("scene", "canvas"): "Canvas",
     ("scene", "profiles"): "Record<string, CompositionProfile>",
@@ -39,6 +40,7 @@ OPEN_OBJECTS = {
 PY_OPEN_OBJECTS = {
     ("LinearGradient", "stops"): "list[GradientStop]",
     ("Animation", "keyframes"): "list[Keyframe]",
+    ("Vector2dLayer", "vars"): "dict[str, float]",
     ("scene", "canvas"): "Canvas",
     ("scene", "profiles"): "dict[str, CompositionProfile]",
     ("scene", "audio"): "list[AudioTrack]",
@@ -306,8 +308,13 @@ def emit_ts(schema: dict) -> str:
         '  | { mode: "timecode"; format?: "mm:ss" | "mm:ss.cc" | "hh:mm:ss"; offset_sec?: number };\n'
     )
 
-    for name in ("LinearGradient", "Layout", "Shadow", "TextSpan", "SpringConfig",
-                 "Echo", "TextAnimator", "WaveWarp", "Animation"):
+    for name in (
+        "LinearGradient", "Layout", "Shadow", "TextSpan", "SpringConfig",
+        "Echo", "TextAnimator", "WaveWarp", "Animation",
+        "NodeTransformKeyframe", "NodeTransformSpec",
+        "NodeVisibleKeyframe", "NodeVisibleSpec",
+        "NodeEmissiveKeyframe", "NodeEmissiveSpec",
+    ):
         definition = defs[name]
         props = definition.get("properties", {})
         required = definition.get("required", [])
@@ -443,7 +450,13 @@ def emit_py(schema: dict) -> str:
     )
     out.append("")
 
-    for name in ("LinearGradient", "Layout", "Shadow", "TextSpan", "SpringConfig", "Echo", "TextAnimator", "WaveWarp", "Animation"):
+    for name in (
+        "LinearGradient", "Layout", "Shadow", "TextSpan", "SpringConfig",
+        "Echo", "TextAnimator", "WaveWarp", "Animation",
+        "NodeTransformKeyframe", "NodeTransformSpec",
+        "NodeVisibleKeyframe", "NodeVisibleSpec",
+        "NodeEmissiveKeyframe", "NodeEmissiveSpec",
+    ):
         definition = defs[name]
         required = definition.get("required", [])
         doc = doc_line(definition) or name

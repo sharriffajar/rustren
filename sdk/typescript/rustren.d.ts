@@ -259,6 +259,67 @@ export interface Animation {
   yoyo?: boolean;
 }
 
+export interface NodeTransformKeyframe {
+  /** min: 0 */
+  time: number;
+  /** min: 0 */
+  t?: number;
+  translation?: number[];
+  translate?: number[];
+  rotation?: number[];
+  rotate?: number[];
+  scale?: number[];
+  easing?: Easing;
+}
+
+export interface NodeTransformSpec {
+  node: string;
+  translation?: number[];
+  translate?: number[];
+  rotation?: number[];
+  rotate?: number[];
+  scale?: number[];
+  keyframes?: NodeTransformKeyframe[];
+}
+
+export interface NodeVisibleKeyframe {
+  /** min: 0 */
+  time: number;
+  /** min: 0 */
+  t?: number;
+  visible: boolean;
+}
+
+export interface NodeVisibleSpec {
+  node: string;
+  /** default: true */
+  visible?: boolean;
+  keyframes?: NodeVisibleKeyframe[];
+}
+
+export interface NodeEmissiveKeyframe {
+  /** min: 0 */
+  time: number;
+  /** min: 0 */
+  t?: number;
+  color?: string;
+  /** min: 0 */
+  intensity?: number;
+  /** min: 0 */
+  luminance?: number;
+  easing?: Easing;
+}
+
+export interface NodeEmissiveSpec {
+  node: string;
+  color?: string;
+  /** min: 0 */
+  intensity?: number;
+  /** min: 0 */
+  luminance?: number;
+  keyframes?: NodeEmissiveKeyframe[];
+}
+
 // Fields shared by every layer kind.
 
 export interface BaseLayer {
@@ -618,7 +679,7 @@ export interface Vector2dLayer extends BaseLayer {
   /** Clipen strict lint evaluation; default: false */
   strict?: boolean;
   /** Numeric variables injected into Clipen evaluator env.vars; t (seconds) and progress (0..1) are injected automatically; animate with property vars.<key>; default: {} */
-  vars?: Record<string, unknown>;
+  vars?: Record<string, number>;
 }
 
 export interface WebLayer extends BaseLayer {
@@ -707,7 +768,7 @@ export interface AudioTrack {
 }
 
 export interface RustrenScene {
-  /** Scene schema version (supported: 1.0 - 1.1); default: "1.0" */
+  /** Scene schema version (supported: 1.0 - 1.2); default: "1.0" */
   schema_version?: string;
   /** Minimum renderer version required to render this scene */
   min_renderer_version?: string;

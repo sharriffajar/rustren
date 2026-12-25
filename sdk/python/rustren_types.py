@@ -150,6 +150,56 @@ Animation = TypedDict(
 Animation. Required: property.
 """
 
+class NodeTransformKeyframe(TypedDict, total=False):
+    """NodeTransformKeyframe. Required: time."""
+    time: float
+    t: float
+    translation: list[float]
+    translate: list[float]
+    rotation: list[float]
+    rotate: list[float]
+    scale: list[float]
+    easing: Easing
+
+class NodeTransformSpec(TypedDict, total=False):
+    """NodeTransformSpec. Required: node."""
+    node: str
+    translation: list[float]
+    translate: list[float]
+    rotation: list[float]
+    rotate: list[float]
+    scale: list[float]
+    keyframes: list[NodeTransformKeyframe]
+
+class NodeVisibleKeyframe(TypedDict, total=False):
+    """NodeVisibleKeyframe. Required: time, visible."""
+    time: float
+    t: float
+    visible: bool
+
+class NodeVisibleSpec(TypedDict, total=False):
+    """NodeVisibleSpec. Required: node."""
+    node: str
+    visible: bool
+    keyframes: list[NodeVisibleKeyframe]
+
+class NodeEmissiveKeyframe(TypedDict, total=False):
+    """NodeEmissiveKeyframe. Required: time."""
+    time: float
+    t: float
+    color: str
+    intensity: float
+    luminance: float
+    easing: Easing
+
+class NodeEmissiveSpec(TypedDict, total=False):
+    """NodeEmissiveSpec. Required: node."""
+    node: str
+    color: str
+    intensity: float
+    luminance: float
+    keyframes: list[NodeEmissiveKeyframe]
+
 class BaseLayer(TypedDict, total=False):
     """Fields shared by every layer kind."""
     name: str
@@ -370,7 +420,7 @@ class Vector2dLayer(TypedDict, total=False):
     script: str
     transparent: bool
     strict: bool
-    vars: dict[str, str]
+    vars: dict[str, float]
 
 class WebLayer(TypedDict, total=False):
     """WebLayer. Required: width, height."""

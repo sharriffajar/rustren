@@ -139,7 +139,7 @@ def build_scene():
                 "content": "quickstart template",
                 "font_family": "Allo",
                 "font_size": 28,
-                "font_weight": "regular",
+                "font_weight": "normal",
                 "color": "#94A3B8",
                 "max_width": 320,
                 "animations": [
