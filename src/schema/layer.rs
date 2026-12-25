@@ -745,6 +745,10 @@ pub enum LayerKind {
         opacity: f32,
         #[serde(default = "default_one")]
         scale: f32,
+        /// Original authored CSS viewport `(width, height)` preserved across
+        /// `--draft` downscaling so fixed-pixel HTML/CSS pages do not crop.
+        #[serde(skip)]
+        draft_viewport: Option<(u32, u32)>,
     },
 }
 

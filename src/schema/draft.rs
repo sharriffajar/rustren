@@ -366,14 +366,25 @@ fn scale_layer_spatial(layer: &mut Layer, s: f32) {
             width,
             height,
             ..
+        } => {
+            for v in [x, y, width, height] {
+                *v *= s;
+            }
         }
-        | LayerKind::Web {
+        LayerKind::Web {
             x,
             y,
             width,
             height,
+            draft_viewport,
             ..
         } => {
+            if draft_viewport.is_none() && *width > 0.0 && *height > 0.0 {
+                *draft_viewport = Some((
+                    width.round().max(1.0) as u32,
+                    height.round().max(1.0) as u32,
+                ));
+            }
             for v in [x, y, width, height] {
                 *v *= s;
             }
@@ -421,6 +432,33 @@ mod draft_preview_tests {
                 assert!(!*strict);
             }
             _ => panic!("expected scene3d layer"),
+        }
+    }
+
+    #[test]
+    fn test_apply_draft_preview_preserves_web_viewport() {
+        let mut sc: Scene = serde_json::from_str(
+            r#"{
+            "canvas": { "width": 1280, "height": 720, "fps": 24, "duration_secs": 2.0 },
+            "layers": [{
+                "type": "web", "x": 576, "y": 160, "width": 640, "height": 400, "src": "card.html"
+            }]
+        }"#,
+        )
+        .unwrap();
+        sc.apply_draft_preview(480, 12);
+        match &sc.layers[0].kind {
+            LayerKind::Web {
+                width,
+                height,
+                draft_viewport,
+                ..
+            } => {
+                assert_eq!(*draft_viewport, Some((640, 400)));
+                assert!((*width - 427.0).abs() < 1.5, "got {width}");
+                assert!((*height - 266.67).abs() < 1.5, "got {height}");
+            }
+            _ => panic!("expected web layer"),
         }
     }
 

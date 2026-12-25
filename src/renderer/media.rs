@@ -1793,6 +1793,7 @@ pub(super) fn render_web_layer(
             src,
             opacity,
             scale,
+            draft_viewport,
         } => {
             let (rx, ry) = resolve_xy(layer, layout_override, *x, *y, time_sec);
             let op = eval_property(&layer.animations, AnimProperty::Opacity, time_sec, *opacity)
@@ -1819,18 +1820,19 @@ pub(super) fn render_web_layer(
                 .ok_or_else(|| anyhow!("Web layer HTML asset not preloaded: {src}"))?;
             let fps = assets.scene_fps.max(1);
             let frame_index = (time_sec.max(0.0) * fps as f32).round() as i64;
-            let frame = crate::cef::render_frame(&path, frame_index, region_w, region_h, fps)
+            let (cef_w, cef_h) = draft_viewport.unwrap_or((region_w, region_h));
+            let frame = crate::cef::render_frame(&path, frame_index, cef_w, cef_h, fps)
                 .map_err(|error| anyhow!("{error}"))?;
-            if frame.width != region_w
-                || frame.height != region_h
-                || frame.rgba8.len() != (region_w as usize) * (region_h as usize) * 4
+            if frame.width != cef_w
+                || frame.height != cef_h
+                || frame.rgba8.len() != (cef_w as usize) * (cef_h as usize) * 4
             {
                 return Err(anyhow!(
                     "cef-rs-renderer returned {}x{} for requested {}x{}",
                     frame.width,
                     frame.height,
-                    region_w,
-                    region_h
+                    cef_w,
+                    cef_h
                 ));
             }
             let mut rgba = frame.rgba8;
@@ -1840,17 +1842,31 @@ pub(super) fn render_web_layer(
                 px[1] = ((px[1] as u32 * a + 127) / 255) as u8;
                 px[2] = ((px[2] as u32 * a + 127) / 255) as u8;
             }
-            let Some(size) = IntSize::from_wh(region_w, region_h) else {
+            let Some(size) = IntSize::from_wh(cef_w, cef_h) else {
                 return Ok(());
             };
             let Some(source) = Pixmap::from_vec(rgba, size) else {
                 return Ok(());
             };
-            let paint = PixmapPaint {
-                opacity: op,
-                ..Default::default()
-            };
-            pixmap.draw_pixmap(x0, y0, source.as_ref(), &paint, Transform::identity(), None);
+            if cef_w != region_w || cef_h != region_h {
+                let paint = PixmapPaint {
+                    opacity: op,
+                    quality: FilterQuality::Bilinear,
+                    ..Default::default()
+                };
+                let tf = Transform::from_scale(
+                    region_w as f32 / cef_w as f32,
+                    region_h as f32 / cef_h as f32,
+                )
+                .post_translate(x0 as f32, y0 as f32);
+                pixmap.draw_pixmap(0, 0, source.as_ref(), &paint, tf, None);
+            } else {
+                let paint = PixmapPaint {
+                    opacity: op,
+                    ..Default::default()
+                };
+                pixmap.draw_pixmap(x0, y0, source.as_ref(), &paint, Transform::identity(), None);
+            }
             Ok(())
         }
         _ => unreachable!(),
