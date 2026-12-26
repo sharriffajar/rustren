@@ -5,6 +5,7 @@
 //! frame) and composite the PNG into the normal rustren timeline. Projects
 //! without `web` layers incur zero runtime cost.
 
+use sha2::{Digest, Sha256};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
@@ -25,6 +26,12 @@ pub struct CefFrame {
     pub height: u32,
     /// Straight-alpha RGBA8 pixels in top-left row-major order.
     pub rgba8: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedWebClip {
+    pub path: PathBuf,
+    pub cache_hit: bool,
 }
 
 #[derive(Debug)]
@@ -202,7 +209,13 @@ pub(crate) fn even_sidecar_dimensions(width: u32, height: u32) -> (u32, u32) {
 
 /// Crop a sidecar frame rounded up to even dimensions back to the logical
 /// layer dimensions (drops the last column/row).
-fn crop_rgba_to_logical(rgba8: Vec<u8>, src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
+pub(crate) fn crop_rgba_to_logical(
+    rgba8: Vec<u8>,
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> Vec<u8> {
     if src_w == dst_w && src_h == dst_h {
         return rgba8;
     }
@@ -254,6 +267,227 @@ fn build_render_frame_args(
     args.push("--overwrite".into());
     args.push("--json".into());
     args
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_render_clip_args(
+    input: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+    total_frames: u32,
+    output: &Path,
+    allow_root: Option<&Path>,
+    cef_dir: Option<&Path>,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "render".into(),
+        "--url".into(),
+        file_url(input).into(),
+        "--width".into(),
+        width.to_string().into(),
+        "--height".into(),
+        height.to_string().into(),
+        "--fps".into(),
+        fps.to_string().into(),
+        "--total-frames".into(),
+        total_frames.to_string().into(),
+        "--transparent".into(),
+        "--alpha-codec".into(),
+        "ffv1".into(),
+        "--alpha-mode".into(),
+        "straight".into(),
+        "--progress-format".into(),
+        "none".into(),
+    ];
+    if let Some(root) = allow_root {
+        args.push("--allow-file-root".into());
+        args.push(root.as_os_str().to_os_string());
+    }
+    args.push("--output".into());
+    args.push(output.as_os_str().to_os_string());
+    if let Some(dir) = cef_dir {
+        args.push("--cef-dir".into());
+        args.push(dir.as_os_str().to_os_string());
+    }
+    args.push("--overwrite".into());
+    args.push("--json".into());
+    args
+}
+
+fn web_clip_cache_disabled() -> bool {
+    let raw = std::env::var("RUSTREN_DISABLE_CACHES").unwrap_or_default();
+    if raw.is_empty() || raw == "0" {
+        return false;
+    }
+    let lc = raw.to_ascii_lowercase();
+    lc == "1"
+        || lc == "true"
+        || lc == "all"
+        || lc.split(',').any(|p| matches!(p.trim(), "all" | "web"))
+}
+
+fn is_web_asset_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "html"
+            | "htm"
+            | "css"
+            | "js"
+            | "mjs"
+            | "cjs"
+            | "svg"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "woff"
+            | "woff2"
+            | "ttf"
+            | "otf"
+            | "glb"
+            | "gltf"
+            | "glsl"
+            | "wgsl"
+            | "vert"
+            | "frag"
+            | "json"
+    )
+}
+
+fn is_skipped_web_file(file_name: &str) -> bool {
+    let lc = file_name.to_ascii_lowercase();
+    lc == "scene.json"
+        || lc == "manifest.json"
+        || lc == "verify.json"
+        || (lc.starts_with("gate") && lc.ends_with(".json"))
+}
+
+fn collect_web_companion_files(
+    root: &Path,
+    dir: &Path,
+    entry_canon: &Path,
+    depth: usize,
+    out: &mut Vec<(String, PathBuf)>,
+) {
+    const MAX_FILES: usize = 128;
+    const MAX_DEPTH: usize = 2;
+    if depth > MAX_DEPTH || out.len() >= MAX_FILES {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    children.sort();
+    for path in children {
+        if out.len() >= MAX_FILES {
+            break;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            let lc = name.to_ascii_lowercase();
+            if matches!(lc.as_str(), "node_modules" | "target" | "preview" | "out") {
+                continue;
+            }
+            collect_web_companion_files(root, &path, entry_canon, depth + 1, out);
+            continue;
+        }
+        if !meta.is_file() || is_skipped_web_file(name) {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !is_web_asset_extension(&ext.to_ascii_lowercase()) {
+            continue;
+        }
+        let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if canon == entry_canon {
+            continue;
+        }
+        if let Ok(rel) = path.strip_prefix(root) {
+            let rel_norm = rel.to_string_lossy().replace('\\', "/");
+            out.push((rel_norm, path));
+        }
+    }
+}
+
+/// Compute a deterministic SHA-256 content key for a pre-rendered `web` layer clip.
+///
+/// Hashes render parameters (`sidecar_w`, `sidecar_h`, `fps`, `total_frames`, codec),
+/// the entry HTML bytes, and companion web assets in the HTML directory while ignoring
+/// Rustren scene/output files (`scene.json`, `manifest.json`, `preview/`, videos) so
+/// editing 2D text/audio in `scene.json` preserves a 100% cache hit.
+pub fn compute_web_clip_cache_key(
+    input: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+    total_frames: u32,
+) -> Result<String, CefSidecarError> {
+    if !input.is_file() {
+        return Err(CefSidecarError::InvalidInput {
+            detail: format!("web layer HTML file not found: {}", input.display()),
+        });
+    }
+    let (sidecar_w, sidecar_h) = even_sidecar_dimensions(width, height);
+    let html_bytes = fs::read(input).map_err(|e| CefSidecarError::InvalidInput {
+        detail: format!("cannot read web layer HTML {}: {e}", input.display()),
+    })?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"rustren-web-clip-v1\0ffv1-bgra-straight\0");
+    hasher.update(sidecar_w.to_le_bytes());
+    hasher.update(sidecar_h.to_le_bytes());
+    hasher.update(fps.to_le_bytes());
+    hasher.update(total_frames.to_le_bytes());
+    hasher.update((html_bytes.len() as u64).to_le_bytes());
+    hasher.update(&html_bytes);
+
+    if let Some(parent) = input.parent() {
+        let entry_canon = fs::canonicalize(input).unwrap_or_else(|_| input.to_path_buf());
+        let mut companions = Vec::new();
+        collect_web_companion_files(parent, parent, &entry_canon, 0, &mut companions);
+        companions.sort_by(|a, b| a.0.cmp(&b.0));
+        const MAX_COMPANION_BYTES: u64 = 64 * 1024 * 1024;
+        let mut total_bytes = 0u64;
+        for (rel, path) in companions {
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            let len = meta.len();
+            if total_bytes.saturating_add(len) > MAX_COMPANION_BYTES {
+                break;
+            }
+            if let Ok(bytes) = fs::read(&path) {
+                total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+                hasher.update(rel.as_bytes());
+                hasher.update([0u8]);
+                hasher.update((bytes.len() as u64).to_le_bytes());
+                hasher.update(&bytes);
+            }
+        }
+    }
+
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(32);
+    for b in &digest[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
 }
 
 fn error_message_from_json(value: &serde_json::Value) -> Option<String> {
@@ -446,6 +680,185 @@ pub fn render_frame(
         width,
         height,
         fps,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_clip_cached_with_resolver<F>(
+    resolve_binary: F,
+    cef_dir: Option<&Path>,
+    input: &Path,
+    cache_dir: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+    total_frames: u32,
+    bypass_cache: bool,
+) -> Result<CachedWebClip, CefSidecarError>
+where
+    F: FnOnce() -> Result<PathBuf, CefSidecarError>,
+{
+    if width == 0 || height == 0 {
+        return Err(CefSidecarError::InvalidInput {
+            detail: format!("web layer dimensions must be non-zero, got {width}x{height}"),
+        });
+    }
+    if fps == 0 {
+        return Err(CefSidecarError::InvalidInput {
+            detail: "web layer fps must be non-zero".to_string(),
+        });
+    }
+    if total_frames == 0 {
+        return Err(CefSidecarError::InvalidInput {
+            detail: "web layer total_frames must be non-zero".to_string(),
+        });
+    }
+    let (sidecar_width, sidecar_height) = even_sidecar_dimensions(width, height);
+    let cache_key = compute_web_clip_cache_key(input, width, height, fps, total_frames)?;
+
+    let web_cache_dir = cache_dir.join("web");
+    fs::create_dir_all(&web_cache_dir).map_err(|e| CefSidecarError::InvalidInput {
+        detail: format!(
+            "cannot create web clip cache directory {}: {e}",
+            web_cache_dir.display()
+        ),
+    })?;
+    let abs_cache_dir = fs::canonicalize(&web_cache_dir).unwrap_or(web_cache_dir);
+    let final_path = abs_cache_dir.join(format!("{cache_key}.mkv"));
+
+    if !bypass_cache
+        && final_path.is_file()
+        && fs::metadata(&final_path)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false)
+    {
+        return Ok(CachedWebClip {
+            path: final_path,
+            cache_hit: true,
+        });
+    }
+
+    let binary = resolve_binary()?;
+    let tmp_path = abs_cache_dir.join(format!(
+        "{cache_key}.tmp-{}-{}.mkv",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_file(&tmp_path);
+
+    let run_result = (|| -> Result<(), CefSidecarError> {
+        let allow_root = input.parent();
+        let args = build_render_clip_args(
+            input,
+            sidecar_width,
+            sidecar_height,
+            fps,
+            total_frames,
+            &tmp_path,
+            allow_root,
+            cef_dir,
+        );
+        let output = Command::new(&binary)
+            .args(&args)
+            .output()
+            .map_err(|error| CefSidecarError::RenderFailed {
+                binary: binary.clone(),
+                code: None,
+                detail: error.to_string(),
+            })?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            return Err(CefSidecarError::RenderFailed {
+                binary: binary.clone(),
+                code: output.status.code(),
+                detail: extract_sidecar_error(&stdout, &stderr),
+            });
+        }
+        let json_line = stdout
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|l| l.starts_with('{'))
+            .unwrap_or("");
+        if json_line.is_empty() {
+            return Err(CefSidecarError::InvalidOutput {
+                binary: binary.clone(),
+                detail: "successful render --json run produced no JSON payload".to_string(),
+            });
+        }
+        let payload =
+            serde_json::from_str::<serde_json::Value>(json_line).map_err(|error| {
+                CefSidecarError::InvalidOutput {
+                    binary: binary.clone(),
+                    detail: format!("stdout is not valid --json output: {error}"),
+                }
+            })?;
+        if payload.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            return Err(CefSidecarError::InvalidOutput {
+                binary: binary.clone(),
+                detail: format!(
+                    "sidecar reported ok != true: {}",
+                    json_line.chars().take(256).collect::<String>()
+                ),
+            });
+        }
+        if !tmp_path.is_file()
+            || fs::metadata(&tmp_path)
+                .map(|m| m.len() == 0)
+                .unwrap_or(true)
+        {
+            return Err(CefSidecarError::InvalidOutput {
+                binary: binary.clone(),
+                detail: format!("missing or empty clip output {}", tmp_path.display()),
+            });
+        }
+        if fs::rename(&tmp_path, &final_path).is_err() {
+            let _ = fs::remove_file(&final_path);
+            fs::rename(&tmp_path, &final_path).map_err(|error| CefSidecarError::InvalidOutput {
+                binary: binary.clone(),
+                detail: format!(
+                    "failed to commit cached clip {}: {error}",
+                    final_path.display()
+                ),
+            })?;
+        }
+        Ok(())
+    })();
+
+    if run_result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        run_result?;
+    }
+
+    Ok(CachedWebClip {
+        path: final_path,
+        cache_hit: false,
+    })
+}
+
+/// Render a full transparent `ffv1` clip for a `web` layer via a single
+/// `cef-rs-renderer render --transparent` invocation, or return the existing
+/// content-addressed clip from `<cache_dir>/web/<sha256>.mkv`.
+pub fn render_clip_cached(
+    input: &Path,
+    cache_dir: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+    total_frames: u32,
+) -> Result<CachedWebClip, CefSidecarError> {
+    let cef_dir = find_cef_dir();
+    render_clip_cached_with_resolver(
+        find_sidecar,
+        cef_dir.as_deref(),
+        input,
+        cache_dir,
+        width,
+        height,
+        fps,
+        total_frames,
+        web_clip_cache_disabled(),
     )
 }
 
@@ -684,6 +1097,207 @@ mod tests {
             );
             assert_eq!(assets.scene_fps, 30);
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_clip_args_follow_transparent_ffv1_contract() {
+        let input = Path::new("/tmp/rustren-web-clip/card scene.html");
+        let args = build_render_clip_args(
+            input,
+            640,
+            400,
+            24,
+            48,
+            Path::new("/tmp/cache/web/abc.mkv"),
+            Some(Path::new("/tmp/rustren-web-clip")),
+            Some(Path::new("/opt/cef")),
+        );
+        let text: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(text[0], "render");
+        assert!(
+            text.windows(2)
+                .any(|w| w == ["--url", "file:///tmp/rustren-web-clip/card%20scene.html"])
+        );
+        assert!(text.windows(2).any(|w| w == ["--width", "640"]));
+        assert!(text.windows(2).any(|w| w == ["--height", "400"]));
+        assert!(text.windows(2).any(|w| w == ["--fps", "24"]));
+        assert!(text.windows(2).any(|w| w == ["--total-frames", "48"]));
+        assert!(text.iter().any(|a| a == "--transparent"));
+        assert!(text.windows(2).any(|w| w == ["--alpha-codec", "ffv1"]));
+        assert!(text.windows(2).any(|w| w == ["--alpha-mode", "straight"]));
+        assert!(text.windows(2).any(|w| w == ["--progress-format", "none"]));
+        assert!(
+            text.windows(2)
+                .any(|w| w == ["--output", "/tmp/cache/web/abc.mkv"])
+        );
+        assert!(
+            text.windows(2)
+                .any(|w| w == ["--allow-file-root", "/tmp/rustren-web-clip"])
+        );
+        assert!(text.windows(2).any(|w| w == ["--cef-dir", "/opt/cef"]));
+        assert!(text.iter().any(|a| a == "--overwrite"));
+        assert!(text.iter().any(|a| a == "--json"));
+    }
+
+    #[test]
+    fn web_clip_cache_key_ignores_scene_json_but_tracks_html_css_and_params() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustren-web-key-{}-{}",
+            std::process::id(),
+            TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("preview")).unwrap();
+        let html = dir.join("card.html");
+        let css = dir.join("style.css");
+        let scene = dir.join("scene.json");
+        fs::write(&html, "<html><body>v1</body></html>").unwrap();
+        fs::write(&css, "body { color: #fff; }").unwrap();
+        fs::write(&scene, r#"{"title":"v1"}"#).unwrap();
+        fs::write(dir.join("preview/snap.png"), b"PNG1").unwrap();
+
+        let k1 = compute_web_clip_cache_key(&html, 640, 400, 24, 48).unwrap();
+
+        // Editing scene.json or preview files MUST NOT invalidate the HTML clip cache.
+        fs::write(&scene, r#"{"title":"v2 changed text"}"#).unwrap();
+        fs::write(dir.join("preview/snap.png"), b"PNG2").unwrap();
+        let k2 = compute_web_clip_cache_key(&html, 640, 400, 24, 48).unwrap();
+        assert_eq!(k1, k2, "scene.json/preview edits should keep clip cache hit");
+
+        // Changing fps, dimensions, or frame count MUST invalidate.
+        assert_ne!(
+            k1,
+            compute_web_clip_cache_key(&html, 640, 400, 12, 48).unwrap()
+        );
+        assert_ne!(
+            k1,
+            compute_web_clip_cache_key(&html, 640, 400, 24, 24).unwrap()
+        );
+        assert_ne!(
+            k1,
+            compute_web_clip_cache_key(&html, 642, 400, 24, 48).unwrap()
+        );
+
+        // Editing companion CSS MUST invalidate.
+        fs::write(&css, "body { color: #000; }").unwrap();
+        let k3 = compute_web_clip_cache_key(&html, 640, 400, 24, 48).unwrap();
+        assert_ne!(k1, k3, "style.css edit must invalidate clip cache");
+
+        // Editing entry HTML MUST invalidate.
+        fs::write(&html, "<html><body>v2</body></html>").unwrap();
+        let k4 = compute_web_clip_cache_key(&html, 640, 400, 24, 48).unwrap();
+        assert_ne!(k3, k4, "entry HTML edit must invalidate clip cache");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_clip_cached_reuses_existing_clip_without_spawning_sidecar() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustren-web-hit-{}-{}",
+            std::process::id(),
+            TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let html = dir.join("card.html");
+        fs::write(&html, "<html><body>cached</body></html>").unwrap();
+        let cache = dir.join("cache");
+        let key = compute_web_clip_cache_key(&html, 640, 400, 24, 24).unwrap();
+        let cached_mkv = cache.join("web").join(format!("{key}.mkv"));
+        fs::create_dir_all(cached_mkv.parent().unwrap()).unwrap();
+        fs::write(&cached_mkv, b"FAKE_MKV_BYTES").unwrap();
+
+        let clip = render_clip_cached_with_resolver(
+            || {
+                Err(CefSidecarError::MissingBinary {
+                    detail: "must not spawn on cache hit".to_string(),
+                })
+            },
+            None,
+            &html,
+            &cache,
+            640,
+            400,
+            24,
+            24,
+            false,
+        )
+        .unwrap();
+        assert!(clip.cache_hit);
+        assert_eq!(
+            fs::canonicalize(&clip.path).unwrap(),
+            fs::canonicalize(&cached_mkv).unwrap()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn render_clip_cached_renders_once_and_hits_cache_on_second_call() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "rustren-web-mock-{}-{}",
+            std::process::id(),
+            TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let html = dir.join("card.html");
+        fs::write(&html, "<html><body>mock</body></html>").unwrap();
+        let cache = dir.join("cache");
+        let calls_file = dir.join("calls.txt");
+        let mock_bin = dir.join("mock-cef-rs-renderer");
+        let script = format!(
+            "#!/bin/sh\necho call >> \"{}\"\nout=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--output\" ]; then\n    out=\"$2\"\n    shift 2\n    continue\n  fi\n  shift\ndone\nprintf 'MOCK_FFV1' > \"$out\"\necho '{{\"ok\":true,\"data\":{{\"total_frames\":24}}}}'\n",
+            calls_file.display()
+        );
+        fs::write(&mock_bin, script).unwrap();
+        let mut perms = fs::metadata(&mock_bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&mock_bin, perms).unwrap();
+
+        let first = render_clip_cached_with_resolver(
+            || Ok(mock_bin.clone()),
+            None,
+            &html,
+            &cache,
+            640,
+            400,
+            12,
+            24,
+            false,
+        )
+        .unwrap();
+        assert!(!first.cache_hit);
+        assert!(first.path.is_file());
+        assert_eq!(fs::read(&first.path).unwrap(), b"MOCK_FFV1");
+
+        let second = render_clip_cached_with_resolver(
+            || Ok(mock_bin.clone()),
+            None,
+            &html,
+            &cache,
+            640,
+            400,
+            12,
+            24,
+            false,
+        )
+        .unwrap();
+        assert!(second.cache_hit);
+        assert_eq!(second.path, first.path);
+        assert_eq!(
+            fs::read_to_string(&calls_file).unwrap().lines().count(),
+            1,
+            "sidecar must be invoked only once across repeated renders"
+        );
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

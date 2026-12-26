@@ -384,8 +384,17 @@ pub struct AssetStore {
     pub vector2d_scripts: HashMap<String, String>,
     /// Resolved local HTML entry paths for optional `web` sidecar layers keyed by layer `src`.
     pub web_paths: HashMap<String, PathBuf>,
+    /// Pre-rendered content-addressed alpha clips (`ffv1` `.mkv`) for `web` layers,
+    /// keyed by `(layer src, logical cef width, logical cef height)`.
+    pub web_clips: HashMap<(String, u32, u32), VideoAsset>,
     /// Scene canvas FPS used to derive deterministic frame indices for `web` sidecars.
     pub scene_fps: u32,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WebClipPrepareStats {
+    pub hits: usize,
+    pub misses: usize,
 }
 
 impl Drop for AssetStore {
@@ -681,8 +690,111 @@ impl AssetStore {
             scene3d_paths,
             vector2d_scripts,
             web_paths,
+            web_clips: HashMap::new(),
             scene_fps: scene.canvas.fps,
         })
+    }
+
+    /// Pre-render any static-viewport `web` layers in `scene` into content-addressed
+    /// transparent `ffv1` clips inside `<cache_dir>/web/` (1× CEF startup per unique
+    /// HTML+dimensions+fps+duration, and 0s cache hit when only 2D text/audio changes).
+    pub fn prepare_web_clips(
+        &mut self,
+        scene: &Scene,
+        cache_dir: &Path,
+        max_video_cache_bytes: Option<usize>,
+    ) -> Result<WebClipPrepareStats> {
+        if self.web_paths.is_empty() {
+            return Ok(WebClipPrepareStats::default());
+        }
+        let fps = scene.canvas.fps.max(1);
+        let scene_dur = scene.canvas.duration_secs.max(0.0);
+        let mut required: HashMap<(String, u32, u32), u32> = HashMap::new();
+
+        fn collect(
+            layers: &[Layer],
+            parent_dur: f32,
+            fps: u32,
+            out: &mut HashMap<(String, u32, u32), u32>,
+        ) {
+            for layer in layers {
+                let eff_end = layer
+                    .end_sec
+                    .or_else(|| layer.duration_secs.map(|d| layer.start_sec + d))
+                    .unwrap_or(parent_dur)
+                    .min(parent_dur)
+                    .max(0.0);
+                match &layer.kind {
+                    LayerKind::Web {
+                        src,
+                        width,
+                        height,
+                        scale,
+                        draft_viewport,
+                        ..
+                    } if !src.trim().is_empty() => {
+                        let scale_animated = layer
+                            .animations
+                            .iter()
+                            .any(|a| a.property == crate::schema::AnimProperty::Scale);
+                        let dims = if let Some((dw, dh)) = *draft_viewport {
+                            Some((dw.max(1), dh.max(1)))
+                        } else if !scale_animated && *width > 0.0 && *height > 0.0 && *scale > 0.0 {
+                            Some((
+                                (*width * *scale).round().max(1.0) as u32,
+                                (*height * *scale).round().max(1.0) as u32,
+                            ))
+                        } else {
+                            None
+                        };
+                        if let Some((w, h)) = dims {
+                            let frames = ((eff_end * fps as f32).ceil() as u32).max(1);
+                            out.entry((src.clone(), w, h))
+                                .and_modify(|cur| *cur = (*cur).max(frames))
+                                .or_insert(frames);
+                        }
+                    }
+                    LayerKind::Container { children, .. } => {
+                        let child_dur = (eff_end - layer.start_sec).max(0.0);
+                        collect(children, child_dur.max(eff_end), fps, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        collect(&scene.layers, scene_dur, fps, &mut required);
+        if required.is_empty() {
+            return Ok(WebClipPrepareStats::default());
+        }
+
+        let video_cache_bytes = resolve_video_cache_bytes(max_video_cache_bytes);
+        let mut stats = WebClipPrepareStats::default();
+        let mut keys: Vec<_> = required.into_iter().collect();
+        keys.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for ((src, cef_w, cef_h), total_frames) in keys {
+            let Some(html_path) = self.web_paths.get(&src).cloned() else {
+                continue;
+            };
+            let clip =
+                crate::cef::render_clip_cached(&html_path, cache_dir, cef_w, cef_h, fps, total_frames)
+                    .map_err(|e| anyhow!("{e}"))?;
+            if clip.cache_hit {
+                stats.hits += 1;
+            } else {
+                stats.misses += 1;
+            }
+            let asset = load_video_asset(&clip.path, video_cache_bytes).with_context(|| {
+                format!(
+                    "Failed to load cached web clip {} for '{}'",
+                    clip.path.display(),
+                    src
+                )
+            })?;
+            self.web_clips.insert((src, cef_w, cef_h), asset);
+        }
+        Ok(stats)
     }
 
     /// Load assets relative to the working directory, for callers that render

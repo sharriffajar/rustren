@@ -1821,32 +1821,56 @@ pub(super) fn render_web_layer(
             let fps = assets.scene_fps.max(1);
             let frame_index = (time_sec.max(0.0) * fps as f32).round() as i64;
             let (cef_w, cef_h) = draft_viewport.unwrap_or((region_w, region_h));
-            let frame = crate::cef::render_frame(&path, frame_index, cef_w, cef_h, fps)
-                .map_err(|error| anyhow!("{error}"))?;
-            if frame.width != cef_w
-                || frame.height != cef_h
-                || frame.rgba8.len() != (cef_w as usize) * (cef_h as usize) * 4
-            {
-                return Err(anyhow!(
-                    "cef-rs-renderer returned {}x{} for requested {}x{}",
-                    frame.width,
-                    frame.height,
-                    cef_w,
-                    cef_h
-                ));
-            }
-            let mut rgba = frame.rgba8;
-            for px in rgba.chunks_exact_mut(4) {
-                let a = px[3] as u32;
-                px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
-                px[1] = ((px[1] as u32 * a + 127) / 255) as u8;
-                px[2] = ((px[2] as u32 * a + 127) / 255) as u8;
-            }
-            let Some(size) = IntSize::from_wh(cef_w, cef_h) else {
-                return Ok(());
-            };
-            let Some(source) = Pixmap::from_vec(rgba, size) else {
-                return Ok(());
+            let source_pixmap = if let Some(video) = assets.web_clips.get(&(src.clone(), cef_w, cef_h)) {
+                let idx = (frame_index.max(0) as usize).min(video.frame_count.saturating_sub(1));
+                let raw = video.frame(idx)?;
+                let premul = if video.width != cef_w || video.height != cef_h {
+                    crate::cef::crop_rgba_to_logical(
+                        raw.as_ref().clone(),
+                        video.width,
+                        video.height,
+                        cef_w,
+                        cef_h,
+                    )
+                } else {
+                    raw.as_ref().clone()
+                };
+                let Some(size) = IntSize::from_wh(cef_w, cef_h) else {
+                    return Ok(());
+                };
+                let Some(pm) = Pixmap::from_vec(premul, size) else {
+                    return Ok(());
+                };
+                pm
+            } else {
+                let frame = crate::cef::render_frame(&path, frame_index, cef_w, cef_h, fps)
+                    .map_err(|error| anyhow!("{error}"))?;
+                if frame.width != cef_w
+                    || frame.height != cef_h
+                    || frame.rgba8.len() != (cef_w as usize) * (cef_h as usize) * 4
+                {
+                    return Err(anyhow!(
+                        "cef-rs-renderer returned {}x{} for requested {}x{}",
+                        frame.width,
+                        frame.height,
+                        cef_w,
+                        cef_h
+                    ));
+                }
+                let mut rgba = frame.rgba8;
+                for px in rgba.chunks_exact_mut(4) {
+                    let a = px[3] as u32;
+                    px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
+                    px[1] = ((px[1] as u32 * a + 127) / 255) as u8;
+                    px[2] = ((px[2] as u32 * a + 127) / 255) as u8;
+                }
+                let Some(size) = IntSize::from_wh(cef_w, cef_h) else {
+                    return Ok(());
+                };
+                let Some(pm) = Pixmap::from_vec(rgba, size) else {
+                    return Ok(());
+                };
+                pm
             };
             if cef_w != region_w || cef_h != region_h {
                 let paint = PixmapPaint {
@@ -1859,13 +1883,20 @@ pub(super) fn render_web_layer(
                     region_h as f32 / cef_h as f32,
                 )
                 .post_translate(x0 as f32, y0 as f32);
-                pixmap.draw_pixmap(0, 0, source.as_ref(), &paint, tf, None);
+                pixmap.draw_pixmap(0, 0, source_pixmap.as_ref(), &paint, tf, None);
             } else {
                 let paint = PixmapPaint {
                     opacity: op,
                     ..Default::default()
                 };
-                pixmap.draw_pixmap(x0, y0, source.as_ref(), &paint, Transform::identity(), None);
+                pixmap.draw_pixmap(
+                    x0,
+                    y0,
+                    source_pixmap.as_ref(),
+                    &paint,
+                    Transform::identity(),
+                    None,
+                );
             }
             Ok(())
         }

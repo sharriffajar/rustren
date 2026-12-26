@@ -1145,6 +1145,7 @@ fn test_v1_1_frozen_golden_regression_and_phase0_primitives() {
         scene3d_paths: std::collections::HashMap::new(),
         vector2d_scripts: std::collections::HashMap::new(),
         web_paths: std::collections::HashMap::new(),
+        web_clips: std::collections::HashMap::new(),
         scene_fps: 30,
     };
     let evicted = store.evict_images_before(&shot_scene, 11.0);

@@ -2026,6 +2026,7 @@ mod perf_unit_tests {
             scene3d_paths: std::collections::HashMap::new(),
             vector2d_scripts: std::collections::HashMap::new(),
             web_paths: std::collections::HashMap::new(),
+            web_clips: std::collections::HashMap::new(),
             scene_fps: 30,
         };
         assets.videos.insert(
@@ -2141,6 +2142,7 @@ mod perf_unit_tests {
             scene3d_paths: std::collections::HashMap::new(),
             vector2d_scripts: std::collections::HashMap::new(),
             web_paths: std::collections::HashMap::new(),
+            web_clips: std::collections::HashMap::new(),
             scene_fps: 30,
         };
         assets.videos.insert(

@@ -521,6 +521,13 @@ pub fn render_scene_to_file_with_budget(
     let _cache_guard = renderer::begin_render_cache_session(profile);
     let mut assets =
         AssetStore::load_for_scene_with_budget(scene, cache_dir, base_dir, max_video_cache_bytes)?;
+    let web_clip_stats = assets.prepare_web_clips(scene, cache_dir, max_video_cache_bytes)?;
+    if profile && (web_clip_stats.hits > 0 || web_clip_stats.misses > 0) {
+        eprintln!(
+            "rustren: web clip cache -> {} hit(s), {} rendered",
+            web_clip_stats.hits, web_clip_stats.misses
+        );
+    }
     let mut audio_tracks: Vec<_> = scene
         .audio
         .iter()
