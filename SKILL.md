@@ -3,14 +3,14 @@ name: rustren
 description: Render MP4 videos from declarative JSON scenes with the browserless `rustren` CLI (Rust, ffmpeg). Use when the user wants to generate, animate, preview, or debug a video (promo, explainer, captions, charts, motion comics, vertical TikTok/Reels, lower thirds). Covers the author -> validate -> snapshot -> draft -> render loop.
 metadata:
   skill_version: "2.7.1"
-  rustren_version: "0.8.5-rc.2"
+  rustren_version: "0.8.5-rc.3"
   schema_version: "1.2"
   renderer_version: "1.2"
 ---
 
 # rustren — AI Agent Skill
 
-> Version **2.7.1** (rustren 0.8.5-rc.2, schema 1.2).
+> Version **2.7.1** (rustren 0.8.5-rc.3, schema 1.2).
 
 `rustren` turns a text scene file (JSON) into an MP4 with zero browser/Chromium overhead.
 

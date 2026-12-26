@@ -3,6 +3,16 @@
 All notable changes to `rustren` are documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.8.5-rc.3] - 2026-12-26
+
+### Added
+- **Content-Addressed `web` Clip Cache (`cef-rs render --transparent`)**: `AssetStore::prepare_web_clips` pre-renders static-viewport `web` layers once via `cef-rs-renderer render --transparent --alpha-codec ffv1 --alpha-mode straight` into `<cache_dir>/web/<sha256>.mkv` (hashing render params + HTML + companion web assets while ignoring `scene.json`/`preview/`), cutting `--draft` render time from `5.89s` to `2.57s` cold / `0.84s` warm (`7.0x`) and `720p24` to `2.14s` cold / `1.15s` warm with `cef-rs v0.3.1`.
+- **Optional `ENABLE_CEFRS` Setup in Colab Worker Notebook**: added `ENABLE_CEFRS` / `CEFRS_VERSION` parameters to `colab/rustren_gpu_worker.ipynb` to install CEF Linux libs, SHA-256 verified `cef-rs-linux-x86_64.tar.gz`, and CEF runtime, forwarding `RUSTREN_CEF_BIN` and `RUSTREN_CEF_DIR` to `rustren serve`.
+
+### Fixed
+- **`web` Layer Viewport Cropping in `--draft`**: preserved the authored CSS viewport via `#[serde(skip)] draft_viewport` during `apply_draft_preview` so fixed-pixel HTML/CSS pages render uncropped and downscale bilinearly at composite time.
+- **Studio, SDK & Starter Parity**: fixed `Shift+drag` rotation always sending `drot: 0` (and updated drag-drop overlay text) in `src/studio.html`; updated `scripts/gen_sdk.py` and regenerated `sdk/typescript/rustren.d.ts` & `sdk/python/rustren_types.py` with `Node*Spec`/`Node*Keyframe` 3D types and numeric `Vector2dLayer.vars`; changed `templates/agent-starter/generate_scene.py` `"font_weight": "regular"` to `"normal"`; updated `schema.json` `schema_version` description to `1.0 - 1.2`.
+
 ## [0.8.5-rc.2] - 2026-12-25
 
 ### Added
